@@ -1,0 +1,474 @@
+/* ============================================================================
+ * Kuromi + Frosted Glass Plugin Theme (与 Antigravity 宿主库洛米毛玻璃主题完全同步)
+ * ============================================================================ */
+
+:root[data-kuromi-theme="on"][data-color-scheme="light"],
+:host([data-kuromi-theme="on"][data-color-scheme="light"]),
+[data-kuromi-theme="on"][data-color-scheme="light"],
+:root[data-kuromi-theme="on"][data-modern-ui="true"][data-color-scheme="light"],
+:host([data-kuromi-theme="on"][data-modern-ui="true"][data-color-scheme="light"]),
+[data-kuromi-theme="on"][data-modern-ui="true"][data-color-scheme="light"] {
+  --accent-primary: #6f52be;
+  --accent-primary-soft: rgba(124, 77, 219, 0.11);
+  --accent-primary-border: rgba(124, 77, 219, 0.28);
+  --modern-active-accent: #6246a8;
+
+  --surface-bg: #f5effc;
+  --surface-panel: rgba(255, 255, 255, 0.86);
+  --surface-subtle: rgba(124, 77, 219, 0.055);
+  --surface-track: rgba(124, 77, 219, 0.11);
+  --surface-hover: rgba(124, 77, 219, 0.09);
+  --surface-active: rgba(124, 77, 219, 0.15);
+  --border-hairline: rgba(98, 70, 168, 0.13);
+  --border-strong: rgba(98, 70, 168, 0.26);
+
+  --modern-canvas-bg: #f5effc;
+  --modern-surface-card: rgba(255, 255, 255, 0.86);
+  --modern-surface-subtle: rgba(124, 77, 219, 0.055);
+  --modern-surface-hover: rgba(124, 77, 219, 0.10);
+  --modern-pill-select-bg: rgba(124, 77, 219, 0.07);
+  --modern-pill-select-hover: rgba(124, 77, 219, 0.12);
+  --modern-pill-select-open: rgba(124, 77, 219, 0.16);
+  --modern-card-shadow:
+    0 4px 16px -6px rgba(74, 49, 138, 0.10),
+    0 1px 3px rgba(74, 49, 138, 0.04);
+  --modern-nav-track-bg: rgba(124, 77, 219, 0.08);
+  --modern-inline-track-bg: rgba(124, 77, 219, 0.075);
+  --modern-glider-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(246, 241, 255, 0.96) 100%);
+  --modern-glider-shadow:
+    0 2px 8px -2px rgba(98, 70, 168, 0.18),
+    0 1px 2px rgba(98, 70, 168, 0.06);
+  --modern-progress-track: rgba(124, 77, 219, 0.12);
+  --modern-stripe-bg: rgba(124, 77, 219, 0.03);
+
+  --shadow-popover:
+    0 12px 30px -4px rgba(60, 40, 110, 0.16),
+    0 2px 8px rgba(74, 49, 138, 0.06);
+  --shadow-overlay:
+    0 20px 48px -6px rgba(60, 40, 110, 0.20),
+    0 4px 14px rgba(74, 49, 138, 0.08);
+}
+
+/* 浅色库洛米主画布：柔雾薰衣草微渐变（克制通透，与宿主左侧一致） */
+html[data-kuromi-theme="on"][data-standalone="true"][data-color-scheme="light"] #app-root,
+[data-kuromi-theme="on"][data-color-scheme="light"] .app-shell,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .app-shell {
+  background:
+    radial-gradient(ellipse 80% 38% at 18% 0%, rgba(154, 114, 232, 0.11) 0%, transparent 72%),
+    radial-gradient(ellipse 70% 36% at 88% 6%, rgba(196, 152, 240, 0.10) 0%, transparent 72%),
+    linear-gradient(180deg, #f5effc 0%, #f9f6fe 56%, #faf8fd 100%) !important;
+}
+
+/* 浅色毛玻璃卡片与顶层组件（不给普通卡片加 backdrop-filter，避免创建新层叠上下文遮挡下拉菜单） */
+[data-kuromi-theme="on"][data-color-scheme="light"] .panel,
+[data-kuromi-theme="on"][data-color-scheme="light"] .session-header,
+[data-kuromi-theme="on"][data-color-scheme="light"] .matrix-cell,
+[data-kuromi-theme="on"][data-color-scheme="light"] .live-task-card {
+  background: rgba(255, 255, 255, 0.86) !important;
+  border: 1px solid rgba(98, 70, 168, 0.13) !important;
+  border-radius: 13px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    0 4px 16px -6px rgba(74, 49, 138, 0.09),
+    0 1px 3px rgba(74, 49, 138, 0.04) !important;
+}
+
+.session-header {
+  position: relative;
+  z-index: 30;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"] .panel .panel {
+  background: rgba(243, 236, 252, 0.44) !important;
+  border-color: rgba(98, 70, 168, 0.10) !important;
+  box-shadow: none !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"] .dual-grid > .matrix-cell {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* 顶部导航栏轨道与滑块 */
+[data-kuromi-theme="on"][data-color-scheme="light"] .long-pill-nav,
+[data-kuromi-theme="on"][data-color-scheme="light"] .settings-thirdnav-bar,
+[data-kuromi-theme="on"][data-color-scheme="light"] .settings-subnav-bar .segmented {
+  background: rgba(124, 77, 219, 0.08) !important;
+  border: 1px solid rgba(98, 70, 168, 0.12) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"] .pill-glider,
+[data-kuromi-theme="on"][data-color-scheme="light"] .seg-glider,
+[data-kuromi-theme="on"][data-color-scheme="light"] .thirdnav-glider {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(246, 241, 255, 0.96) 100%) !important;
+  box-shadow:
+    0 2px 8px -2px rgba(98, 70, 168, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+
+/* 监控状态标签（库洛米鸢尾紫浅渐变微标） */
+[data-kuromi-theme="on"][data-color-scheme="light"] .status-tag {
+  background: linear-gradient(135deg, rgba(124, 77, 219, 0.12) 0%, rgba(154, 114, 232, 0.10) 100%) !important;
+  color: #5b3fa0 !important;
+  border: 1px solid rgba(124, 77, 219, 0.22) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"] .status-tag.state-running {
+  background: linear-gradient(135deg, rgba(124, 77, 219, 0.17) 0%, rgba(164, 133, 234, 0.15) 100%) !important;
+  color: #523794 !important;
+  border: 1px solid rgba(124, 77, 219, 0.30) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"] .status-tag.state-warn {
+  background: rgba(217, 138, 43, 0.13) !important;
+  color: #b46914 !important;
+  border: 1px solid rgba(217, 138, 43, 0.28) !important;
+}
+
+/* 可用额度进度条：仅在库洛米主题开启时启用紫晶渐变 */
+.progress-track {
+  border-radius: 999px !important;
+  overflow: hidden;
+}
+
+[data-kuromi-theme="on"] .progress-fill:not(.tone-warn):not(.tone-danger),
+:host([data-kuromi-theme="on"]) .progress-fill:not(.tone-warn):not(.tone-danger) {
+  background: linear-gradient(90deg, #6d4fc2 0%, #8665da 60%, #a485ea 100%) !important;
+  border-radius: 999px !important;
+  box-shadow: 0 0 6px -1px rgba(124, 77, 219, 0.24);
+}
+
+[data-kuromi-theme="on"] .progress-fill.tone-warn,
+:host([data-kuromi-theme="on"]) .progress-fill.tone-warn {
+  background: linear-gradient(90deg, #d98a2b 0%, #e5a553 100%) !important;
+  box-shadow: 0 0 6px -1px rgba(217, 138, 43, 0.24);
+}
+
+[data-kuromi-theme="on"] .progress-fill.tone-danger,
+:host([data-kuromi-theme="on"]) .progress-fill.tone-danger {
+  background: linear-gradient(90deg, #d95b7a 0%, #e47892 100%) !important;
+  box-shadow: 0 0 6px -1px rgba(217, 91, 122, 0.26);
+}
+
+/* 主操作按钮：与左侧「+ 新建对话」同色系浅斜向微渐变 */
+[data-kuromi-theme="on"] .btn-primary,
+:host([data-kuromi-theme="on"]) .btn-primary {
+  background: linear-gradient(135deg, #674ab0 0%, #7858c6 58%, #8763ce 100%) !important;
+  border: 0 !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 3px 10px -2px rgba(98, 70, 168, 0.28) !important;
+}
+
+/* 浮层卡片、悬停概览、下拉菜单：浅色库洛米柔雾紫晶玻璃 */
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-popover-panel,
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-hover-tip,
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-popover-panel,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-hover-tip,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel {
+  background:
+    radial-gradient(ellipse 80% 42% at 16% 0%, rgba(154, 114, 232, 0.12) 0%, transparent 72%),
+    linear-gradient(180deg, rgba(248, 244, 254, 0.93) 0%, rgba(252, 250, 255, 0.91) 100%) !important;
+  backdrop-filter: blur(22px) saturate(1.22) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.22) !important;
+  border: 1px solid rgba(98, 70, 168, 0.18) !important;
+}
+
+/* 浅色库洛米多会话浮层内部卡片与微标签：圆润留白、通透分层 */
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel {
+  border-radius: 16px !important;
+  padding: 14px !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .wm-multi-header,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .wm-multi-header {
+  padding-bottom: 10px !important;
+  margin-bottom: 10px !important;
+  border-bottom: 1px solid rgba(98, 70, 168, 0.12) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .live-activity-list,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .live-activity-list {
+  gap: 8px !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .live-task-card,
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .live-task-card:first-child,
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .live-task-card:last-child,
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .live-task-card + .live-task-card,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .live-task-card,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .live-task-card:first-child,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .live-task-card:last-child,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .live-task-card + .live-task-card {
+  gap: 7px;
+  padding: 11px 13px !important;
+  border-radius: 12px !important;
+  background: rgba(255, 255, 255, 0.84) !important;
+  border: 1px solid rgba(98, 70, 168, 0.12) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 2px 8px -3px rgba(74, 49, 138, 0.08) !important;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .live-task-card:hover,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .live-task-card:hover {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-color: rgba(124, 77, 219, 0.28) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .wm-pin-badge,
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .wm-session-tag,
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .live-sub-toggle,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .wm-pin-badge,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .wm-session-tag,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .live-sub-toggle {
+  border-radius: 999px !important;
+  padding: 1px 8px !important;
+  background: rgba(124, 77, 219, 0.09) !important;
+  border: 1px solid rgba(124, 77, 219, 0.18) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .live-sub-toggle.is-expanded,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .live-sub-toggle.is-expanded {
+  background: rgba(124, 77, 219, 0.16) !important;
+  border-color: rgba(124, 77, 219, 0.34) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"].wm-multi-panel .live-sub-scroll-host,
+:host([data-kuromi-theme="on"][data-color-scheme="light"]) .wm-multi-panel .live-sub-scroll-host {
+  border-top: 1px dashed rgba(98, 70, 168, 0.14) !important;
+  padding-top: 8px;
+  margin-top: 3px;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="light"] .select-menu,
+[data-kuromi-theme="on"][data-color-scheme="light"] .dt-popover,
+[data-kuromi-theme="on"][data-color-scheme="light"] .sstep-tooltip,
+[data-kuromi-theme="on"][data-color-scheme="light"] .trend-tooltip,
+[data-kuromi-theme="on"][data-color-scheme="light"] .cons-breakdown-popover,
+[data-kuromi-theme="on"][data-color-scheme="light"] .turn-prompt-tip {
+  background: rgba(252, 249, 255, 0.94) !important;
+  backdrop-filter: blur(18px) saturate(1.2) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.2) !important;
+  border: 1px solid rgba(98, 70, 168, 0.18) !important;
+}
+
+/* 深色模式同步：严格对齐主界面 #181521 / #201c2b / #29223d + 浅鸢尾紫微渐变 */
+:root[data-kuromi-theme="on"][data-color-scheme="dark"],
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]),
+[data-kuromi-theme="on"][data-color-scheme="dark"],
+:root[data-kuromi-theme="on"][data-modern-ui="true"][data-color-scheme="dark"],
+:host([data-kuromi-theme="on"][data-modern-ui="true"][data-color-scheme="dark"]),
+[data-kuromi-theme="on"][data-modern-ui="true"][data-color-scheme="dark"] {
+  --accent-primary: #a98ef0;
+  --accent-primary-soft: rgba(156, 128, 224, 0.15);
+  --accent-primary-border: rgba(179, 136, 255, 0.26);
+  --modern-active-accent: #c4b0fa;
+
+  --surface-bg: #181521;
+  --surface-panel: rgba(32, 28, 43, 0.88);
+  --surface-subtle: rgba(156, 128, 224, 0.07);
+  --surface-track: rgba(156, 128, 224, 0.13);
+  --surface-hover: rgba(156, 128, 224, 0.12);
+  --surface-active: rgba(156, 128, 224, 0.18);
+  --border-hairline: rgba(179, 136, 255, 0.13);
+  --border-strong: rgba(179, 136, 255, 0.26);
+
+  --modern-canvas-bg: #181521;
+  --modern-surface-card: rgba(32, 28, 43, 0.88);
+  --modern-surface-subtle: rgba(156, 128, 224, 0.07);
+  --modern-surface-hover: rgba(156, 128, 224, 0.13);
+  --modern-nav-track-bg: rgba(32, 28, 43, 0.92);
+  --modern-inline-track-bg: rgba(32, 28, 43, 0.86);
+  --modern-glider-bg: linear-gradient(135deg, rgba(115, 86, 186, 0.36) 0%, rgba(156, 128, 224, 0.24) 100%);
+  --modern-glider-shadow:
+    inset 0 1px 0 rgba(235, 226, 255, 0.14),
+    0 2px 8px -2px rgba(0, 0, 0, 0.36);
+  --modern-progress-track: rgba(156, 128, 224, 0.14);
+  --modern-stripe-bg: rgba(156, 128, 224, 0.04);
+}
+
+html[data-kuromi-theme="on"][data-standalone="true"][data-color-scheme="dark"] #app-root,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .app-shell,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .app-shell {
+  background:
+    radial-gradient(ellipse 76% 36% at 18% 0%, rgba(124, 77, 219, 0.11) 0%, transparent 72%),
+    radial-gradient(ellipse 64% 34% at 86% 6%, rgba(156, 128, 224, 0.07) 0%, transparent 72%),
+    linear-gradient(180deg, #181521 0%, #1a1624 100%) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"] .panel,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .session-header,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .matrix-cell,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .live-task-card {
+  background: rgba(32, 28, 43, 0.86) !important;
+  border: 1px solid rgba(179, 136, 255, 0.12) !important;
+  border-radius: 13px;
+  box-shadow: inset 0 1px 0 rgba(235, 226, 255, 0.04) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"] .long-pill-nav,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .settings-thirdnav-bar,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .settings-subnav-bar .segmented {
+  background: rgba(28, 24, 38, 0.90) !important;
+  border: 1px solid rgba(179, 136, 255, 0.12) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"] .pill-glider,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .seg-glider,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .thirdnav-glider {
+  background: linear-gradient(135deg, rgba(115, 86, 186, 0.36) 0%, rgba(156, 128, 224, 0.24) 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(235, 226, 255, 0.14),
+    0 2px 8px -2px rgba(0, 0, 0, 0.36) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"] .status-tag:not(.state-warn) {
+  background: linear-gradient(135deg, rgba(115, 86, 186, 0.26) 0%, rgba(156, 128, 224, 0.18) 100%) !important;
+  color: #e6dcff !important;
+  border: 1px solid rgba(179, 136, 255, 0.24) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"] .status-tag.state-running {
+  background: linear-gradient(135deg, rgba(124, 77, 219, 0.32) 0%, rgba(164, 133, 234, 0.22) 100%) !important;
+  color: #f0e8ff !important;
+  border: 1px solid rgba(179, 136, 255, 0.34) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"] .progress-fill:not(.tone-warn):not(.tone-danger),
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .progress-fill:not(.tone-warn):not(.tone-danger) {
+  background: linear-gradient(90deg, #7c5cc9 0%, #9b7ce4 62%, #bba0f7 100%) !important;
+  box-shadow: 0 0 6px -1px rgba(156, 128, 224, 0.26);
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"] .wm-account-quota-fill,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-account-quota-fill {
+  background: linear-gradient(90deg, #7c5cc9 0%, #9b7ce4 62%, #bba0f7 100%);
+}
+
+/* 深色库洛米浮层、账号下拉与弹窗：对齐主界面 #1c1826 柔雾紫墨玻璃 */
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-popover-panel,
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-hover-tip,
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel,
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-topbar-account-menu,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-popover-panel,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-hover-tip,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-topbar-account-menu {
+  background:
+    radial-gradient(ellipse 78% 42% at 16% 0%, rgba(124, 77, 219, 0.14) 0%, transparent 72%),
+    linear-gradient(180deg, rgba(28, 24, 38, 0.94) 0%, rgba(24, 21, 33, 0.96) 100%) !important;
+  backdrop-filter: blur(22px) saturate(1.22) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.22) !important;
+  border: 1px solid rgba(179, 136, 255, 0.18) !important;
+  box-shadow: 0 18px 46px -6px rgba(0, 0, 0, 0.62), 0 0 14px -4px rgba(115, 86, 186, 0.20) !important;
+}
+
+/* 深色库洛米多会话浮层内部卡片与微标签：圆润柔雾紫晶玻璃 */
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel {
+  border-radius: 16px !important;
+  padding: 14px !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .wm-multi-header,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .wm-multi-header {
+  padding-bottom: 10px !important;
+  margin-bottom: 10px !important;
+  border-bottom: 1px solid rgba(179, 136, 255, 0.12) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .live-activity-list,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .live-activity-list {
+  gap: 8px !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .live-task-card,
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .live-task-card:first-child,
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .live-task-card:last-child,
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .live-task-card + .live-task-card,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .live-task-card,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .live-task-card:first-child,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .live-task-card:last-child,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .live-task-card + .live-task-card {
+  gap: 7px;
+  padding: 11px 13px !important;
+  border-radius: 12px !important;
+  background: linear-gradient(180deg, rgba(44, 38, 62, 0.72) 0%, rgba(35, 30, 50, 0.66) 100%) !important;
+  border: 1px solid rgba(179, 136, 255, 0.14) !important;
+  box-shadow: inset 0 1px 0 rgba(235, 226, 255, 0.05) !important;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .live-task-card:hover,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .live-task-card:hover {
+  background: linear-gradient(180deg, rgba(52, 45, 73, 0.84) 0%, rgba(41, 35, 58, 0.78) 100%) !important;
+  border-color: rgba(196, 176, 250, 0.28) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .wm-pin-badge,
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .wm-session-tag,
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .live-sub-toggle,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .wm-pin-badge,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .wm-session-tag,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .live-sub-toggle {
+  border-radius: 999px !important;
+  padding: 1px 8px !important;
+  background: rgba(169, 142, 240, 0.14) !important;
+  border: 1px solid rgba(179, 136, 255, 0.22) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .live-sub-toggle.is-expanded,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .live-sub-toggle.is-expanded {
+  background: rgba(169, 142, 240, 0.24) !important;
+  border-color: rgba(196, 176, 250, 0.40) !important;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"].wm-multi-panel .live-sub-scroll-host,
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-multi-panel .live-sub-scroll-host {
+  border-top: 1px dashed rgba(179, 136, 255, 0.15) !important;
+  padding-top: 8px;
+  margin-top: 3px;
+}
+
+[data-kuromi-theme="on"][data-color-scheme="dark"] .select-menu,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .dt-popover,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .sstep-tooltip,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .trend-tooltip,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .cons-breakdown-popover,
+[data-kuromi-theme="on"][data-color-scheme="dark"] .turn-prompt-tip {
+  background: rgba(28, 24, 38, 0.95) !important;
+  backdrop-filter: blur(18px) saturate(1.2) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.2) !important;
+  border: 1px solid rgba(179, 136, 255, 0.18) !important;
+}
+
+/* v1.5.5 Heatmap & Quota Trend Card harmonization for Kuromi */
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-cell.lv-0,
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-swatch.lv-0 {
+  background: color-mix(in srgb, var(--accent-primary) 7%, var(--surface-panel));
+  border-color: var(--border-hairline);
+}
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-cell.lv-1,
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-swatch.lv-1 {
+  background: color-mix(in srgb, var(--accent-primary) 26%, var(--surface-panel));
+}
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-cell.lv-2,
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-swatch.lv-2 {
+  background: color-mix(in srgb, var(--accent-primary) 48%, var(--surface-panel));
+}
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-cell.lv-3,
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-swatch.lv-3 {
+  background: color-mix(in srgb, var(--accent-primary) 72%, var(--surface-panel));
+}
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-cell.lv-4,
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .trend-hm-swatch.lv-4 {
+  background: color-mix(in srgb, var(--accent-primary) 94%, var(--surface-panel));
+}
+[data-kuromi-theme="on"]:not([data-theme-preset="claude"]) .quota-ring-svg circle {
+  transition: stroke-dashoffset 280ms var(--ease-fast);
+}

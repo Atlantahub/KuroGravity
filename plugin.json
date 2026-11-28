@@ -1,0 +1,13 @@
+{
+  "name": "kurogravity",
+  "displayName": "KuroGravity",
+  "version": "1.8.0",
+  "description": "KuroGravity：库洛米浅/深色毛玻璃与 Claude 主题 + Antigravity 全界面中文汉化 + 实时用量监控与多账号 5h 额度切换 + 主题联动推理滑条与水墨淡入四合一纯净插件。",
+  "logo": "assets/logo.svg",
+  "author": "KuroGravity",
+  "suggestedPrompts": [
+    "打开 KuroGravity 与用量监控面板",
+    "查看当前会话的 Token 消耗与账号额度",
+    "热重载 KuroGravity 主题与汉化词典"
+  ]
+}

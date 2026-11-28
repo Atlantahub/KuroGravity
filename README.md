@@ -1,0 +1,200 @@
+<div align="center">
+
+<img src="./assets/logo.png" width="96" height="96" alt="KuroGravity Logo" />
+
+# KuroGravity
+
+**面向 Antigravity 的主题、指标与账号热切套件，提供多套指示器与深度自定义——审美本无标准答案，理应由你决定，而非由我定义。**
+
+*A customizable theme, metrics & account hot-switch suite for Antigravity with modular indicators — aesthetics are subjective; it's your call, not mine.*
+
+![Version](https://img.shields.io/badge/Version-1.8.0-7c4ddb?style=flat-square)
+![Themes](https://img.shields.io/badge/Themes-Kuromi%20%2F%20Claude-d97757?style=flat-square)
+![Indicators](https://img.shields.io/badge/Indicators-8%20Styles-10b981?style=flat-square)
+![License](https://img.shields.io/badge/License-GPL--3.0--only-5e4398?style=flat-square)
+
+[多主题与汉化](#-多主题体系与即时汉化) · [对话运行动效](#-对话运行态输入框动效) · [输入栏双挂指示器](#-输入栏双挂指示器深度自定义) · [推理滑条](#-主题联动推理滑条effort-slider) · [实时监控](#-实时监控与双池配额看板) · [账号热切](#-多账号管理与-5h-限额自动热切续聊) · [快速安装](#-快速安装与开发校验) · [致谢](#-致谢与灵感来源)
+
+</div>
+
+---
+
+## 🎨 多主题体系与即时汉化
+
+<table>
+  <tr>
+    <td width="50%" align="center"><b>Kuromi 浅色 · Kuromi Light</b></td>
+    <td width="50%" align="center"><b>Kuromi 深色 · Kuromi Dark</b></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="./docs/showcase/suite-theme-light.png" width="100%" alt="Kuromi 浅色主题设置" /></td>
+    <td valign="top"><img src="./docs/showcase/suite-theme-dark.png" width="100%" alt="Kuromi 深色主题设置" /></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><b>Claude 浅色 · Claude Light</b></td>
+    <td width="50%" align="center"><b>Claude 深色 · Claude Dark</b></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="./docs/showcase/suite-claude-light.png" width="100%" alt="Claude 浅色主题设置" /></td>
+    <td valign="top"><img src="./docs/showcase/suite-claude-dark.png" width="100%" alt="Claude 深色主题设置" /></td>
+  </tr>
+</table>
+
+<img src="./docs/showcase/sidebar-states.svg" width="100%" alt="侧边栏会话四态动效" />
+
+- **双风格预设随心切换**：内置 **Kuromi**（浅/深双色柔雾紫晶毛玻璃）与 **Claude**（零模糊暖炭/暖米建筑棱角 + 赤陶橙）双套预设，连同浮动面板、账号下拉与实时会话卡片均全链路自动跟随主题配色。
+- **侧边栏会话四态动效**：项目选中焦点圆弧、对话中点阵流光、对话完成未读脉冲圆点提醒、已读闲置态自动切换。
+- **零侵入 CDP 即时汉化**：零 `app.asar` 修改，内置 4,500+ 条无损去重词库与自定义词典（`custom-dict.json`），支持中文 / English 秒切无需重启，并严格隔离插件自身 Shadow DOM 避免误译。
+
+---
+
+## 🔥 对话运行态输入框动效
+
+<table>
+  <tr>
+    <td width="50%" align="center"><b>浅色模式 · Kuromi Light</b></td>
+    <td width="50%" align="center"><b>深色模式 · Kuromi Dark</b></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="./docs/showcase/composer-effects-light.png" width="100%" alt="Kuromi 浅色对话运行态动效" /></td>
+    <td valign="top"><img src="./docs/showcase/composer-effects-dark.png" width="100%" alt="Kuromi 深色对话运行态动效" /></td>
+  </tr>
+</table>
+
+<p align="center"><b>Claude 深色 · Claude Dark（四套真实运行动效）</b></p>
+<img src="./docs/showcase/composer-effects-claude-dark.png" width="100%" alt="Claude 深色对话运行态动效" />
+
+- **柔雾魔焰（默认）**：基于 Domain-Warped FBM 流体着色器与 `sdRoundedBox` 输入框精准镂空，自动适配深/浅双色视觉，并支持 Canvas2D 动画平滑回退。
+- **余烬微光**：柔和暖紫底光搭配摇曳上升火星（深色）/ 日光晶尘星芒（浅色）。
+- **Apple Intelligence**：旋转圆锥渐变流光边框（`@property --kuromi-angle`）叠加底部柔雾呼吸晕染。
+- **反重力氛围**：围绕输入框扩散的清冽冰蓝氛围辉光，并与输入框内辉光呼应。
+- **输入框内火焰 & 精细调节**：支持独立开关框内火舌、调节动效强度与向上扩散范围，并支持切后台自动休眠的性能模式。
+
+---
+
+## 🧭 输入栏双挂指示器（深度自定义）
+
+<img src="./docs/showcase/composer-indicators.png" width="100%" alt="输入栏双挂指示器体系" />
+
+### 上方 · 联动当前池 AI 额度条
+- 由 **KuroGravity 控制台 → 界面** 独立控制，支持 **透明（无背景两端分列）/ 贴顶半嵌标签 / 关闭** 三种样式。
+- **自动随当前模型切池**：选中 Gemini 模型实时展示 Gemini 池 5h 与周限剩余；切换 Claude / GPT 后瞬时切换至 Claude & GPT 池。
+- **纯悬停全景面板**：去除冗余点击干扰，鼠标悬停即可查看当前池详细 5h/周进度与其余全部模型池摘要。
+
+### 下方 · 8 套无背景无分割线性能监控条
+在「**结构 → 挂载胶囊 → 面板挂载方式**」选择「**输入框下方挂载**」后，自动解锁 **下方监控样式（8 套）** 与 **下方对齐方式（居中 / 两端）** 两个条件选项（选中 `06 · 两端呼应分列` 时对齐行自动隐藏），全程无背景底色、无边框、无竖向分割线，且支持 `@container` 窄屏自适应不溢出：
+
+| 编号 | 样式名称 | 视觉特征 |
+| :--- | :--- | :--- |
+| `01` | **极细双轨仪表** | 3px 细长进度条并行展示上下文与缓存，靠宽松留白自然区隔 |
+| `02` | **格栅电平刻度** | 3 柱动态速率信号条 + 10 格独立分段电平刻度方块 |
+| `03` | **贴底微丝下划线** | 将 2px 进度条嵌进数字正下方作为微丝下划线，横向极致紧凑 |
+| `04` | **终端字符遥测** | 等宽字体搭配小写英文前缀与 `█░` 字符进度块 |
+| `05` | **折线波形 + 半弧仪表** | 速率附实时迷你折线波形（Sparkline），上下文改用 180° 半弧仪表盘 SVG |
+| `06` | **两端呼应分列** | 中段全留白透传，左端放速率与首字、右端放缓存与细长上下文条 |
+| `07` | **双行微标铭牌** | 上行 9px 大写英文微标 + 下行高对比数值，上下文底部附 1.5px 细线 |
+| `08` | **点阵潮汐 + 微饼图** | 8 颗渐进光点表达上下文占有率，缓存改用 12px 实心扇形微饼图 |
+
+---
+
+## 🎚️ 主题联动推理滑条（Effort Slider）
+
+- 无缝集成至 Antigravity 模型选择菜单，支持多套视觉样式、满档微震反馈与手动调档记忆。
+- 自动感知当前激活主题（Kuromi / Claude 及浅深色模式）实时同步色彩与边框棱角。
+
+---
+
+## 📊 实时监控与双池配额看板
+
+<table>
+  <tr>
+    <td width="50%" align="center"><b>实时监控与双池额度 · Kuromi Light</b></td>
+    <td width="50%" align="center"><b>用量统计与趋势 · Claude Dark</b></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="./docs/showcase/usage-overview.png" width="100%" alt="实时监控" /></td>
+    <td valign="top"><img src="./docs/showcase/usage-consumption.png" width="100%" alt="用量统计" /></td>
+  </tr>
+</table>
+
+- **四栖挂载架构**：支持「双栖挂载（顶栏 + 侧栏）」「输入框下方挂载」「输入框内挂载」「仅侧边栏」自由切换，且支持定制最多 5 个胶囊槽位与多会话实时运行浮层（含子代理展开追踪）。
+- **多维度深度洞察**：实时显示输出速度（`t/s`）、首字延迟（`TTFT`）、上下文占用（支持主流模型自定义窗口覆写）、缓存命中率、单步/会话费用与历史趋势热力图。
+
+---
+
+## 👤 多账号管理与 5h 限额自动热切续聊
+
+<table>
+  <tr>
+    <td width="50%" align="center"><b>自动热切与多账号卡片 · Kuromi Light</b></td>
+    <td width="50%" align="center"><b>OAuth 网页授权与批量导入 · Claude Dark</b></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="./docs/showcase/account-manager-light.png" width="100%" alt="账号管理与自动热切" /></td>
+    <td valign="top"><img src="./docs/showcase/account-oauth-dark.png" width="100%" alt="OAuth 授权" /></td>
+  </tr>
+</table>
+
+- **5h 限额自动热切续聊**：5h 剩余额度触及阈值时等待本轮生成结束，无重启热切换备用账号，校验模型一致性并自动续发指令（默认「继续」，可自定义）。
+- **选号策略与等级保护**：支持「余量优先 / 优先级顺序 / 顺序轮询」三种选号策略、「同等级及以上 / 仅同等级 / 不限等级」等级策略，以及单账号优先级（`P1`–`P9`）与「跳过切入」。
+- **OAuth 网页授权与批量导入**：支持 Google OAuth 网页登录（含授权链接复制与手动回调兜底）、粘贴刷新令牌、单条或批量 OAuth JSON 及本地 `.json` 导入。
+- **双池进度与快捷操作**：每个账号一张紧凑卡片，直观显示套餐等级（PRO / PLUS 等）与 5h / 周限剩余进度，支持一键刷新额度、保存当前账号与手动切换。
+
+---
+
+## 🚀 快速安装与开发校验
+
+### 安装使用
+1. 克隆或下载仓库到 Antigravity 插件目录：
+
+   ```bash
+   git clone https://github.com/kuromitechnology-bot/KuroGravity.git ~/.gemini/config/plugins/kurogravity
+   ```
+
+2. 在 Antigravity 插件管理中启用 **KuroGravity**（使用纯净 CDP 模式需保留 `--remote-debugging-port=0`，插件也会在必要时提供一键快捷方式修复提示）。
+3. 点击左侧边栏 **KuroGravity** 入口或顶栏/输入栏胶囊即可使用与深度自定义。
+
+### 本地构建与自动化校验
+```bash
+# 重新打包前端 app.js 与 styles.css
+node sidecars/panel/scripts/build-bundle.mjs
+
+# 一键校验全部 JS 语法、i18n 键值双向对齐、安全防线与配置归一化单测
+node sidecars/panel/scripts/verify-all.mjs
+```
+
+---
+
+## 🔒 安全与隐私
+
+- 账号凭证仅在本机通过 Windows DPAPI（`%LOCALAPPDATA%\AntigravityUsageMonitor\accounts.dpapi`）与系统凭据管理器加密保存，不上传任何第三方服务器。
+- 运行时配置、缓存与用量统计数据独立保存在 `~/.gemini/antigravity/sidecar_data/kurogravity/panel/data/`，与插件源码目录物理隔离，源码干净安全。
+- OAuth 授权使用 PKCE 与 `state` 校验，回调仅在本机回环地址接收；本地 Window Bridge 启用 256-bit 随机令牌 + `timingSafeEqual` + Origin/Host 白名单 + 包体上限控制；自签名 Language Server HTTPS 直连严格锁定于回环地址。
+
+---
+
+## ❓ 常见问题
+
+- **切换账号后等级没变？** 在「账号配置」点击「刷新额度」，必要时点击「重启应用」。
+- **OAuth 没有自动跳回？** 复制授权链接到浏览器完成登录，再把跳转后的完整地址粘贴到「手动输入回调地址」。
+- **找不到输入框下方的 8 套样式选项？** 请先在「结构 → 挂载胶囊 → 面板挂载方式」切换为「输入框下方挂载」，下方的「下方监控样式」和「下方对齐方式」即会自动出现。
+
+---
+
+## 🙏 致谢与灵感来源
+
+本项目在功能实现、架构设计与视觉动效上引用并借鉴了以下优秀开源项目，特此致谢：
+
+| 项目 | 角色 | 引用与灵感内容 |
+| :--- | :--- | :--- |
+| **[antigravity-usage-monitor](https://github.com/yuhuan-dev/antigravity-usage-monitor)** (`yuhuan-dev`) | 核心底座与引用 | 实时用量监控、双池额度看板、云端价格目录、多账号凭证管理与面板基础框架（GPL-3.0-only）。 |
+| **[antigravity-zh-cn](https://github.com/ruxiayu/antigravity-zh-cn)** (`ruxiayu`) | 汉化引擎与词库引用 | Antigravity 全界面动态 DOM 汉化引擎核心机制与内置中文词库。 |
+| **[antigravity-Codex-Claude-effort-slider](https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider)** (`LLYSH-HANNARI`) | 交互与视觉灵感参考 | 推理等级拖动条（Effort Slider）的 CDP 注入思路、模型菜单交互方案，以及流光/点阵风格动效灵感（MIT License）。 |
+
+> 以上原项目版权与许可均归各自原作者所有，如对本项目有任何上游版权或署名建议，欢迎通过 Issue 反馈。
+
+---
+
+## 📄 开源协议
+
+本项目基于 [GPL-3.0-only](./LICENSE) 协议开源，严格遵循上游项目许可要求并保留原作者版权声明。

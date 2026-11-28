@@ -1,0 +1,5541 @@
+/**
+ * Antigravity Codex Aurora Theme — 极光冰蓝（顶部实色 + 左侧半透明玻璃透底）主题渲染注入脚本
+ *
+ * 视觉设计与交互规范：
+ * 1. 仅在浅色模式（body.theme-light 且非 dark/theme-dark）生效，深色模式严格保持原版外观；
+ * 2. 顶部菜单栏（含右上角 titleBarOverlay）与右侧工作区外框采用实心不透明 Codex 极光冰蓝（#eaf2fa → #eff4f9）；
+ * 3. 仅左侧任务栏 [role="navigation"] 保留清透半透明浅冰蓝玻璃层，打通底层 Windows Acrylic 亚克力材质真实透底；
+ * 4. 右侧主对话区卡片与辅助面板保持实心纯白 #ffffff + 柔和冷蓝描边与悬浮阴影，提升层次感；
+ * 5. 左侧“新建对话”按钮、会话项悬停/选中态与左下角 Quota Pill 按钮同步适配为清透毛玻璃白质感；
+ * 6. 完整兼容内置浏览器 browser-hole 打洞机制与实时深/浅色模式切换。
+ */
+(function installAntigravityCodexTheme() {
+  if (window.__AGY_CODEX_THEME_LOCKED__ && !window.__AGY_CODEX_THEME_FORCE_RELOAD__) {
+    return;
+  }
+  window.__AGY_CODEX_THEME_FORCE_RELOAD__ = false;
+  window.__AGY_CODEX_THEME_LOCKED__ = true;
+
+  if (typeof window.__AGY_CODEX_THEME_CLEANUP__ === 'function') {
+    try {
+      window.__AGY_CODEX_THEME_CLEANUP__(true);
+    } catch {}
+  }
+
+  document.getElementById('agy-codex-theme-styles')?.remove();
+
+  window.__AGY_CODEX_THEME_INSTALLED__ = true;
+  const PLUGIN_VERSION =
+    typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
+      ? window.__KUROMI_PLUGIN_VERSION__.trim()
+      : '1.6.1';
+  window.__AGY_CODEX_THEME_VERSION__ = PLUGIN_VERSION;
+
+  const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'off']);
+  const RUNNING_EFFECT = VALID_RUNNING_EFFECTS.has(window.__KUROMI_RUNNING_EFFECT__)
+    ? window.__KUROMI_RUNNING_EFFECT__
+    : 'webgl-flame';
+  const THEME_PRESET = window.__KUROMI_THEME_PRESET__ === 'claude' ? 'claude' : 'kuromi';
+  window.__AGY_CODEX_THEME_PRESET__ = THEME_PRESET;
+  const clampRunningNum = (val, min, max, fallback) => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+  };
+  const RUNNING_EFFECT_INTENSITY =
+    Math.round(clampRunningNum(window.__KUROMI_RUNNING_EFFECT_INTENSITY__, 0.3, 1.6, 1.0) * 100) /
+    100;
+  const RUNNING_EFFECT_RANGE = Math.round(
+    clampRunningNum(window.__KUROMI_RUNNING_EFFECT_RANGE__, 140, 360, 220)
+  );
+  const INNER_FLAME_ENABLED = window.__KUROMI_INNER_FLAME_ENABLED__ !== false;
+  const VALID_PERF_MODES = new Set(['off', 'balanced', 'eco']);
+  let PERFORMANCE_MODE = VALID_PERF_MODES.has(window.__KUROMI_PERFORMANCE_MODE__)
+    ? window.__KUROMI_PERFORMANCE_MODE__
+    : 'eco';
+
+  const STYLE_ID = 'agy-codex-theme-styles';
+  const INACTIVE_PAUSE_STYLE_ID = 'agy-kuromi-inactive-pause-style';
+  const INACTIVE_PAUSE_CSS =
+    'body[data-kuromi-window-inactive="1"] *, body[data-kuromi-window-inactive="1"] *::before, body[data-kuromi-window-inactive="1"] *::after { animation-play-state: paused !important; }';
+  const OUTER_FLAME_CANVAS_ID = 'agy-kuromi-outer-flame-canvas';
+  const OUTER_PARTICLE_CANVAS_ID = 'agy-kuromi-outer-particle-canvas';
+  const OUTER_VOICE_CANVAS_ID = 'agy-kuromi-voice-glow-canvas';
+  const APPLE_RIM_ID = 'agy-kuromi-apple-rim';
+  const VOICE_RING_ID = 'agy-kuromi-voice-ring';
+  const CLAUDE_GLIDE_PILL_ID = 'agy-claude-glide-pill';
+  const LIGHT_OVERLAY = { color: '#ead9fa', symbolColor: '#581c87' };
+  const DARK_OVERLAY = { color: '#13111a', symbolColor: '#e6e1f2' };
+  const CLAUDE_LIGHT_OVERLAY = { color: '#e4dbca', symbolColor: '#201a14' };
+  const CLAUDE_DARK_OVERLAY = { color: '#10100f', symbolColor: '#f2efe9' };
+  const DEFAULT_LIGHT_OVERLAY = { color: '#f4f4f6', symbolColor: '#383A42' };
+  const DEFAULT_DARK_OVERLAY = { color: '#131313', symbolColor: '#FAFAFA' };
+
+  let lastAppliedMode = null;
+  let themeObserver = null;
+  let domEnhanceObserver = null;
+  let domEnhanceRaf = 0;
+  let resizeSyncRaf = 0;
+  let resizeSyncIsRaf = false;
+  let syncTimers = [];
+  let stageResizeObserver = null;
+  let stageResizeTarget = null;
+  let composerResizeObserver = null;
+  let composerResizeTarget = null;
+  let cachedChatStage = null;
+  let cachedComposerCard = null;
+  let lastOuterFlameGeom = '';
+  let lastClaudeSelectedRow = null;
+  let lastClaudeSelectedRect = null;
+  let claudeGlidePillEl = null;
+  let claudeGlideAnim = null;
+  let claudeGlideTimer = 0;
+  let outerFlameCanvas = null;
+  let outerFlameGl = null;
+  let outerFlameProgram = null;
+  let outerFlameUniforms = null;
+  let outerFlame2dCtx = null;
+  let outerParticleCanvas = null;
+  let outerParticleCtx = null;
+  let outerEmbers = [];
+  let outerEmbersTheme = null;
+  let outerVoiceCanvas = null;
+  let outerVoiceGl = null;
+  let outerVoiceProgram = null;
+  let outerVoiceUniforms = null;
+  let outerVoice2dCtx = null;
+  let appleRimEl = null;
+  let voiceRingEl = null;
+  let outerFlameRaf = 0;
+  let outerFlameStartTs = 0;
+  let outerFlameLastTs = 0;
+  let outerFlameFade = 0;
+  let outerFlameDesired = false;
+  let isWindowBlurred =
+    typeof document !== 'undefined' && typeof document.hasFocus === 'function'
+      ? !document.hasFocus()
+      : false;
+  let isBlurSettled = isWindowBlurred;
+  let blurSleepTimer = 0;
+  let pendingDomSyncOnWake = false;
+  let outerFlameLastDrawTs = 0;
+  let outerFlameGeom = {
+    left: 0,
+    width: 940,
+    bottom: 8,
+    height: 300,
+    cardCx: 470,
+    cardCy: 70,
+    cardHx: 0,
+    cardHy: 0,
+    cardRadius: 18,
+  };
+
+  function isLightTheme() {
+    try {
+      const body = document.body;
+      const root = document.documentElement;
+      if (
+        body?.classList.contains('theme-dark') ||
+        body?.classList.contains('dark') ||
+        root?.classList.contains('dark')
+      ) {
+        return false;
+      }
+      if (body?.classList.contains('theme-light')) {
+        return true;
+      }
+      return getComputedStyle(root).colorScheme === 'light';
+    } catch {
+      return false;
+    }
+  }
+
+  function applyTitleBarOverlay(options) {
+    try {
+      const api = window.electronNative;
+      if (api && typeof api.setTitleBarOverlay === 'function') {
+        const bar = document.querySelector('[data-testid="title-menu-bar"]');
+        const rawH = bar ? Math.round(bar.getBoundingClientRect().height) : 0;
+        const height = rawH >= 29 && rawH <= 64 ? rawH - 1 : rawH >= 24 && rawH <= 64 ? rawH : undefined;
+        void api.setTitleBarOverlay(height ? { ...options, height } : { ...options });
+      }
+    } catch {}
+  }
+
+  async function applyBackdropMode(mode) {
+    try {
+      const ipc = window.__agyKuromiSuiteIPC || window.__agyCodexThemeIPC;
+      if (ipc && typeof ipc.setBackdropMode === 'function') {
+        await ipc.setBackdropMode(mode);
+      }
+    } catch {}
+  }
+
+  function syncTitleBarOverlay(force = false) {
+    const light = isLightTheme();
+    const mode = `${THEME_PRESET}:${light ? 'light' : 'dark'}`;
+    if (!force && lastAppliedMode === mode) {
+      return;
+    }
+    lastAppliedMode = mode;
+    if (THEME_PRESET === 'claude') {
+      if (light) {
+        void (async () => {
+          await applyBackdropMode('restore-light');
+          if (isLightTheme()) {
+            applyTitleBarOverlay(CLAUDE_LIGHT_OVERLAY);
+          }
+        })();
+      } else {
+        void (async () => {
+          await applyBackdropMode('dark-opaque');
+          if (!isLightTheme()) {
+            applyTitleBarOverlay(CLAUDE_DARK_OVERLAY);
+          }
+        })();
+      }
+      return;
+    }
+    if (light) {
+      void (async () => {
+        await applyBackdropMode('light-translucent');
+        if (isLightTheme()) {
+          applyTitleBarOverlay(LIGHT_OVERLAY);
+        }
+      })();
+    } else {
+      void (async () => {
+        await applyBackdropMode('dark-translucent');
+        if (!isLightTheme()) {
+          applyTitleBarOverlay(DARK_OVERLAY);
+        }
+      })();
+    }
+  }
+
+  function resetOuterFlameGlHandles() {
+    outerFlameGl = null;
+    outerFlameProgram = null;
+    outerFlameUniforms = null;
+  }
+
+  function initOuterFlameWebGL(canvas) {
+    let gl = null;
+    try {
+      const opts = {
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: false,
+        powerPreference: 'low-power',
+      };
+      gl = canvas.getContext?.('webgl2', opts)
+        || canvas.getContext?.('webgl', opts)
+        || canvas.getContext?.('experimental-webgl', {
+          alpha: true,
+          premultipliedAlpha: true,
+          antialias: false,
+        })
+        || null;
+    } catch {
+      gl = null;
+    }
+    if (!gl) {
+      resetOuterFlameGlHandles();
+      try {
+        outerFlame2dCtx = canvas.getContext?.('2d') || null;
+      } catch {
+        outerFlame2dCtx = null;
+      }
+      return;
+    }
+
+    const vsSrc = `
+      attribute vec2 a_pos;
+      varying vec2 v_uv;
+      void main() {
+        v_uv = a_pos * 0.5 + 0.5;
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+
+    const fsSrc = `
+      precision highp float;
+      varying vec2 v_uv;
+      uniform vec2 u_res;
+      uniform vec2 u_cssSize;
+      uniform float u_time;
+      uniform float u_intensity;
+      uniform float u_rangePx;
+      uniform float u_isLight;
+      uniform float u_isClaude;
+      uniform float u_fade;
+      uniform vec2 u_cardCenter;
+      uniform vec2 u_cardHalf;
+      uniform float u_cardRadius;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash(i);
+        float b = hash(i + vec2(1.0, 0.0));
+        float c = hash(i + vec2(0.0, 1.0));
+        float d = hash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p = rot * p * 2.04 + vec2(11.3, 7.1);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      float sdRoundedBox(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + vec2(r);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+      }
+
+      void main() {
+        float bandH = clamp((u_rangePx * 1.35) / max(1.0, u_cssSize.y), 0.48, 0.92);
+        float yRatio = v_uv.y / bandH;
+        if (yRatio >= 1.25 || u_fade <= 0.001) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
+
+        float aspect = u_cssSize.x / max(1.0, u_cssSize.y);
+        vec2 st = vec2((v_uv.x - 0.5) * aspect * 1.65, yRatio * 1.55);
+
+        float t = u_time * 0.48;
+        vec2 q;
+        q.x = fbm(st * 1.35 + vec2(0.0, -t * 0.85));
+        q.y = fbm(st * 1.35 + vec2(3.4, 1.2 - t * 1.10));
+
+        vec2 r;
+        r.x = fbm(st * 1.9 + 1.15 * q + vec2(1.7, 9.2 - t * 1.35));
+        r.y = fbm(st * 1.9 + 1.15 * q + vec2(8.3, 2.8 - t * 1.55));
+
+        float flameField = fbm(st * 2.15 + 1.25 * r - vec2(0.0, t * 1.25));
+
+        float centerX = abs(v_uv.x - 0.5) * 2.0;
+        float sideEdge = 1.0 - smoothstep(0.42, 0.98, centerX);
+        float crestBias = 0.84 + 0.18 * sin(v_uv.x * 6.283 + u_time * 0.5);
+        float heightMask = 1.0 - smoothstep(0.02, crestBias, yRatio + (0.48 - flameField) * 0.52);
+        float topSafety = 1.0 - smoothstep(0.78, 0.98, v_uv.y);
+
+        float density = clamp(heightMask * sideEdge * topSafety * (0.58 + 0.82 * flameField), 0.0, 1.0);
+        float dither = (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) * (1.0 / 110.0);
+        density = clamp(density + dither * smoothstep(0.001, 0.035, density), 0.0, 1.0);
+
+        // 暗色模式：暗紫曜石 -> 电光紫 -> 霓虹紫晶 -> 玫粉火芯
+        vec3 darkBase = vec3(0.24, 0.09, 0.45);
+        vec3 darkMid = vec3(0.58, 0.20, 0.92);
+        vec3 darkPink = vec3(0.94, 0.45, 0.76);
+        vec3 darkCore = vec3(0.98, 0.84, 1.00);
+
+        float hot = smoothstep(0.32, 0.88, density + 0.28 * length(r));
+        vec3 darkCol = mix(darkBase, darkMid, smoothstep(0.10, 0.55, density));
+        darkCol = mix(darkCol, darkPink, smoothstep(0.45, 0.85, hot + 0.18 * q.x));
+        darkCol = mix(darkCol, darkCore, smoothstep(0.76, 1.05, hot * (1.0 - yRatio * 0.65)));
+
+        // 浅色模式：外缘清透丁香粉紫雾 -> 中层高亮兰花紫/樱花粉 -> 底部宝石紫罗兰/莓粉火芯
+        vec3 lightMist = vec3(0.85, 0.72, 1.00);
+        vec3 lightOrchid = vec3(0.74, 0.38, 0.99);
+        vec3 lightSakura = vec3(0.98, 0.44, 0.74);
+        vec3 lightAmethyst = vec3(0.55, 0.23, 0.93);
+        vec3 lightBerry = vec3(0.91, 0.25, 0.60);
+
+        vec3 lightCol = mix(lightMist, lightOrchid, smoothstep(0.10, 0.56, density));
+        lightCol = mix(lightCol, lightSakura, smoothstep(0.38, 0.82, hot + 0.20 * q.x));
+        float coreMix = smoothstep(0.68, 1.02, hot * (1.0 - yRatio * 0.55));
+        vec3 lightCoreCol = mix(lightAmethyst, lightBerry, clamp(0.45 + 0.55 * q.y, 0.0, 1.0));
+        lightCol = mix(lightCol, lightCoreCol, coreMix * 0.88);
+
+        vec3 kuromiCol = mix(darkCol, lightCol, u_isLight);
+
+        // Claude 暖暮陶釉与杏桃金焰色板（暗色：焦糖炭底 -> 陶土橙 -> 杏桃高光 -> 暖象牙芯；浅色：柔砂雾 -> 杏桃橙 -> 陶红 -> 琥珀锈红芯）
+        vec3 claudeDarkBase = vec3(0.16, 0.08, 0.05);
+        vec3 claudeDarkMid = vec3(0.76, 0.35, 0.20);
+        vec3 claudeDarkPeach = vec3(0.90, 0.58, 0.47);
+        vec3 claudeDarkCore = vec3(0.99, 0.91, 0.85);
+        vec3 claudeDarkCol = mix(claudeDarkBase, claudeDarkMid, smoothstep(0.10, 0.55, density));
+        claudeDarkCol = mix(claudeDarkCol, claudeDarkPeach, smoothstep(0.44, 0.84, hot + 0.18 * q.x));
+        claudeDarkCol = mix(claudeDarkCol, claudeDarkCore, smoothstep(0.76, 1.05, hot * (1.0 - yRatio * 0.65)));
+
+        vec3 claudeLightMist = vec3(0.96, 0.88, 0.80);
+        vec3 claudeLightApricot = vec3(0.90, 0.58, 0.45);
+        vec3 claudeLightTerracotta = vec3(0.78, 0.36, 0.22);
+        vec3 claudeLightCoreA = vec3(0.66, 0.24, 0.11);
+        vec3 claudeLightCoreB = vec3(0.84, 0.44, 0.18);
+        vec3 claudeLightCol = mix(claudeLightMist, claudeLightApricot, smoothstep(0.10, 0.56, density));
+        claudeLightCol = mix(claudeLightCol, claudeLightTerracotta, smoothstep(0.38, 0.82, hot + 0.20 * q.x));
+        float claudeCoreMix = smoothstep(0.68, 1.02, hot * (1.0 - yRatio * 0.55));
+        claudeLightCol = mix(claudeLightCol, mix(claudeLightCoreA, claudeLightCoreB, clamp(0.45 + 0.55 * q.y, 0.0, 1.0)), claudeCoreMix * 0.86);
+
+        vec3 claudeCol = mix(claudeDarkCol, claudeLightCol, u_isLight);
+        vec3 col = mix(kuromiCol, claudeCol, u_isClaude);
+
+        float cutout = 1.0;
+        if (u_cardHalf.x > 1.0 && u_cardHalf.y > 1.0) {
+          vec2 pxPos = v_uv * u_cssSize;
+          float sdf = sdRoundedBox(pxPos - u_cardCenter, u_cardHalf, u_cardRadius);
+          cutout = smoothstep(-1.0, 2.5, sdf);
+        }
+
+        float modeAlpha = mix(0.72, 0.62, u_isLight);
+        float alpha = pow(density, mix(1.15, 1.04, u_isLight)) * modeAlpha * u_intensity * u_fade * cutout;
+        alpha = clamp(alpha, 0.0, 0.90);
+
+        gl_FragColor = vec4(col * alpha, alpha);
+      }
+    `;
+
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) {
+      resetOuterFlameGlHandles();
+      outerFlame2dCtx = canvas.getContext?.('2d') || null;
+      return;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      resetOuterFlameGlHandles();
+      outerFlame2dCtx = canvas.getContext?.('2d') || null;
+      return;
+    }
+
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+    const posLoc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+    outerFlameGl = gl;
+    outerFlameProgram = prog;
+    outerFlame2dCtx = null;
+    outerFlameUniforms = {
+      res: gl.getUniformLocation(prog, 'u_res'),
+      cssSize: gl.getUniformLocation(prog, 'u_cssSize'),
+      time: gl.getUniformLocation(prog, 'u_time'),
+      intensity: gl.getUniformLocation(prog, 'u_intensity'),
+      rangePx: gl.getUniformLocation(prog, 'u_rangePx'),
+      isLight: gl.getUniformLocation(prog, 'u_isLight'),
+      isClaude: gl.getUniformLocation(prog, 'u_isClaude'),
+      fade: gl.getUniformLocation(prog, 'u_fade'),
+      cardCenter: gl.getUniformLocation(prog, 'u_cardCenter'),
+      cardHalf: gl.getUniformLocation(prog, 'u_cardHalf'),
+      cardRadius: gl.getUniformLocation(prog, 'u_cardRadius'),
+    };
+  }
+
+  function ensureOuterFlameCanvas() {
+    const body = document.body;
+    if (!body) return null;
+    let canvas = outerFlameCanvas || document.getElementById(OUTER_FLAME_CANVAS_ID);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.id = OUTER_FLAME_CANVAS_ID;
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.addEventListener?.('webglcontextlost', (e) => {
+        try {
+          e?.preventDefault?.();
+        } catch {}
+        resetOuterFlameGlHandles();
+        stopOuterFlameLoop();
+      });
+    }
+    if (!canvas.parentElement) {
+      body.appendChild(canvas);
+    }
+    outerFlameCanvas = canvas;
+    if (!outerFlameGl && !outerFlame2dCtx) {
+      initOuterFlameWebGL(canvas);
+    }
+    return canvas;
+  }
+
+  function resizeOuterFlameCanvas() {
+    if (!outerFlameCanvas) return;
+    const w = Math.max(180, Math.round(outerFlameGeom.width * 0.55));
+    const h = Math.max(120, Math.round(outerFlameGeom.height * 0.55));
+    if (outerFlameCanvas.width !== w || outerFlameCanvas.height !== h) {
+      outerFlameCanvas.width = w;
+      outerFlameCanvas.height = h;
+      if (outerFlameGl) {
+        outerFlameGl.viewport(0, 0, w, h);
+      }
+    }
+  }
+
+  function renderOuterFlameFrame(timeSec) {
+    if (!outerFlameCanvas) return;
+    const isLight = isLightTheme();
+    if (outerFlameGl && outerFlameProgram && outerFlameUniforms) {
+      const gl = outerFlameGl;
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (outerFlameFade <= 0.004) return;
+      gl.useProgram(outerFlameProgram);
+      gl.uniform2f(outerFlameUniforms.res, outerFlameCanvas.width, outerFlameCanvas.height);
+      gl.uniform2f(outerFlameUniforms.cssSize, outerFlameGeom.width, outerFlameGeom.height);
+      gl.uniform1f(outerFlameUniforms.time, timeSec);
+      gl.uniform1f(outerFlameUniforms.intensity, RUNNING_EFFECT_INTENSITY);
+      gl.uniform1f(outerFlameUniforms.rangePx, RUNNING_EFFECT_RANGE);
+      gl.uniform1f(outerFlameUniforms.isLight, isLight ? 1.0 : 0.0);
+      if (outerFlameUniforms.isClaude) {
+        gl.uniform1f(outerFlameUniforms.isClaude, THEME_PRESET === 'claude' ? 1.0 : 0.0);
+      }
+      gl.uniform1f(outerFlameUniforms.fade, outerFlameFade);
+      gl.uniform2f(outerFlameUniforms.cardCenter, outerFlameGeom.cardCx, outerFlameGeom.cardCy);
+      gl.uniform2f(outerFlameUniforms.cardHalf, outerFlameGeom.cardHx, outerFlameGeom.cardHy);
+      gl.uniform1f(outerFlameUniforms.cardRadius, outerFlameGeom.cardRadius);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    } else if (outerFlame2dCtx) {
+      const ctx = outerFlame2dCtx;
+      const w = outerFlameCanvas.width;
+      const h = outerFlameCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (outerFlameFade <= 0.004) return;
+      const isClaude = THEME_PRESET === 'claude';
+      const baseAlpha = Math.min(0.88, (isLight ? 0.42 : 0.56) * RUNNING_EFFECT_INTENSITY * outerFlameFade);
+      const lobes = isClaude
+        ? [
+            { cx: 0.16 + Math.sin(timeSec * 0.9) * 0.04, rx: 0.34, ry: 0.72 + Math.cos(timeSec * 1.1) * 0.12, light: `rgba(194, 89, 52, ${baseAlpha})`, dark: `rgba(217, 119, 87, ${baseAlpha})` },
+            { cx: 0.50 + Math.cos(timeSec * 0.75) * 0.04, rx: 0.42, ry: 0.92 + Math.sin(timeSec * 1.3) * 0.14, light: `rgba(229, 147, 119, ${baseAlpha * 0.92})`, dark: `rgba(240, 163, 126, ${baseAlpha * 0.88})` },
+            { cx: 0.84 + Math.sin(timeSec * 1.05 + 1.4) * 0.04, rx: 0.34, ry: 0.74 + Math.sin(timeSec * 0.95) * 0.12, light: `rgba(217, 119, 87, ${baseAlpha * 0.9})`, dark: `rgba(245, 198, 158, ${baseAlpha * 0.85})` },
+          ]
+        : [
+            { cx: 0.16 + Math.sin(timeSec * 0.9) * 0.04, rx: 0.34, ry: 0.72 + Math.cos(timeSec * 1.1) * 0.12, light: `rgba(168, 85, 247, ${baseAlpha})`, dark: `rgba(147, 51, 234, ${baseAlpha})` },
+            { cx: 0.50 + Math.cos(timeSec * 0.75) * 0.04, rx: 0.42, ry: 0.92 + Math.sin(timeSec * 1.3) * 0.14, light: `rgba(244, 114, 182, ${baseAlpha * 0.92})`, dark: `rgba(232, 121, 249, ${baseAlpha * 0.88})` },
+            { cx: 0.84 + Math.sin(timeSec * 1.05 + 1.4) * 0.04, rx: 0.34, ry: 0.74 + Math.sin(timeSec * 0.95) * 0.12, light: `rgba(192, 132, 252, ${baseAlpha * 0.9})`, dark: `rgba(244, 114, 182, ${baseAlpha * 0.85})` },
+          ];
+      ctx.save();
+      for (const l of lobes) {
+        const lx = w * l.cx;
+        const r = Math.max(w * l.rx, h * l.ry);
+        const grad = ctx.createRadialGradient(lx, h, 0, lx, h, r);
+        grad.addColorStop(0, isLight ? l.light : l.dark);
+        grad.addColorStop(
+          0.55,
+          isClaude
+            ? isLight
+              ? `rgba(229, 147, 119, ${baseAlpha * 0.28})`
+              : `rgba(217, 119, 87, ${baseAlpha * 0.3})`
+            : isLight
+              ? `rgba(244, 114, 182, ${baseAlpha * 0.28})`
+              : `rgba(168, 85, 247, ${baseAlpha * 0.3})`
+        );
+        grad.addColorStop(1, isClaude ? 'rgba(217, 119, 87, 0)' : 'rgba(168, 85, 247, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      }
+      if (outerFlameGeom.cardHx > 1 && outerFlameGeom.cardHy > 1 && typeof ctx.roundRect === 'function') {
+        const sx = w / Math.max(1, outerFlameGeom.width);
+        const sy = h / Math.max(1, outerFlameGeom.height);
+        const rx = (outerFlameGeom.cardCx - outerFlameGeom.cardHx) * sx;
+        const ry = (outerFlameGeom.height - (outerFlameGeom.cardCy + outerFlameGeom.cardHy)) * sy;
+        const rw = outerFlameGeom.cardHx * 2 * sx;
+        const rh = outerFlameGeom.cardHy * 2 * sy;
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, outerFlameGeom.cardRadius * Math.min(sx, sy));
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  const EMBER_COLORS_DARK = [
+    'rgba(192, 132, 252,',
+    'rgba(232, 121, 249,',
+    'rgba(244, 114, 182,',
+    'rgba(245, 208, 254,',
+  ];
+  const EMBER_COLORS_LIGHT = [
+    'rgba(147, 51, 234,',
+    'rgba(192, 132, 252,',
+    'rgba(236, 72, 153,',
+    'rgba(244, 114, 182,',
+  ];
+  const EMBER_COLORS_CLAUDE_DARK = [
+    'rgba(217, 119, 87,',
+    'rgba(240, 163, 126,',
+    'rgba(245, 198, 158,',
+    'rgba(253, 232, 216,',
+  ];
+  const EMBER_COLORS_CLAUDE_LIGHT = [
+    'rgba(194, 89, 52,',
+    'rgba(217, 119, 87,',
+    'rgba(234, 148, 102,',
+    'rgba(180, 74, 38,',
+  ];
+
+  function spawnOuterEmber(w, h, rangePx, randomProgress, isLight) {
+    const colors =
+      THEME_PRESET === 'claude'
+        ? isLight
+          ? EMBER_COLORS_CLAUDE_LIGHT
+          : EMBER_COLORS_CLAUDE_DARK
+        : isLight
+          ? EMBER_COLORS_LIGHT
+          : EMBER_COLORS_DARK;
+    const spreadCenter = 0.5 + (Math.random() - 0.5) * 0.86;
+    const baseX = spreadCenter * w;
+    const travel = Math.max(140, rangePx);
+    const startY = h - Math.random() * 22;
+    const lifeSpan = 2.4 + Math.random() * 2.8;
+    const age = randomProgress ? Math.random() * lifeSpan : 0;
+    return {
+      baseX,
+      y: startY - (age / lifeSpan) * travel,
+      vy: travel / lifeSpan,
+      radius: 1.1 + Math.random() * 2.3,
+      swayAmp: 6 + Math.random() * 18,
+      swayFreq: 1.2 + Math.random() * 2.0,
+      phase: Math.random() * Math.PI * 2,
+      flickerFreq: 3.5 + Math.random() * 4.5,
+      colorPrefix: colors[Math.floor(Math.random() * colors.length)],
+      age,
+      lifeSpan,
+    };
+  }
+
+  function seedOuterEmbers(isLight) {
+    outerEmbers.length = 0;
+    outerEmbersTheme = isLight;
+    const w = outerParticleCanvas?.width || outerFlameGeom.width || 940;
+    const h = outerParticleCanvas?.height || outerFlameGeom.height || 300;
+    const rangePx = Math.min(h * 0.96, Math.max(120, RUNNING_EFFECT_RANGE * 1.15));
+    const count = 38;
+    for (let i = 0; i < count; i += 1) {
+      outerEmbers.push(spawnOuterEmber(w, h, rangePx, true, isLight));
+    }
+  }
+
+  function ensureOuterParticleCanvas() {
+    const body = document.body;
+    if (!body) return null;
+    let canvas = outerParticleCanvas || document.getElementById(OUTER_PARTICLE_CANVAS_ID);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.id = OUTER_PARTICLE_CANVAS_ID;
+      canvas.setAttribute('aria-hidden', 'true');
+    }
+    if (!canvas.parentElement) {
+      body.appendChild(canvas);
+    }
+    outerParticleCanvas = canvas;
+    if (!outerParticleCtx) {
+      try {
+        outerParticleCtx = canvas.getContext?.('2d') || null;
+      } catch {
+        outerParticleCtx = null;
+      }
+    }
+    return canvas;
+  }
+
+  function resizeOuterParticleCanvas() {
+    if (!outerParticleCanvas) return;
+    const w = Math.max(240, Math.round(outerFlameGeom.width));
+    const h = Math.max(140, Math.round(outerFlameGeom.height));
+    if (outerParticleCanvas.width !== w || outerParticleCanvas.height !== h) {
+      outerParticleCanvas.width = w;
+      outerParticleCanvas.height = h;
+      seedOuterEmbers(isLightTheme());
+    }
+  }
+
+  function renderOuterEmbers(dt, timeSec) {
+    if (!outerParticleCanvas || !outerParticleCtx) return;
+    const ctx = outerParticleCtx;
+    const w = outerParticleCanvas.width;
+    const h = outerParticleCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+    if (outerFlameFade <= 0.004) return;
+
+    const isLight = isLightTheme();
+    if (outerEmbersTheme !== isLight || outerEmbers.length === 0) {
+      seedOuterEmbers(isLight);
+    }
+    const targetCount = 38;
+    const rangePx = Math.min(h * 0.96, Math.max(120, RUNNING_EFFECT_RANGE * 1.15));
+    while (outerEmbers.length < targetCount) {
+      outerEmbers.push(spawnOuterEmber(w, h, rangePx, false, isLight));
+    }
+    if (outerEmbers.length > targetCount) {
+      outerEmbers.length = targetCount;
+    }
+
+    ctx.save();
+    ctx.globalCompositeOperation = isLight ? 'source-over' : 'lighter';
+    for (let i = 0; i < outerEmbers.length; i += 1) {
+      const p = outerEmbers[i];
+      p.age += dt;
+      p.y -= p.vy * dt;
+      if (p.age >= p.lifeSpan || p.y < h - rangePx * 1.05) {
+        outerEmbers[i] = spawnOuterEmber(w, h, rangePx, false, isLight);
+        continue;
+      }
+      const progress = p.age / p.lifeSpan;
+      const fadeIn = Math.min(1, progress / 0.16);
+      const fadeOut = 1 - Math.max(0, (progress - 0.35) / 0.65);
+      const flicker = 0.72 + 0.28 * Math.sin(timeSec * p.flickerFreq + p.phase);
+      const alpha = Math.min(
+        0.96,
+        fadeIn * fadeOut * flicker * 0.78 * RUNNING_EFFECT_INTENSITY * outerFlameFade
+      );
+      if (alpha <= 0.01) continue;
+
+      const x = p.baseX + Math.sin(timeSec * p.swayFreq + p.phase) * p.swayAmp;
+      if (isLight) {
+        const haloR = p.radius * 4.8;
+        const grad = ctx.createRadialGradient(x, p.y, 0, x, p.y, haloR);
+        grad.addColorStop(0, `${p.colorPrefix} ${Math.min(0.65, alpha * 0.72)})`);
+        grad.addColorStop(0.45, `${p.colorPrefix} ${alpha * 0.28})`);
+        grad.addColorStop(1, `${p.colorPrefix} 0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, p.y, haloR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = `${p.colorPrefix} ${Math.min(0.95, alpha * 1.15)})`;
+        ctx.beginPath();
+        ctx.arc(x, p.y, Math.max(1.0, p.radius * 1.05), 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.96, alpha * 1.2)})`;
+        ctx.beginPath();
+        ctx.arc(x, p.y, Math.max(0.55, p.radius * 0.48), 0, Math.PI * 2);
+        ctx.fill();
+
+        if (p.radius > 2.0) {
+          const arm = p.radius * 2.6;
+          ctx.strokeStyle = `${p.colorPrefix} ${Math.min(0.7, alpha * 0.75)})`;
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.moveTo(x - arm, p.y);
+          ctx.lineTo(x + arm, p.y);
+          ctx.moveTo(x, p.y - arm);
+          ctx.lineTo(x, p.y + arm);
+          ctx.stroke();
+        }
+      } else {
+        const haloR = p.radius * 4.4;
+        const grad = ctx.createRadialGradient(x, p.y, 0, x, p.y, haloR);
+        grad.addColorStop(0, `${p.colorPrefix} ${Math.min(1, alpha * 1.15)})`);
+        grad.addColorStop(0.35, `${p.colorPrefix} ${alpha * 0.45})`);
+        grad.addColorStop(1, `${p.colorPrefix} 0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, p.y, haloR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle =
+          THEME_PRESET === 'claude'
+            ? `rgba(255, 247, 237, ${Math.min(0.95, alpha * 1.1)})`
+            : `rgba(253, 244, 255, ${Math.min(0.95, alpha * 1.1)})`;
+        ctx.beginPath();
+        ctx.arc(x, p.y, Math.max(0.7, p.radius * 0.52), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (outerFlameGeom.cardHx > 1 && outerFlameGeom.cardHy > 1 && typeof ctx.roundRect === 'function') {
+      const rx = outerFlameGeom.cardCx - outerFlameGeom.cardHx;
+      const ry = outerFlameGeom.height - (outerFlameGeom.cardCy + outerFlameGeom.cardHy);
+      const rw = outerFlameGeom.cardHx * 2;
+      const rh = outerFlameGeom.cardHy * 2;
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, rw, rh, outerFlameGeom.cardRadius);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function ensureAppleRimOverlay() {
+    const body = document.body;
+    if (!body) return null;
+    let rim = appleRimEl || document.getElementById(APPLE_RIM_ID);
+    if (!rim) {
+      rim = document.createElement('div');
+      rim.id = APPLE_RIM_ID;
+      rim.setAttribute('aria-hidden', 'true');
+      const bloom = document.createElement('span');
+      bloom.className = 'kuromi-apple-rim-bloom';
+      const beam = document.createElement('span');
+      beam.className = 'kuromi-apple-rim-beam';
+      rim.appendChild(bloom);
+      rim.appendChild(beam);
+    }
+    if (!rim.parentElement) {
+      body.appendChild(rim);
+    }
+    appleRimEl = rim;
+    return rim;
+  }
+
+  function resetOuterVoiceGlHandles() {
+    outerVoiceGl = null;
+    outerVoiceProgram = null;
+    outerVoiceUniforms = null;
+  }
+
+  function initOuterVoiceWebGL(canvas) {
+    let gl = null;
+    try {
+      const opts = {
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: false,
+        depth: false,
+        powerPreference: 'low-power',
+      };
+      gl = canvas.getContext?.('webgl', opts)
+        || canvas.getContext?.('webgl2', opts)
+        || canvas.getContext?.('experimental-webgl', opts)
+        || null;
+    } catch {
+      gl = null;
+    }
+    if (!gl) {
+      resetOuterVoiceGlHandles();
+      try {
+        outerVoice2dCtx = canvas.getContext?.('2d') || null;
+      } catch {
+        outerVoice2dCtx = null;
+      }
+      canvas.dataset.renderer = 'fallback';
+      return;
+    }
+
+    const vsSrc = `
+      attribute vec2 a_pos;
+      varying vec2 v_uv;
+      void main() {
+        v_uv = a_pos * 0.5 + 0.5;
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+
+    const fsSrc = `
+      precision highp float;
+      varying vec2 v_uv;
+      uniform vec2 u_res;
+      uniform vec2 u_cssSize;
+      uniform float u_dpr;
+      uniform float u_time;
+      uniform float u_intensity;
+      uniform float u_rangePx;
+      uniform float u_isDark;
+      uniform float u_fade;
+      uniform vec2 u_cardCenter;
+      uniform vec2 u_cardHalf;
+      uniform float u_cardRadius;
+
+      float hash(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p = p * 2.03 + vec2(17.1, 17.1);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      vec3 ramp(float t, float m) {
+        vec3 d0 = vec3(0.020, 0.035, 0.110);
+        vec3 d1y = vec3(0.040, 0.230, 0.480);
+        vec3 d1a = vec3(0.075, 0.255, 0.440);
+        vec3 d2y = vec3(0.260, 0.640, 1.000);
+        vec3 d2a = vec3(0.360, 0.700, 0.960);
+        vec3 d3 = mix(vec3(0.780, 0.860, 1.000), vec3(0.840, 0.940, 1.000), m);
+
+        vec3 l0 = vec3(0.960, 0.980, 1.000);
+        vec3 l1y = vec3(0.700, 0.890, 1.000);
+        vec3 l1a = vec3(0.740, 0.910, 0.990);
+        vec3 l2y = vec3(0.330, 0.760, 0.980);
+        vec3 l2a = vec3(0.400, 0.750, 0.950);
+        vec3 l3 = vec3(0.990, 1.000, 1.000);
+
+        vec3 c0 = mix(l0, d0, u_isDark);
+        vec3 c1 = mix(mix(l1y, l1a, m), mix(d1y, d1a, m), u_isDark);
+        vec3 c2 = mix(mix(l2y, l2a, m), mix(d2y, d2a, m), u_isDark);
+        vec3 c3 = mix(l3, d3, u_isDark);
+
+        return t < 0.45
+          ? mix(c0, c1, t / 0.45)
+          : (t < 0.80 ? mix(c1, c2, (t - 0.45) / 0.35) : mix(c2, c3, (t - 0.80) / 0.20));
+      }
+
+      float lobe(vec2 p, vec2 c, vec2 r, float ang) {
+        vec2 d = p - c;
+        d = vec2(cos(ang) * d.x - sin(ang) * d.y, sin(ang) * d.x + cos(ang) * d.y);
+        return smoothstep(1.55, 0.45, length(d / r));
+      }
+
+      float sdRoundedBox(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + vec2(r);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+      }
+
+      void main() {
+        if (u_fade <= 0.001) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
+        vec2 pxPos = v_uv * u_cssSize;
+        float cardTopY = u_cardCenter.y + u_cardHalf.y;
+        float spreadW = max(u_cardHalf.x * 2.35, 760.0);
+        float spreadH = clamp(u_rangePx * 1.48, 220.0, 480.0);
+        vec2 vuv = vec2(
+          (pxPos.x - u_cardCenter.x) / spreadW + 0.5,
+          (pxPos.y - (cardTopY - 12.0)) / spreadH + 0.42
+        );
+        if (vuv.y < -0.15 || vuv.y > 1.05 || vuv.x < -0.05 || vuv.x > 1.05) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
+
+        float t = u_time;
+        float aspect = spreadW / max(1.0, spreadH);
+        vec2 p = vec2((vuv.x - 0.5) * aspect, vuv.y);
+
+        float level = clamp(
+          0.44 + 0.18 * sin(t * 1.05) + 0.11 * sin(t * 2.15 + 1.2) + 0.06 * cos(t * 3.35 + 0.5),
+          0.18,
+          0.88
+        );
+        float activity = 0.78 + 0.22 * sin(t * 0.72);
+        float uMix = 0.50 + 0.34 * sin(t * 0.26) + 0.12 * cos(t * 0.49);
+
+        vec2 q = p + 0.22 * vec2(
+          fbm(p * 0.55 + vec2(t * 0.04, 0.0)),
+          fbm(p * 0.55 + vec2(3.1, -t * 0.03))
+        ) - 0.11;
+        vec2 src = vec2(mix(-0.28, 0.28, uMix) + 0.10 * sin(t * 0.16), 0.42);
+        vec2 dv = (q - src) * vec2(0.42, 1.05);
+        float glow = exp(-dot(dv, dv) * mix(2.6, 1.3, level));
+        float n = fbm(q * 0.8 + t * 0.05);
+
+        float sp = 1.0 + 0.35 * level;
+        float lobes =
+          lobe(q, src + sp * vec2(-0.42 + 0.10 * sin(t * 0.50), -0.06 + 0.04 * cos(t * 0.45)), vec2(0.62, 0.26) * sp, 0.20 * sin(t * 0.20)) +
+          lobe(q, src + sp * vec2(0.40 + 0.10 * sin(t * 0.63 + 1.0), -0.10 + 0.04 * cos(t * 0.56 + 2.0)), vec2(0.58, 0.28) * sp, -0.20 * sin(t * 0.20 + 1.0)) +
+          lobe(q, src + sp * vec2(-0.12 + 0.10 * sin(t * 0.76 + 2.0), 0.12 + 0.04 * cos(t * 0.67 + 4.0)), vec2(0.66, 0.24) * sp, 0.15 * sin(t * 0.20 + 2.0)) +
+          lobe(q, src + sp * vec2(0.26 + 0.10 * sin(t * 0.89 + 3.0), 0.10 + 0.04 * cos(t * 0.78 + 6.0)), vec2(0.50, 0.22) * sp, -0.15 * sin(t * 0.20 + 3.0)) +
+          lobe(q, src + sp * vec2(0.04 * sin(t * 1.02 + 4.0), -0.02 + 0.04 * cos(t * 0.89 + 8.0)), vec2(0.44, 0.22) * sp, 0.10 * sin(t * 0.20 + 4.0));
+        float soft = 1.0 - exp(-lobes * 0.9);
+        float core = exp(-dot(dv, dv) * mix(4.6, 2.8, level));
+        float field = clamp((glow * 0.6 + core * 0.4) * (0.4 + 0.7 * soft) * (0.85 + 0.3 * n) + 0.05 * soft, 0.0, 1.0) * 0.78;
+        vec3 col = ramp(field, uMix);
+
+        float vy = clamp(vuv.y, 0.0, 1.2);
+        float persp = 1.0 / (0.55 + vy);
+        vec2 g = vec2((pxPos.x - u_cardCenter.x) * persp, spreadH * log(0.55 + vy));
+        g.y += 10.0 * sin(g.x * 0.007 + t * 0.22) + 3.0 * sin(g.x * 0.019 - t * 0.15);
+        vec2 c = fract(g / 8.0) - 0.5;
+        float band = smoothstep(0.35, 0.60, field) * smoothstep(0.95, 0.65, field);
+        float mask = band * smoothstep(0.44, 0.62, vuv.y) * smoothstep(0.95, 0.70, vuv.y) * mix(0.35, 1.0, activity);
+        float r = 0.08 + 0.16 * mask;
+        float dotA = smoothstep(r, r - 0.06, length(c)) * mask;
+        vec3 dotTint = mix(vec3(0.80, 0.88, 1.00), vec3(0.88, 0.95, 1.00), uMix);
+        col = mix(col, mix(vec3(1.0), dotTint, u_isDark), dotA * mix(0.32, 0.24, u_isDark));
+
+        col += (hash(pxPos * u_dpr + fract(t * 7.0) * 91.0) - 0.5) * mix(0.05, 0.07, u_isDark);
+
+        float ex = smoothstep(0.0, 0.28, vuv.x) * smoothstep(1.0, 0.72, vuv.x);
+        float ey = (1.0 - smoothstep(0.58, 1.0, vuv.y)) * smoothstep(-0.08, 0.16, vuv.y);
+        float canvasSafe = smoothstep(0.0, 0.05, v_uv.x) * smoothstep(1.0, 0.95, v_uv.x) * (1.0 - smoothstep(0.86, 1.0, v_uv.y));
+        float cutout = 1.0;
+        if (u_cardHalf.x > 1.0 && u_cardHalf.y > 1.0) {
+          float sdf = sdRoundedBox(pxPos - u_cardCenter, u_cardHalf, u_cardRadius);
+          cutout = smoothstep(-1.0, 2.5, sdf);
+        }
+        float intensityGain = pow(clamp(u_intensity, 0.3, 1.6), 0.72);
+        float a = ex * ey * canvasSafe * u_fade * intensityGain * mix(0.72, 1.0, activity) *
+          clamp(0.32 + 0.70 * glow + 0.15 * level, 0.0, 1.0) * (0.55 + 0.45 * soft) *
+          (1.0 - 0.22 * smoothstep(0.45, 0.72, field)) * cutout;
+        a = clamp(a, 0.0, 0.94);
+
+        gl_FragColor = vec4(col * a, a);
+      }
+    `;
+
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) {
+      resetOuterVoiceGlHandles();
+      outerVoice2dCtx = canvas.getContext?.('2d') || null;
+      canvas.dataset.renderer = 'fallback';
+      return;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      resetOuterVoiceGlHandles();
+      outerVoice2dCtx = canvas.getContext?.('2d') || null;
+      canvas.dataset.renderer = 'fallback';
+      return;
+    }
+
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+    const posLoc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+    outerVoiceGl = gl;
+    outerVoiceProgram = prog;
+    outerVoice2dCtx = null;
+    outerVoiceUniforms = {
+      res: gl.getUniformLocation(prog, 'u_res'),
+      cssSize: gl.getUniformLocation(prog, 'u_cssSize'),
+      dpr: gl.getUniformLocation(prog, 'u_dpr'),
+      time: gl.getUniformLocation(prog, 'u_time'),
+      intensity: gl.getUniformLocation(prog, 'u_intensity'),
+      rangePx: gl.getUniformLocation(prog, 'u_rangePx'),
+      isDark: gl.getUniformLocation(prog, 'u_isDark'),
+      fade: gl.getUniformLocation(prog, 'u_fade'),
+      cardCenter: gl.getUniformLocation(prog, 'u_cardCenter'),
+      cardHalf: gl.getUniformLocation(prog, 'u_cardHalf'),
+      cardRadius: gl.getUniformLocation(prog, 'u_cardRadius'),
+    };
+    canvas.dataset.renderer = 'webgl';
+  }
+
+  function ensureOuterVoiceCanvas() {
+    const body = document.body;
+    if (!body) return null;
+    let canvas = outerVoiceCanvas || document.getElementById(OUTER_VOICE_CANVAS_ID);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.id = OUTER_VOICE_CANVAS_ID;
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.addEventListener?.('webglcontextlost', (e) => {
+        try {
+          e?.preventDefault?.();
+        } catch {}
+        resetOuterVoiceGlHandles();
+        stopOuterFlameLoop();
+      });
+    }
+    if (!canvas.parentElement) {
+      body.appendChild(canvas);
+    }
+    outerVoiceCanvas = canvas;
+    if (!outerVoiceGl && !outerVoice2dCtx) {
+      initOuterVoiceWebGL(canvas);
+    }
+    return canvas;
+  }
+
+  function resizeOuterVoiceCanvas() {
+    if (!outerVoiceCanvas) return;
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const w = Math.max(240, Math.round(outerFlameGeom.width * dpr));
+    const h = Math.max(160, Math.round(outerFlameGeom.height * dpr));
+    if (outerVoiceCanvas.width !== w || outerVoiceCanvas.height !== h) {
+      outerVoiceCanvas.width = w;
+      outerVoiceCanvas.height = h;
+      if (outerVoiceGl) {
+        outerVoiceGl.viewport(0, 0, w, h);
+      }
+    }
+  }
+
+  function renderOuterVoiceFrame(timeSec) {
+    if (!outerVoiceCanvas) return;
+    const isLight = isLightTheme();
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    if (outerVoiceGl && outerVoiceProgram && outerVoiceUniforms) {
+      const gl = outerVoiceGl;
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (outerFlameFade <= 0.004) return;
+      gl.useProgram(outerVoiceProgram);
+      gl.uniform2f(outerVoiceUniforms.res, outerVoiceCanvas.width, outerVoiceCanvas.height);
+      gl.uniform2f(outerVoiceUniforms.cssSize, outerFlameGeom.width, outerFlameGeom.height);
+      gl.uniform1f(outerVoiceUniforms.dpr, dpr);
+      gl.uniform1f(outerVoiceUniforms.time, timeSec);
+      gl.uniform1f(outerVoiceUniforms.intensity, RUNNING_EFFECT_INTENSITY);
+      gl.uniform1f(outerVoiceUniforms.rangePx, RUNNING_EFFECT_RANGE);
+      gl.uniform1f(outerVoiceUniforms.isDark, isLight ? 0.0 : 1.0);
+      gl.uniform1f(outerVoiceUniforms.fade, outerFlameFade);
+      gl.uniform2f(outerVoiceUniforms.cardCenter, outerFlameGeom.cardCx, outerFlameGeom.cardCy);
+      gl.uniform2f(outerVoiceUniforms.cardHalf, outerFlameGeom.cardHx, outerFlameGeom.cardHy);
+      gl.uniform1f(outerVoiceUniforms.cardRadius, outerFlameGeom.cardRadius);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    } else if (outerVoice2dCtx) {
+      const ctx = outerVoice2dCtx;
+      const w = outerVoiceCanvas.width;
+      const h = outerVoiceCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (outerFlameFade <= 0.004) return;
+      const sx = w / Math.max(1, outerFlameGeom.width);
+      const sy = h / Math.max(1, outerFlameGeom.height);
+      const cx = (outerFlameGeom.cardCx || outerFlameGeom.width * 0.5) * sx;
+      const topY = (outerFlameGeom.height - (outerFlameGeom.cardCy + outerFlameGeom.cardHy)) * sy;
+      const r = Math.max(w * 0.42, RUNNING_EFFECT_RANGE * sy);
+      const alpha = Math.min(0.84, (isLight ? 0.42 : 0.62) * RUNNING_EFFECT_INTENSITY * outerFlameFade);
+      ctx.save();
+      const grad = ctx.createRadialGradient(cx, topY + 12 * sy, 0, cx, topY, r);
+      grad.addColorStop(0, isLight ? `rgba(84, 174, 255, ${alpha})` : `rgba(120, 196, 255, ${alpha})`);
+      grad.addColorStop(0.42, isLight ? `rgba(56, 170, 245, ${alpha * 0.45})` : `rgba(40, 120, 230, ${alpha * 0.48})`);
+      grad.addColorStop(1, 'rgba(40, 120, 230, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      if (outerFlameGeom.cardHx > 1 && outerFlameGeom.cardHy > 1 && typeof ctx.roundRect === 'function') {
+        const rx = (outerFlameGeom.cardCx - outerFlameGeom.cardHx) * sx;
+        const ry = (outerFlameGeom.height - (outerFlameGeom.cardCy + outerFlameGeom.cardHy)) * sy;
+        const rw = outerFlameGeom.cardHx * 2 * sx;
+        const rh = outerFlameGeom.cardHy * 2 * sy;
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, outerFlameGeom.cardRadius * Math.min(sx, sy));
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  function ensureVoiceRingOverlay() {
+    const body = document.body;
+    if (!body) return null;
+    let ring = voiceRingEl || document.getElementById(VOICE_RING_ID);
+    if (!ring) {
+      ring = document.createElement('div');
+      ring.id = VOICE_RING_ID;
+      ring.setAttribute('aria-hidden', 'true');
+    }
+    if (!ring.parentElement) {
+      body.appendChild(ring);
+    }
+    voiceRingEl = ring;
+    return ring;
+  }
+
+  function renderAllOuterCanvasEffects(dt, timeSec) {
+    if (RUNNING_EFFECT === 'webgl-flame') {
+      renderOuterFlameFrame(timeSec);
+    } else if (RUNNING_EFFECT === 'embers') {
+      renderOuterEmbers(dt, timeSec);
+    } else if (RUNNING_EFFECT === 'voice-glow') {
+      renderOuterVoiceFrame(timeSec);
+    }
+  }
+
+  function stopOuterFlameLoop() {
+    if (outerFlameRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(outerFlameRaf);
+    }
+    outerFlameRaf = 0;
+  }
+
+  function resolveSleepTier() {
+    if (PERFORMANCE_MODE === 'off') return 'active';
+    if (typeof document !== 'undefined' && document.hidden) return 'sleep';
+    if (isBlurSettled) return PERFORMANCE_MODE === 'eco' ? 'sleep' : 'throttle';
+    return 'active';
+  }
+
+  function syncInactivePauseStyle(sleeping) {
+    try {
+      const existing = document.getElementById(INACTIVE_PAUSE_STYLE_ID);
+      if (sleeping) {
+        if (!existing) {
+          const st = document.createElement('style');
+          st.id = INACTIVE_PAUSE_STYLE_ID;
+          st.textContent = INACTIVE_PAUSE_CSS;
+          (document.head || document.documentElement)?.appendChild?.(st);
+        }
+      } else if (existing) {
+        existing.remove?.();
+      }
+    } catch {}
+  }
+
+  function syncWindowActivityState() {
+    const tier = resolveSleepTier();
+    const body = document.body;
+    if (tier === 'sleep') {
+      syncInactivePauseStyle(true);
+      body?.setAttribute?.('data-kuromi-window-inactive', '1');
+      stopOuterFlameLoop();
+      if (outerFlameCanvas) outerFlameCanvas.style.visibility = 'hidden';
+      if (outerParticleCanvas) outerParticleCanvas.style.visibility = 'hidden';
+      if (outerVoiceCanvas) outerVoiceCanvas.style.visibility = 'hidden';
+    } else {
+      syncInactivePauseStyle(false);
+      body?.removeAttribute?.('data-kuromi-window-inactive');
+      if (outerFlameCanvas) outerFlameCanvas.style.visibility = '';
+      if (outerParticleCanvas) outerParticleCanvas.style.visibility = '';
+      if (outerVoiceCanvas) outerVoiceCanvas.style.visibility = '';
+      if (pendingDomSyncOnWake) {
+        pendingDomSyncOnWake = false;
+        scheduleKuromiDomEnhance();
+      }
+      if (outerFlameDesired || outerFlameFade > 0.005) {
+        ensureOuterFlameLoop();
+      }
+    }
+  }
+
+  function tickOuterFlame(now) {
+    outerFlameRaf = 0;
+    const tier = resolveSleepTier();
+    if (tier === 'sleep') return;
+    const ts = typeof now === 'number' ? now : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const minFrameMs = tier === 'throttle' ? 83 : 33;
+    const needsCanvasLoop =
+      RUNNING_EFFECT === 'webgl-flame' ||
+      RUNNING_EFFECT === 'embers' ||
+      RUNNING_EFFECT === 'voice-glow';
+    if (outerFlameLastDrawTs && ts - outerFlameLastDrawTs < minFrameMs) {
+      if (needsCanvasLoop && (outerFlameDesired || outerFlameFade > 0.005) && typeof requestAnimationFrame === 'function') {
+        outerFlameRaf = requestAnimationFrame(tickOuterFlame);
+      }
+      return;
+    }
+    outerFlameLastDrawTs = ts;
+    if (!outerFlameStartTs) outerFlameStartTs = ts;
+    const dt = outerFlameLastTs ? Math.min(0.12, Math.max(0.001, (ts - outerFlameLastTs) / 1000)) : 0.016;
+    outerFlameLastTs = ts;
+
+    const target = outerFlameDesired ? 1.0 : 0.0;
+    outerFlameFade += (target - outerFlameFade) * Math.min(1, dt * 6.5);
+    if (Math.abs(target - outerFlameFade) < 0.004) {
+      outerFlameFade = target;
+    }
+
+    const elapsedSec = ((ts - outerFlameStartTs) * 0.001) % 3600;
+    renderAllOuterCanvasEffects(dt, elapsedSec);
+
+    if (needsCanvasLoop && (outerFlameDesired || outerFlameFade > 0.005)) {
+      if (typeof requestAnimationFrame === 'function') {
+        outerFlameRaf = requestAnimationFrame(tickOuterFlame);
+      }
+    }
+  }
+
+  function ensureOuterFlameLoop() {
+    const needsCanvasLoop =
+      RUNNING_EFFECT === 'webgl-flame' ||
+      RUNNING_EFFECT === 'embers' ||
+      RUNNING_EFFECT === 'voice-glow';
+    if (!needsCanvasLoop) {
+      stopOuterFlameLoop();
+      return;
+    }
+    if (resolveSleepTier() === 'sleep') {
+      stopOuterFlameLoop();
+      return;
+    }
+    if (!outerFlameDesired && outerFlameFade <= 0.005) {
+      outerFlameFade = 0;
+      renderAllOuterCanvasEffects(0.016, 0);
+      stopOuterFlameLoop();
+      return;
+    }
+    if (outerFlameRaf) return;
+    if (typeof requestAnimationFrame === 'function') {
+      const nowTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (!outerFlameStartTs) outerFlameStartTs = nowTs;
+      outerFlameLastTs = nowTs;
+      outerFlameRaf = requestAnimationFrame(tickOuterFlame);
+    } else {
+      outerFlameFade = outerFlameDesired ? 1.0 : 0.0;
+      renderAllOuterCanvasEffects(0.016, 0);
+    }
+  }
+
+  function onWindowBlur() {
+    isWindowBlurred = true;
+    if (PERFORMANCE_MODE === 'off') return;
+    if (blurSleepTimer) clearTimeout(blurSleepTimer);
+    const delay = PERFORMANCE_MODE === 'eco' ? 1200 : 1500;
+    blurSleepTimer = setTimeout(() => {
+      blurSleepTimer = 0;
+      if (isWindowBlurred) {
+        isBlurSettled = true;
+        syncWindowActivityState();
+      }
+    }, delay);
+  }
+
+  function onWindowFocus() {
+    if (blurSleepTimer) {
+      clearTimeout(blurSleepTimer);
+      blurSleepTimer = 0;
+    }
+    isWindowBlurred = false;
+    isBlurSettled = false;
+    syncWindowActivityState();
+  }
+
+  function onOuterFlameVisibilityChange() {
+    syncWindowActivityState();
+  }
+
+  function onPerformanceModeChange(ev) {
+    const nextMode = ev?.detail?.performanceMode ?? window.__KUROMI_PERFORMANCE_MODE__;
+    if (!VALID_PERF_MODES.has(nextMode)) return;
+    PERFORMANCE_MODE = nextMode;
+    if (PERFORMANCE_MODE === 'off') {
+      if (blurSleepTimer) {
+        clearTimeout(blurSleepTimer);
+        blurSleepTimer = 0;
+      }
+      isBlurSettled = false;
+    } else if (isWindowBlurred) {
+      isBlurSettled = true;
+    }
+    syncWindowActivityState();
+  }
+
+  function applyOuterFlameGeometry(body, chatStage, composerCard) {
+    if (!body || !composerCard) return false;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1200;
+    const stageRect = chatStage && chatStage.isConnected !== false ? chatStage.getBoundingClientRect?.() : null;
+    const cardRect = composerCard.getBoundingClientRect?.();
+    const cardCss = getComputedStyle(composerCard);
+    const useStageX = Boolean(stageRect && stageRect.width >= (cardRect?.width || 0));
+    const leftPx = Math.max(0, Math.round(useStageX ? stageRect.left : 0));
+    const rawWidth = useStageX ? stageRect.width : vw;
+    const widthPx = Math.max(240, Math.round(Math.min(vw - leftPx, rawWidth)));
+    let visibleBottom = vh;
+    if (stageRect && stageRect.bottom >= (cardRect?.bottom || 0) - 24 && stageRect.bottom <= vh + 2) {
+      visibleBottom = stageRect.bottom;
+    } else if (cardRect && cardRect.bottom > 0) {
+      visibleBottom = Math.min(vh, cardRect.bottom + 16);
+    }
+    const bottomPx = Math.max(0, Math.round(vh - visibleBottom));
+    const desiredHeight = Math.round(RUNNING_EFFECT_RANGE * 1.48);
+    const maxStageHeight = Math.max(340, Math.round(vh * 0.62));
+    const heightPx = Math.round(Math.min(maxStageHeight, Math.max(220, desiredHeight)));
+    const cardHx = Math.max(0, (cardRect?.width || 0) * 0.5);
+    const cardHy = Math.max(0, (cardRect?.height || 0) * 0.5);
+    const cardCx = cardHx > 0 ? (cardRect.left + cardHx) - leftPx : widthPx * 0.5;
+    const cardCy = cardHy > 0 ? visibleBottom - (cardRect.top + cardHy) : 70;
+    const cardRadius = Math.max(8, Math.min(28, parseFloat(cardCss?.borderTopLeftRadius || cardCss?.borderRadius || '18') || 18));
+    const cardLeftPx = Math.round(cardRect?.left ?? (leftPx + widthPx * 0.1));
+    const cardTopPx = Math.round(cardRect?.top ?? (vh - 140));
+    const cardWidthPx = Math.round(cardRect?.width || 720);
+    const cardHeightPx = Math.round(cardRect?.height || 100);
+    outerFlameGeom = { left: leftPx, width: widthPx, bottom: bottomPx, height: heightPx, cardCx, cardCy, cardHx, cardHy, cardRadius };
+
+    const geomKey = `${leftPx}|${widthPx}|${bottomPx}|${heightPx}|${Math.round(cardCx)}|${Math.round(cardCy)}|${Math.round(cardHx)}|${Math.round(cardHy)}|${RUNNING_EFFECT_INTENSITY}|${RUNNING_EFFECT_RANGE}`;
+    if (geomKey !== lastOuterFlameGeom) {
+      lastOuterFlameGeom = geomKey;
+      body.style?.setProperty?.('--kuromi-flame-left', `${leftPx}px`);
+      body.style?.setProperty?.('--kuromi-flame-width', `${widthPx}px`);
+      body.style?.setProperty?.('--kuromi-flame-bottom', `${bottomPx}px`);
+      body.style?.setProperty?.('--kuromi-flame-height', `${heightPx}px`);
+      body.style?.setProperty?.('--kuromi-effect-intensity', String(RUNNING_EFFECT_INTENSITY));
+      body.style?.setProperty?.('--kuromi-effect-range', `${RUNNING_EFFECT_RANGE}px`);
+      body.style?.setProperty?.('--kuromi-card-left', `${cardLeftPx}px`);
+      body.style?.setProperty?.('--kuromi-card-top', `${cardTopPx}px`);
+      body.style?.setProperty?.('--kuromi-card-width', `${cardWidthPx}px`);
+      body.style?.setProperty?.('--kuromi-card-height', `${cardHeightPx}px`);
+      body.style?.setProperty?.('--kuromi-card-radius', `${cardRadius}px`);
+      // 排空本次仅写入特效坐标变量产生的 DOM 属性突变，防止自激唤醒 themeObserver
+      try {
+        themeObserver?.takeRecords?.();
+      } catch {}
+    }
+    return true;
+  }
+
+  function syncOuterFlameGeometryOnly() {
+    try {
+      const body = document.body;
+      if (!body || !outerFlameDesired || !cachedComposerCard || cachedComposerCard.isConnected === false) return false;
+      applyOuterFlameGeometry(body, cachedChatStage, cachedComposerCard);
+      if (RUNNING_EFFECT === 'webgl-flame') {
+        resizeOuterFlameCanvas();
+      } else if (RUNNING_EFFECT === 'embers') {
+        resizeOuterParticleCanvas();
+      } else if (RUNNING_EFFECT === 'voice-glow') {
+        resizeOuterVoiceCanvas();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function syncKuromiSpecialNodes() {
+    try {
+      const body = document.body;
+      if (!body) return;
+
+      // --- A. 精准识别设置弹窗 / 全屏设置界面（左侧设置栏 + 右侧内容区，与主页 .agy-inset-shell 互不干扰） ---
+      let settingsRoot = null;
+      let settingsNav = null;
+      let settingsMain = null;
+      const modalRoot = document.querySelector('.settings-modal-container');
+      if (modalRoot) {
+        const splitRoot = modalRoot.querySelector('[data-split-root="true"]');
+        if (splitRoot && splitRoot.children.length >= 2) {
+          settingsRoot = modalRoot;
+          settingsNav = splitRoot.children[0];
+          settingsMain = splitRoot.children[1];
+        }
+      }
+      if (!settingsRoot) {
+        const navCandidates = document.querySelectorAll('aside, nav, div');
+        for (const el of navCandidates) {
+          if (el.closest?.('.agy-inset-shell [role="navigation"]')) continue;
+          const rect = el.getBoundingClientRect?.();
+          if (!rect || rect.width < 150 || rect.width > 330 || rect.height < 320) continue;
+          if (rect.left > 160) continue;
+          const txt = String(el.textContent || '');
+          const hasSettingsLabels =
+            (txt.includes('通用') && (txt.includes('外观') || txt.includes('快捷键') || txt.includes('应用设置'))) ||
+            (/\bGeneral\b/.test(txt) && (/\bAppearance\b/.test(txt) || /\bShortcuts\b/.test(txt)));
+          if (!hasSettingsLabels) continue;
+          const parent = el.parentElement;
+          if (!parent || parent === body || parent === document.documentElement) continue;
+          let siblingMain = null;
+          for (const sib of parent.children) {
+            if (sib === el) continue;
+            const sr = sib.getBoundingClientRect?.();
+            if (sr && sr.width >= 320 && sr.height >= 320) {
+              siblingMain = sib;
+              break;
+            }
+          }
+          if (siblingMain) {
+            settingsRoot = parent;
+            settingsNav = el;
+            settingsMain = siblingMain;
+          }
+        }
+      }
+
+      for (const old of document.querySelectorAll('[data-kuromi-settings-root="1"]')) {
+        if (old !== settingsRoot) old.removeAttribute('data-kuromi-settings-root');
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-settings-nav="1"]')) {
+        if (old !== settingsNav) old.removeAttribute('data-kuromi-settings-nav');
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-settings-main="1"]')) {
+        if (old !== settingsMain) old.removeAttribute('data-kuromi-settings-main');
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-settings-ancestor="1"]')) {
+        old.removeAttribute('data-kuromi-settings-ancestor');
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-settings-nav-active]')) {
+        old.removeAttribute('data-kuromi-settings-nav-active');
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-selected-card]')) {
+        old.removeAttribute('data-kuromi-selected-card');
+      }
+      if (settingsRoot && settingsNav && settingsMain) {
+        if (!settingsRoot.classList.contains('settings-modal-container')) {
+          let anc = settingsRoot.parentElement;
+          while (anc && anc !== body && anc !== document.documentElement) {
+            anc.setAttribute('data-kuromi-settings-ancestor', '1');
+            anc = anc.parentElement;
+          }
+        }
+        if (settingsRoot.getAttribute('data-kuromi-settings-root') !== '1') {
+          settingsRoot.setAttribute('data-kuromi-settings-root', '1');
+        }
+        if (settingsNav.getAttribute('data-kuromi-settings-nav') !== '1') {
+          settingsNav.setAttribute('data-kuromi-settings-nav', '1');
+        }
+        if (settingsMain.getAttribute('data-kuromi-settings-main') !== '1') {
+          settingsMain.setAttribute('data-kuromi-settings-main', '1');
+        }
+      }
+
+      const nextHiddenAppearance = new Set();
+      const appearanceNavScope = settingsNav || document;
+      let appearNavBtn = appearanceNavScope.querySelector('[data-testid="settings-nav-item-Appearance"]');
+      if (!appearNavBtn && settingsNav) {
+        for (const item of settingsNav.querySelectorAll('button, a, [role="tab"]')) {
+          if (item.closest?.('#agy-kuromi-suite-stage')) continue;
+          const navText = String(item.textContent || '').replace(/\s+/g, ' ').trim();
+          if (/^(?:外观|Appearance)$/i.test(navText)) {
+            appearNavBtn = item;
+            break;
+          }
+        }
+      }
+      if (appearNavBtn && !appearNavBtn.closest?.('#agy-kuromi-suite-stage')) {
+        const isAppearActive =
+          appearNavBtn.classList?.contains('bg-sidebar-secondary') ||
+          appearNavBtn.getAttribute('aria-selected') === 'true' ||
+          appearNavBtn.getAttribute('aria-current') === 'page' ||
+          appearNavBtn.getAttribute('data-active') === 'true' ||
+          appearNavBtn.getAttribute('data-selected') === 'true';
+        if (isAppearActive) {
+          let generalNavBtn = appearanceNavScope.querySelector('[data-testid="settings-nav-item-General"]');
+          if (!generalNavBtn && settingsNav) {
+            for (const item of settingsNav.querySelectorAll('button, a, [role="tab"]')) {
+              if (item === appearNavBtn || item.closest?.('#agy-kuromi-suite-stage')) continue;
+              const navText = String(item.textContent || '').replace(/\s+/g, ' ').trim();
+              if (/^(?:通用|General)$/i.test(navText)) {
+                generalNavBtn = item;
+                break;
+              }
+            }
+          }
+          if (generalNavBtn && typeof generalNavBtn.click === 'function') {
+            generalNavBtn.click();
+          }
+        }
+        nextHiddenAppearance.add(appearNavBtn);
+        const navParent = appearNavBtn.parentElement;
+        if (navParent && navParent !== settingsNav && navParent !== body && navParent.children?.length === 1) {
+          nextHiddenAppearance.add(navParent);
+        }
+      }
+
+      const appearanceScope = settingsMain || document;
+      for (const h2 of appearanceScope.querySelectorAll('h2')) {
+        if (h2.closest?.('#agy-kuromi-suite-stage')) continue;
+        const h2Text = String(h2.textContent || '').replace(/\s+/g, ' ').trim();
+        if (h2Text !== '外观' && !/^Appearance$/i.test(h2Text)) continue;
+        let sec = h2;
+        while (
+          sec.parentElement &&
+          sec.parentElement !== appearanceScope &&
+          sec.parentElement !== body &&
+          sec.parentElement.querySelectorAll('h2').length === 1
+        ) {
+          sec = sec.parentElement;
+        }
+        const secText = String(sec.textContent || '');
+        if (
+          /(对话步骤细节|深色主题|浅色主题|对比度|对话区宽度|屏幕阅读器|\bDark Theme\b|\bLight Theme\b|\bContrast\b|\bConversation Layout\b|\bScreen reader\b)/i.test(
+            secText
+          )
+        ) {
+          nextHiddenAppearance.add(sec);
+        }
+      }
+
+      for (const h3 of appearanceScope.querySelectorAll('h3')) {
+        const headingText = String(h3.textContent || '').trim();
+        if (h3.closest('#agy-kuromi-suite-stage')) continue;
+        const card = h3.closest('div.space-y-2');
+        if (!card || card === settingsMain) continue;
+        const cardText = String(card.textContent || '');
+        const isAppearanceThemeCard =
+          (headingText === '外观' || /^Appearance$/i.test(headingText)) &&
+          /(主题|\bTheme\b)/i.test(cardText) &&
+          /(对比度|\bContrast\b|字体|\bFont\b|字号|\bFont Size\b)/i.test(cardText);
+        const isPresetColorCard =
+          (headingText === '深色主题' || headingText === '浅色主题' || /^(?:Dark|Light)\s+Theme$/i.test(headingText)) &&
+          /(预设|\bPreset\b|背景色|\bBackground\b|强调色|\bAccent\b)/i.test(cardText);
+        const isConversationDetailCard =
+          (headingText === '对话' || /^(?:Conversation|Thread)$/i.test(headingText)) &&
+          /(对话步骤细节|step\s+detail|Verbose)/i.test(cardText);
+        const isConversationLayoutCard =
+          (headingText === '对话布局' || /^Conversation\s+Layout$/i.test(headingText)) &&
+          /(对话区宽度|\bwidth\b)/i.test(cardText);
+        const isAccessibilityCard =
+          (headingText === '辅助功能' || /^Accessibility$/i.test(headingText)) &&
+          /(屏幕阅读器|Screen\s+reader)/i.test(cardText);
+        if (
+          isAppearanceThemeCard ||
+          isPresetColorCard ||
+          isConversationDetailCard ||
+          isConversationLayoutCard ||
+          isAccessibilityCard
+        ) {
+          nextHiddenAppearance.add(card);
+        }
+      }
+
+      for (const el of nextHiddenAppearance) {
+        if (el.getAttribute('data-kuromi-hidden-appearance') !== '1') {
+          el.setAttribute('data-kuromi-hidden-appearance', '1');
+        }
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-hidden-appearance="1"]')) {
+        if (!nextHiddenAppearance.has(old)) {
+          old.removeAttribute('data-kuromi-hidden-appearance');
+        }
+      }
+
+      const isUsageMenuItem = (el) => {
+        if (!el || el.closest?.('[data-kes-root="1"]')) return false;
+        if (el.querySelector?.('[data-testid="model-selector-effort-group"], [data-testid="model-selector-orchestrator"]')) {
+          return false;
+        }
+        const tid = el.getAttribute?.('data-testid') || '';
+        if (tid === 'model-selector-plan-footer' || tid === 'model-selector-view-usage') return true;
+        if (el.querySelector?.('[data-testid="model-selector-plan-name"]')) return true;
+        const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        return /^(?:view\s+usage|查看用量|view\s+plans|查看方案|查看套餐)$/i.test(txt);
+      };
+      const getSiblingNeighbors = (el) => {
+        if (!el) return { prev: null, next: null };
+        if ('previousElementSibling' in el || 'nextElementSibling' in el) {
+          return { prev: el.previousElementSibling || null, next: el.nextElementSibling || null };
+        }
+        const kids = el.parentElement?.children;
+        if (!Array.isArray(kids)) return { prev: null, next: null };
+        const idx = kids.indexOf(el);
+        return {
+          prev: idx > 0 ? kids[idx - 1] : null,
+          next: idx >= 0 && idx + 1 < kids.length ? kids[idx + 1] : null,
+        };
+      };
+      const hasNoVisibleNativeAfter = (el) => {
+        let cur = getSiblingNeighbors(el).next;
+        while (cur) {
+          const isExtra =
+            cur.getAttribute?.('data-kes-root') === '1' ||
+            cur.getAttribute?.('data-kes-hidden-usage') === '1' ||
+            cur.getAttribute?.('data-kuromi-hidden-usage') === '1';
+          if (!isExtra) return false;
+          cur = getSiblingNeighbors(cur).next;
+        }
+        return true;
+      };
+      const nextHiddenUsage = new Set();
+      for (const panel of document.querySelectorAll('[data-testid="model-selector-panel"]')) {
+        for (const item of panel.querySelectorAll('[role="menuitem"], button, a, [data-testid="model-selector-plan-footer"], [data-testid="model-selector-view-usage"]')) {
+          if (!isUsageMenuItem(item)) continue;
+          nextHiddenUsage.add(item);
+          let directChild = item;
+          const parent = item.parentElement;
+          if (parent && parent !== panel && parent.parentElement === panel) {
+            const parentItems = Array.from(parent.querySelectorAll('[role="menuitem"], button, a, [data-testid="model-selector-plan-footer"], [data-testid="model-selector-view-usage"]'));
+            if (parentItems.length > 0 && parentItems.every(isUsageMenuItem)) {
+              nextHiddenUsage.add(parent);
+              directChild = parent;
+            }
+          }
+          if (directChild.parentElement === panel) {
+            const { prev } = getSiblingNeighbors(directChild);
+            if (hasNoVisibleNativeAfter(directChild) && prev?.getAttribute?.('role') === 'separator') {
+              nextHiddenUsage.add(prev);
+            }
+          }
+        }
+      }
+      for (const el of nextHiddenUsage) {
+        if (el.getAttribute('data-kuromi-hidden-usage') !== '1') {
+          el.setAttribute('data-kuromi-hidden-usage', '1');
+        }
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-hidden-usage="1"]')) {
+        if (!nextHiddenUsage.has(old)) {
+          old.removeAttribute('data-kuromi-hidden-usage');
+        }
+      }
+
+      const href = String(window.location?.href || '').toLowerCase();
+      const headerText = String(
+        document.querySelector('[data-main-content-header]')?.textContent || ''
+      );
+      const isSettings =
+        Boolean(settingsRoot) ||
+        href.includes('/settings') ||
+        /\bsettings\b|设置|自定义配置/i.test(headerText) ||
+        Boolean(document.querySelector('[data-main-content-body] [data-testid*="settings" i]'));
+      if (isSettings) {
+        if (body.getAttribute('data-kuromi-settings-view') !== '1') {
+          body.setAttribute('data-kuromi-settings-view', '1');
+        }
+      } else if (body.hasAttribute('data-kuromi-settings-view')) {
+        body.removeAttribute('data-kuromi-settings-view');
+      }
+
+      const mainBody = document.querySelector('[data-main-content-body]') || body;
+      const buttons = mainBody.querySelectorAll('button');
+      for (const btn of buttons) {
+        const tid = String(btn.getAttribute('data-testid') || '').toLowerCase();
+        const aria = String(btn.getAttribute('aria-label') || btn.getAttribute('title') || '').toLowerCase();
+        const isStopOrCancel =
+          tid.includes('stop') ||
+          tid.includes('cancel') ||
+          tid.includes('voice') ||
+          tid.includes('mic') ||
+          aria.includes('stop') ||
+          aria.includes('cancel') ||
+          aria.includes('停止') ||
+          aria.includes('取消') ||
+          aria.includes('voice') ||
+          aria.includes('语音');
+
+        let isSend = false;
+        if (!isStopOrCancel) {
+          if (
+            tid.includes('send') ||
+            tid.includes('submit') ||
+            aria.includes('send') ||
+            aria.includes('submit') ||
+            aria.includes('发送') ||
+            aria.includes('提交')
+          ) {
+            isSend = true;
+          } else if (btn.getAttribute('data-kuromi-send-btn') === '1') {
+            // 已经标记过的圆形按钮，只要没变成停止键且仍带 SVG 就保持标记
+            const rect = btn.getBoundingClientRect?.();
+            if (rect && rect.width >= 24 && rect.width <= 46 && Math.abs(rect.width - rect.height) <= 4 && btn.querySelector('svg')) {
+              isSend = true;
+            }
+          } else {
+            const cls = String(btn.className || '');
+            if (cls.includes('rounded-full') && btn.querySelector('svg') && !(btn.textContent && btn.textContent.trim())) {
+              const rect = btn.getBoundingClientRect?.();
+              if (rect && rect.width >= 24 && rect.width <= 46 && Math.abs(rect.width - rect.height) <= 4) {
+                const bg = getComputedStyle(btn).backgroundColor || '';
+                const m = bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+                if (m) {
+                  const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+                  if (b > r + 35 && b > g + 15) {
+                    isSend = true;
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (isSend) {
+          if (btn.getAttribute('data-kuromi-send-btn') !== '1') {
+            btn.setAttribute('data-kuromi-send-btn', '1');
+          }
+        } else if (btn.hasAttribute('data-kuromi-send-btn')) {
+          btn.removeAttribute('data-kuromi-send-btn');
+        }
+      }
+
+      // --- B. 识别底部对话输入卡片 (Composer) 及「对话中」火焰动效状态 ---
+      let composerCard = null;
+      let composerDock = null;
+      const editorSelectors = [
+        '[data-lexical-editor="true"]',
+        '.ProseMirror[contenteditable="true"]',
+        '[contenteditable="true"][role="textbox"]',
+        '[contenteditable="true"]',
+        'textarea',
+      ];
+      const seenEditors = new Set();
+      const candidateEditors = [];
+      for (const sel of editorSelectors) {
+        let list = [];
+        try {
+          list = mainBody.querySelectorAll(sel) || [];
+        } catch {
+          list = [];
+        }
+        for (const ed of list) {
+          if (!ed || seenEditors.has(ed)) continue;
+          seenEditors.add(ed);
+          if (
+            ed.closest?.(
+              '#ag-usage-monitor-capsule, #ag-usage-monitor-portal, #agy-kuromi-suite-stage, [data-kuromi-settings-root="1"], .settings-modal-container, .quick-input-widget, .suggest-widget, .find-widget, .monaco-dialog-box'
+            )
+          ) {
+            continue;
+          }
+          const cs = getComputedStyle(ed);
+          if (!cs || cs.display === 'none' || cs.visibility === 'hidden') continue;
+          const rect = ed.getBoundingClientRect?.();
+          if (!rect || rect.width < 100 || rect.height < 12 || rect.height > 520) continue;
+          let score = Math.min(1200, rect.width) + Math.max(0, rect.bottom) * 0.25;
+          if (ed.closest?.('[data-testid="conversation-view"][data-cascade-id]:not([hidden])')) {
+            score += 2000;
+          }
+          if (document.activeElement && (ed === document.activeElement || ed.contains?.(document.activeElement))) {
+            score += 1000;
+          }
+          candidateEditors.push({ ed, score });
+        }
+      }
+      candidateEditors.sort((a, b) => b.score - a.score);
+      const activeEditor = candidateEditors[0]?.ed || null;
+
+      if (activeEditor) {
+        let cur = activeEditor.parentElement;
+        for (let depth = 0; depth < 10 && cur && cur !== mainBody && cur !== body && cur !== document.documentElement; depth += 1) {
+          const cr = cur.getBoundingClientRect?.();
+          if (cr && cr.height > 460) break;
+          if (cr && cr.width >= 220 && cr.height >= 48) {
+            const btnCount = cur.querySelectorAll?.('button, [role="button"]')?.length || 0;
+            if (btnCount >= 2) {
+              const cs = getComputedStyle(cur);
+              const radius = parseFloat(cs?.borderTopLeftRadius || cs?.borderRadius || '0') || 0;
+              const borderW = parseFloat(cs?.borderTopWidth || '0') || 0;
+              const cls = String(cur.className || '').toLowerCase();
+              if (
+                radius >= 8 ||
+                borderW > 0 ||
+                String(cur.tagName || '').toLowerCase() === 'form' ||
+                cls.includes('composer')
+              ) {
+                composerCard = cur;
+                break;
+              }
+            }
+          }
+          cur = cur.parentElement;
+        }
+        if (composerCard) {
+          const cardRect = composerCard.getBoundingClientRect?.();
+          const cardHeight = cardRect?.height || 0;
+          const cardWidth = cardRect?.width || 0;
+          const maxDockHeight = Math.max(cardHeight + 180, 320);
+          let bestDockWidth = cardWidth - 1;
+          let dockAnc = composerCard.parentElement;
+          for (let d = 0; d < 5 && dockAnc && dockAnc !== mainBody && dockAnc !== body && dockAnc !== document.documentElement; d += 1) {
+            const dr = dockAnc.getBoundingClientRect?.();
+            if (
+              dr &&
+              dr.width >= cardWidth &&
+              dr.height > 0 &&
+              dr.height <= maxDockHeight
+            ) {
+              if (dr.width >= bestDockWidth) {
+                bestDockWidth = dr.width;
+                composerDock = dockAnc;
+              }
+            } else {
+              break;
+            }
+            dockAnc = dockAnc.parentElement;
+          }
+        }
+      }
+
+      let isCurrentChatRunning = body.getAttribute('data-kuromi-chat-live') === 'running';
+      if (!isCurrentChatRunning) {
+        const selectedRow = document.querySelector(
+          '.agy-sidebar-row[data-selected="true"], [data-testid^="conversation-row-"][data-selected="true"]'
+        );
+        if (
+          selectedRow &&
+          (selectedRow.getAttribute('data-kuromi-live') === 'running' ||
+            Boolean(selectedRow.querySelector?.('[data-testid="status-loading-spinner"]')))
+        ) {
+          isCurrentChatRunning = true;
+        }
+      }
+      if (!isCurrentChatRunning && composerCard) {
+        const cardRect = composerCard.getBoundingClientRect?.();
+        const isRedColor = (rgbStr) => {
+          const m = String(rgbStr || '').match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
+          if (!m) return false;
+          const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+          return r > 170 && r > g + 60 && r > b + 60 && g <= b + 20;
+        };
+        const cardBtns = composerCard.querySelectorAll('button, [role="button"]');
+        for (const btn of cardBtns) {
+          if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') continue;
+          const bcs = getComputedStyle(btn);
+          if (!bcs || bcs.display === 'none' || bcs.visibility === 'hidden') continue;
+          const br = btn.getBoundingClientRect?.();
+          if (!br || br.width <= 0 || br.height <= 0) continue;
+          const tid = String(btn.getAttribute('data-testid') || '').trim();
+          const aria = String(btn.getAttribute('aria-label') || btn.getAttribute('title') || '').trim();
+          const txt = String(btn.textContent || '').trim();
+          const meta = `${tid} ${aria} ${txt}`.trim();
+          if (meta && /voice|mic|microphone|dictat|语音|麦克风|close|dismiss|关闭/i.test(meta)) continue;
+          if (
+            /stop|cancel|abort|停止|取消/i.test(`${tid} ${aria}`) ||
+            /^(?:stop|cancel|abort|停止|取消)$/i.test(txt)
+          ) {
+            isCurrentChatRunning = true;
+            break;
+          }
+          if (
+            btn.getAttribute('data-kuromi-send-btn') === '1' ||
+            (meta && /send|submit|发送|提交/i.test(meta))
+          ) {
+            continue;
+          }
+          if (
+            cardRect &&
+            br.left >= cardRect.left + cardRect.width * 0.45 &&
+            br.width >= 20 &&
+            br.width <= 46 &&
+            Math.abs(br.width - br.height) <= 6
+          ) {
+            let redDetected = isRedColor(bcs.backgroundColor) || isRedColor(bcs.color);
+            if (!redDetected) {
+              const shape = btn.querySelector?.('svg rect, svg path, svg circle');
+              if (shape) {
+                const scs = getComputedStyle(shape);
+                redDetected = isRedColor(scs?.fill) || isRedColor(scs?.stroke) || isRedColor(scs?.color);
+              }
+            }
+            if (redDetected) {
+              isCurrentChatRunning = true;
+              break;
+            }
+          }
+        }
+      }
+
+      const syncBoolAttr = (el, attr, active) => {
+        if (!el) return;
+        if (active) {
+          if (el.getAttribute(attr) !== '1') el.setAttribute(attr, '1');
+        } else if (el.hasAttribute(attr)) {
+          el.removeAttribute(attr);
+        }
+      };
+
+      for (const old of document.querySelectorAll('[data-kuromi-composer="1"]')) {
+        if (old !== composerCard) {
+          old.removeAttribute('data-kuromi-composer');
+          old.removeAttribute('data-kuromi-composer-running');
+        }
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-composer-dock="1"]')) {
+        if (old !== composerDock) {
+          old.removeAttribute('data-kuromi-composer-dock');
+          old.removeAttribute('data-kuromi-composer-dock-running');
+        }
+      }
+      syncBoolAttr(composerCard, 'data-kuromi-composer', Boolean(composerCard));
+      syncBoolAttr(composerCard, 'data-kuromi-composer-running', Boolean(composerCard && isCurrentChatRunning && INNER_FLAME_ENABLED));
+      syncBoolAttr(composerDock, 'data-kuromi-composer-dock', Boolean(composerDock));
+      syncBoolAttr(composerDock, 'data-kuromi-composer-dock-running', Boolean(composerDock && isCurrentChatRunning && INNER_FLAME_ENABLED));
+      const chatStage = composerCard
+        ? (mainBody && mainBody !== body && mainBody.getAttribute?.('data-has-browser-hole') !== 'true'
+            ? mainBody
+            : composerCard.closest?.('[data-testid="conversation-view"][data-cascade-id]:not([hidden])') || composerDock)
+        : null;
+      cachedChatStage = chatStage || null;
+      cachedComposerCard = composerCard || null;
+      const outerFlameActive = Boolean(
+        composerCard &&
+          isCurrentChatRunning &&
+          !settingsRoot &&
+          RUNNING_EFFECT !== 'off' &&
+          body.getAttribute('data-agy-kuromi-suite-active') !== 'true'
+      );
+      if (outerFlameActive) {
+        applyOuterFlameGeometry(body, chatStage, composerCard);
+      }
+      outerFlameDesired = outerFlameActive;
+      syncBoolAttr(body, 'data-kuromi-outer-flame', outerFlameActive);
+      if (outerFlameActive) {
+        body.setAttribute('data-kuromi-outer-effect', RUNNING_EFFECT);
+        if (RUNNING_EFFECT === 'webgl-flame') {
+          ensureOuterFlameCanvas();
+          resizeOuterFlameCanvas();
+        } else if (RUNNING_EFFECT === 'embers') {
+          ensureOuterParticleCanvas();
+          resizeOuterParticleCanvas();
+        } else if (RUNNING_EFFECT === 'apple-glow') {
+          ensureAppleRimOverlay();
+        } else if (RUNNING_EFFECT === 'voice-glow') {
+          ensureOuterVoiceCanvas();
+          resizeOuterVoiceCanvas();
+          ensureVoiceRingOverlay();
+        }
+        ensureOuterFlameLoop();
+      } else {
+        body.removeAttribute('data-kuromi-outer-effect');
+        if (outerFlameCanvas || outerParticleCanvas || outerVoiceCanvas) {
+          ensureOuterFlameLoop();
+        }
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        if (chatStage && chatStage !== stageResizeTarget) {
+          try {
+            stageResizeObserver?.disconnect();
+          } catch {}
+          stageResizeObserver = new ResizeObserver(() => {
+            scheduleKuromiResizeSync();
+          });
+          stageResizeObserver.observe(chatStage);
+          stageResizeTarget = chatStage;
+        } else if (!chatStage && stageResizeTarget) {
+          try {
+            stageResizeObserver?.disconnect();
+          } catch {}
+          stageResizeObserver = null;
+          stageResizeTarget = null;
+        }
+        if (composerCard && composerCard !== composerResizeTarget) {
+          try {
+            composerResizeObserver?.disconnect();
+          } catch {}
+          composerResizeObserver = new ResizeObserver(() => {
+            scheduleKuromiResizeSync();
+          });
+          composerResizeObserver.observe(composerCard);
+          composerResizeTarget = composerCard;
+        } else if (!composerCard && composerResizeTarget) {
+          try {
+            composerResizeObserver?.disconnect();
+          } catch {}
+          composerResizeObserver = null;
+          composerResizeTarget = null;
+        }
+      }
+      syncClaudeGlidePill();
+    } catch {}
+  }
+
+  function clearClaudeGlidePill(resetRow = false) {
+    if (claudeGlideTimer) {
+      clearTimeout(claudeGlideTimer);
+      claudeGlideTimer = 0;
+    }
+    try {
+      claudeGlideAnim?.cancel?.();
+    } catch {}
+    claudeGlideAnim = null;
+    if (claudeGlidePillEl) {
+      claudeGlidePillEl.style.opacity = '0';
+      claudeGlidePillEl.style.display = 'none';
+    }
+    if (resetRow) {
+      lastClaudeSelectedRow = null;
+      lastClaudeSelectedRect = null;
+    }
+  }
+
+  function syncClaudeGlidePill() {
+    if (THEME_PRESET !== 'claude') {
+      clearClaudeGlidePill(true);
+      return;
+    }
+    const body = document.body;
+    if (!body || body.getAttribute('data-agy-kuromi-suite-active') === 'true') {
+      clearClaudeGlidePill(true);
+      return;
+    }
+    const row = document.querySelector('[role="navigation"] .agy-sidebar-row[data-selected="true"]');
+    if (!row || !row.isConnected) {
+      clearClaudeGlidePill(false);
+      return;
+    }
+    const rect = row.getBoundingClientRect?.();
+    if (!rect || rect.width <= 20 || rect.height <= 12) return;
+    const prevRow = lastClaudeSelectedRow;
+    const prevRect = lastClaudeSelectedRect;
+    lastClaudeSelectedRow = row;
+    lastClaudeSelectedRect = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+    if (!prevRow || prevRow === row || !prevRect) return;
+    const dy = rect.top - prevRect.top;
+    if (!Number.isFinite(dy) || Math.abs(dy) <= 4 || Math.abs(dy) >= 900) return;
+
+    let pill = claudeGlidePillEl || document.getElementById(CLAUDE_GLIDE_PILL_ID);
+    if (!pill) {
+      pill = document.createElement('div');
+      pill.id = CLAUDE_GLIDE_PILL_ID;
+      pill.setAttribute('aria-hidden', 'true');
+      const bar = document.createElement('span');
+      bar.className = 'claude-glide-accent-bar';
+      pill.appendChild(bar);
+    }
+    if (!pill.parentElement) {
+      body.appendChild(pill);
+    }
+    claudeGlidePillEl = pill;
+    clearClaudeGlidePill(false);
+
+    const light = isLightTheme();
+    pill.style.display = 'block';
+    pill.style.left = `${Math.round(prevRect.left)}px`;
+    pill.style.top = `${Math.round(prevRect.top)}px`;
+    pill.style.width = `${Math.round(prevRect.width)}px`;
+    pill.style.height = `${Math.round(prevRect.height)}px`;
+    pill.style.background = light ? 'rgba(194, 89, 52, 0.08)' : 'rgba(217, 119, 87, 0.11)';
+    pill.style.border = light
+      ? '1px solid rgba(194, 89, 52, 0.22)'
+      : '1px solid rgba(217, 119, 87, 0.24)';
+    pill.style.opacity = '0.92';
+
+    const dx = Math.round(rect.left - prevRect.left);
+    const dTop = Math.round(rect.top - prevRect.top);
+    if (typeof pill.animate === 'function') {
+      claudeGlideAnim = pill.animate(
+        [
+          { transform: 'translate3d(0px, 0px, 0px)', opacity: 0.92 },
+          { transform: `translate3d(${dx}px, ${dTop}px, 0px)`, opacity: 0.85, offset: 0.78 },
+          { transform: `translate3d(${dx}px, ${dTop}px, 0px)`, opacity: 0 },
+        ],
+        {
+          duration: 240,
+          easing: 'cubic-bezier(0.22, 1.08, 0.36, 1)',
+          fill: 'forwards',
+        }
+      );
+      claudeGlideAnim.onfinish = () => {
+        if (claudeGlidePillEl) {
+          claudeGlidePillEl.style.display = 'none';
+          claudeGlidePillEl.style.opacity = '0';
+        }
+        claudeGlideAnim = null;
+      };
+    } else {
+      claudeGlideTimer = setTimeout(() => {
+        claudeGlideTimer = 0;
+        clearClaudeGlidePill(false);
+      }, 240);
+    }
+  }
+
+  function scheduleKuromiDomEnhance() {
+    const tier = resolveSleepTier();
+    if (tier === 'sleep') {
+      pendingDomSyncOnWake = true;
+      return;
+    }
+    if (domEnhanceRaf) return;
+    const delay = tier === 'throttle' ? 300 : 60;
+    domEnhanceRaf = setTimeout(() => {
+      domEnhanceRaf = 0;
+      syncKuromiSpecialNodes();
+    }, delay);
+  }
+
+  function scheduleKuromiResizeSync() {
+    const tier = resolveSleepTier();
+    if (tier === 'sleep') {
+      pendingDomSyncOnWake = true;
+      return;
+    }
+    if (resizeSyncRaf) return;
+    const flush = () => {
+      resizeSyncRaf = 0;
+      resizeSyncIsRaf = false;
+      if (outerFlameDesired) {
+        if (!syncOuterFlameGeometryOnly()) {
+          scheduleKuromiDomEnhance();
+        }
+        return;
+      }
+      // 空闲拖拽窗口时，只要缓存输入框仍在 DOM 中就无需重扫全页节点
+      if (!cachedComposerCard || cachedComposerCard.isConnected === false) {
+        scheduleKuromiDomEnhance();
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      resizeSyncIsRaf = true;
+      resizeSyncRaf = requestAnimationFrame(flush);
+    } else {
+      resizeSyncIsRaf = false;
+      resizeSyncRaf = setTimeout(flush, 16);
+    }
+  }
+
+  function buildKuromiStyles() {
+    return `
+      /* === Kuromi + Frosted Glass Theme === */
+      [data-kuromi-hidden-appearance="1"],
+      [data-kuromi-hidden-usage="1"],
+      [data-testid="model-selector-plan-footer"],
+      [data-testid="model-selector-view-usage"] {
+        display: none !important;
+      }
+      /* 1. 浅色非打洞模式下打通外层透明通道，供底层 Windows Acrylic 亚克力毛玻璃透出 */
+      html:has(body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"])),
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) #root,
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) .agy-shell:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) {
+        background-color: transparent !important;
+        background-image: none !important;
+      }
+
+      /* 2. 浅色模式：保留库洛米柔雾薰衣草亚克力壳层，统一低刺眼高对比交互语义令牌 */
+      body.theme-light:not(.dark):not(.theme-dark) {
+        --kuromi-topbar:
+          radial-gradient(ellipse 42% 88px at 20% 0%, rgba(244, 114, 182, 0.22) 0%, rgba(234, 217, 250, 0) 100%),
+          radial-gradient(ellipse 34% 88px at 48% 0%, rgba(168, 85, 247, 0.14) 0%, rgba(234, 217, 250, 0) 100%),
+          linear-gradient(90deg, #ead9fa 0%, #ead9fa 100%);
+        --kuromi-sidebar-glass:
+          linear-gradient(180deg, rgba(243, 232, 255, 0.55) 0%, rgba(252, 245, 255, 0.42) 60%, rgba(253, 242, 248, 0.48) 100%);
+        --shell: rgba(245, 239, 252, 0.72) !important;
+        --shell-canvas: rgba(245, 239, 252, 0.72) !important;
+        --onyx-frame: rgba(245, 239, 252, 0.72) !important;
+        --sidebar: #f3effa !important;
+        --color-sidebar: #f3effa !important;
+        --sidebar-muted: rgba(98, 70, 168, 0.08) !important;
+        --color-sidebar-muted: rgba(98, 70, 168, 0.08) !important;
+        --sidebar-secondary: #ece5f9 !important;
+        --color-sidebar-secondary: #ece5f9 !important;
+        --onyx-selected: #ece5f9 !important;
+        --primary: #6246a8 !important;
+        --color-primary: #6246a8 !important;
+        --primary-foreground: #ffffff !important;
+        --color-primary-foreground: #ffffff !important;
+        --secondary: #efebf7 !important;
+        --color-secondary: #efebf7 !important;
+        --secondary-foreground: #261f36 !important;
+        --color-secondary-foreground: #261f36 !important;
+        --ring: rgba(98, 70, 168, 0.34) !important;
+      }
+
+      /* 3. 顶部菜单栏：库洛米粉紫渐变（右侧与最小化/最大化/关闭按钮完全同色无缝融合） */
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="title-menu-bar"]:not([data-has-browser-hole="true"]) {
+        background-color: #ead9fa !important;
+        background-image: var(--kuromi-topbar) !important;
+        border-bottom: 1px solid rgba(168, 85, 247, 0.14) !important;
+      }
+
+      /* 4. 左侧任务栏：通透库洛米毛玻璃（叠 Windows Acrylic 亚克力真实透底） */
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"]:not([data-has-browser-hole="true"]) {
+        --sidebar: transparent !important;
+        background-color: rgba(249, 244, 255, 0.68) !important;
+        background-image: var(--kuromi-sidebar-glass) !important;
+        backdrop-filter: blur(20px) saturate(1.3) !important;
+        -webkit-backdrop-filter: blur(20px) saturate(1.3) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] .bg-sidebar,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id],
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] [data-testid="pinned-section-header"],
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] [data-testid="project-header"] {
+        background-color: transparent !important;
+        background-image: none !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id="main-section-header"] {
+        background-color: rgba(250, 245, 255, 0.24) !important;
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+      }
+
+      /* 5. 分割线与右侧工作区外框：淡紫磨砂玻璃层 */
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) [data-split-sash="true"] {
+        background-color: rgba(168, 85, 247, 0.10) !important;
+        background-image: none !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) .agy-sheet[data-sheet-inset]:not([data-has-browser-hole="true"]) {
+        background-color: rgba(246, 240, 253, 0.72) !important;
+        background-image: none !important;
+        backdrop-filter: blur(16px) !important;
+        -webkit-backdrop-filter: blur(16px) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]) {
+        background-color: rgba(246, 240, 253, 0.78) !important;
+        background-image: none !important;
+        backdrop-filter: blur(14px) !important;
+        -webkit-backdrop-filter: blur(14px) !important;
+      }
+
+      /* 6. 右侧主对话卡片与辅助面板：磨砂玻璃白 + 柔和圆角 + 库洛米紫粉描边与柔光阴影 */
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell {
+        --card-edge: rgba(147, 51, 234, 0.14);
+        --card-radius: 18px;
+        --sash-line: rgba(147, 51, 234, 0.12);
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sheet[data-sheet-inset] [data-main-content-body]:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [data-side-panel-body]:not([data-has-browser-hole="true"]) {
+        background-color: rgba(255, 255, 255, 0.84) !important;
+        backdrop-filter: blur(18px) saturate(1.15) !important;
+        -webkit-backdrop-filter: blur(18px) saturate(1.15) !important;
+        border: 1px solid rgba(168, 85, 247, 0.14) !important;
+        border-radius: 18px !important;
+        box-shadow: 0 4px 20px -4px rgba(126, 34, 206, 0.08), 0 1px 4px rgba(236, 72, 153, 0.05) !important;
+        box-sizing: border-box !important;
+      }
+
+      /* 消除浅色毛玻璃主卡片底部原生纯白 #FFFFFF 48px 渐隐遮罩导致的水平色差线，改由透明遮罩羽化文字 */
+      body.theme-light:not(.dark):not(.theme-dark) [data-main-content-body] .absolute.bottom-0.pointer-events-none[style*="var(--background)"] {
+        background: none !important;
+        background-image: none !important;
+        opacity: 0 !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-main-content-body] .relative:has(> .absolute.bottom-0.pointer-events-none[style*="var(--background)"]) {
+        -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+      }
+
+      /* 卡片四周呼吸间距：顶部/底部/左侧栏/右侧边栏 各自留出干净间隔 */
+      .agy-sheet[data-sheet-inset] [data-main-content-body]:not([data-has-browser-hole="true"]) {
+        margin: 6px 6px 8px 8px !important;
+        width: calc(100% - 14px) !important;
+        max-height: calc(100% - 14px) !important;
+        box-sizing: border-box !important;
+      }
+
+      .agy-inset-shell [data-side-panel-body]:not([data-has-browser-hole="true"]) {
+        margin: 6px 8px 8px 6px !important;
+        width: calc(100% - 14px) !important;
+        max-height: calc(100% - 14px) !important;
+        box-sizing: border-box !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="sidecar-iframe-slot"] {
+        background-color: rgba(255, 255, 255, 0.86) !important;
+        border-radius: 16px !important;
+        overflow: hidden !important;
+      }
+
+      /* 7. 左侧「+ 新建对话」按钮：库洛米鸢尾紫浅斜向微渐变（克制温润，无刺眼荧光） */
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="new-conversation-button"] {
+        background-color: #6b4eb6 !important;
+        background-image: linear-gradient(135deg, #674ab0 0%, #7858c6 58%, #8763ce 100%) !important;
+        background-origin: border-box !important;
+        background-clip: border-box !important;
+        background-repeat: no-repeat !important;
+        background-size: 100% 100% !important;
+        color: #ffffff !important;
+        border: 1px solid rgba(74, 49, 138, 0.26) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.24),
+          0 2px 7px -1px rgba(74, 49, 138, 0.24) !important;
+        overflow: hidden !important;
+        transition: background-color 150ms ease, box-shadow 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="new-conversation-button"]:hover {
+        background-color: #5d40a8 !important;
+        background-image: linear-gradient(135deg, #5b3fa3 0%, #6c4db8 58%, #7b57c4 100%) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.28),
+          0 4px 12px -2px rgba(74, 49, 138, 0.30) !important;
+        transform: translateY(-0.5px);
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="new-conversation-button"]:active {
+        transform: translateY(0) scale(0.99);
+        background-color: #513596 !important;
+        background-image: none !important;
+        box-shadow: inset 0 1px 2px rgba(34, 20, 68, 0.24) !important;
+      }
+
+      /* 8. 左侧导航项、项目目录头与会话列表：恢复原版利落样式（且去掉悬停右侧三按钮的灰底块） */
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row:hover,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-selected="true"],
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-selected="true"]:hover,
+      body.theme-dark .agy-sidebar-row,
+      body.dark .agy-sidebar-row {
+        --row-bg: transparent !important;
+      }
+
+      .agy-sidebar-row .agy-row-actions,
+      .agy-sidebar-row .agy-row-actions::before,
+      .agy-sidebar-row .agy-row-actions::after,
+      .agy-sidebar-row div:has(> button),
+      .agy-sidebar-row span:has(> button),
+      .agy-sidebar-row > div:has(button),
+      .agy-sidebar-row > div:has(button) > div,
+      .agy-sidebar-row button:not(:hover) {
+        background-color: transparent !important;
+        background-image: none !important;
+        box-shadow: none !important;
+      }
+
+      .agy-sidebar-row .agy-row-actions::before,
+      .agy-sidebar-row .agy-row-actions::after {
+        content: none !important;
+        display: none !important;
+      }
+
+      .agy-sidebar-row:has(.agy-row-actions):hover > div.grow,
+      .agy-sidebar-row:has(.agy-row-actions):focus-within > div.grow {
+        -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 58px), transparent calc(100% - 4px));
+        mask-image: linear-gradient(to right, #000 calc(100% - 58px), transparent calc(100% - 4px));
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row button:hover {
+        background-color: rgba(98, 70, 168, 0.12) !important;
+        border-radius: 6px !important;
+      }
+
+      body.theme-dark .agy-sidebar-row button:hover,
+      body.dark .agy-sidebar-row button:hover {
+        background-color: rgba(156, 128, 224, 0.18) !important;
+        border-radius: 6px !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]):not([data-kuromi-live="done"]):hover {
+        background-color: rgba(98, 70, 168, 0.08) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):not(.bg-sidebar-secondary):hover,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] [data-testid="project-header"]:hover {
+        background-color: rgba(98, 70, 168, 0.08) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav).bg-sidebar-secondary,
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav)[aria-current="page"],
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav)[data-active="true"] {
+        background-color: rgba(124, 77, 219, 0.08) !important;
+        background-image: linear-gradient(
+          90deg,
+          rgba(124, 77, 219, 0.14) 0%,
+          rgba(154, 114, 232, 0.06) 62%,
+          rgba(124, 77, 219, 0.02) 100%
+        ) !important;
+        color: #4b3488 !important;
+        box-shadow:
+          inset 3.5px 0 0 0 #7c4ddb,
+          inset 0 0 0 1px rgba(124, 77, 219, 0.22) !important;
+        font-weight: 500;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"] {
+        color: #4b3488 !important;
+        font-weight: 500;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"]:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]) {
+        background-color: rgba(124, 77, 219, 0.06) !important;
+        background-image: linear-gradient(
+          90deg,
+          rgba(124, 77, 219, 0.14) 0%,
+          rgba(154, 114, 232, 0.07) 58%,
+          rgba(124, 77, 219, 0.02) 100%
+        ) !important;
+        box-shadow:
+          inset 3.5px 0 0 0 #7c4ddb,
+          inset 0 0 0 1px rgba(124, 77, 219, 0.22) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"]:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]):hover {
+        background-color: rgba(124, 77, 219, 0.09) !important;
+        background-image: linear-gradient(
+          90deg,
+          rgba(124, 77, 219, 0.18) 0%,
+          rgba(154, 114, 232, 0.09) 58%,
+          rgba(124, 77, 219, 0.04) 100%
+        ) !important;
+      }
+
+      /* 8.5 克制版对话状态指示灯（整行统一描边呼吸 + 柔光，去除刺眼左侧竖条）： */
+      [data-kuromi-hidden-dot="1"] {
+        display: none !important;
+      }
+
+      @keyframes kuromi-shimmer-sweep {
+        0% {
+          transform: translateX(-140%) skewX(-18deg);
+        }
+        100% {
+          transform: translateX(240%) skewX(-18deg);
+        }
+      }
+
+      @keyframes kuromi-done-dot-pulse-light {
+        0%, 100% {
+          transform: translateY(-50%) scale(0.9);
+          opacity: 0.65;
+        }
+        50% {
+          transform: translateY(-50%) scale(1.12);
+          opacity: 1;
+        }
+      }
+
+      @keyframes kuromi-live-dots-pulse {
+        0%, 100% {
+          transform: scale(0.92);
+          opacity: 0.62;
+        }
+        50% {
+          transform: scale(1.14);
+          opacity: 1;
+        }
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="running"],
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="waiting"] {
+        position: relative !important;
+        overflow: hidden !important;
+        background-image: none !important;
+        --row-bg: transparent !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="running"]::before,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="waiting"]::before {
+        content: "";
+        position: absolute;
+        left: 11px;
+        top: calc(50% - 4.5px);
+        width: 3.5px;
+        height: 3.5px;
+        border-radius: 999px;
+        pointer-events: none;
+        z-index: 2;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="running"]::before {
+        background-color: #6d28d9;
+        box-shadow:
+          5.5px 0 0 0.1px rgba(124, 77, 219, 0.72),
+          5.5px 5.5px 0 0px rgba(124, 77, 219, 0.45),
+          0 5.5px 0 0.1px rgba(124, 77, 219, 0.72);
+        animation: kuromi-live-dots-pulse 1.3s ease-in-out infinite;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="waiting"]::before {
+        background-color: #d97706;
+        box-shadow:
+          5.5px 0 0 0.1px rgba(217, 119, 6, 0.68),
+          5.5px 5.5px 0 0px rgba(217, 119, 6, 0.42),
+          0 5.5px 0 0.1px rgba(217, 119, 6, 0.68);
+        animation: kuromi-live-dots-pulse 1.3s ease-in-out infinite;
+      }
+
+      .agy-sidebar-row[data-kuromi-live="running"] [data-testid="status-loading-spinner"],
+      .agy-sidebar-row[data-kuromi-live="waiting"] [data-testid="status-loading-spinner"] {
+        display: none !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="running"] {
+        background-color: rgba(139, 92, 246, 0.13) !important;
+        box-shadow:
+          inset 0 0 0 1px rgba(124, 77, 219, 0.34),
+          0 0 10px rgba(139, 92, 246, 0.14) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"][data-kuromi-live="running"] {
+        background-color: rgba(139, 92, 246, 0.21) !important;
+        box-shadow:
+          inset 3.5px 0 0 0 #6d28d9,
+          inset 0 0 0 1.25px rgba(124, 77, 219, 0.48),
+          0 0 12px rgba(139, 92, 246, 0.20) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="waiting"] {
+        background-color: rgba(217, 119, 6, 0.09) !important;
+        box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.36) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"][data-kuromi-live="waiting"] {
+        background-color: rgba(217, 119, 6, 0.14) !important;
+        box-shadow:
+          inset 3.5px 0 0 0 #d97706,
+          inset 0 0 0 1.25px rgba(217, 119, 6, 0.44) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="running"]::after,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="waiting"]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        border-radius: inherit;
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(139, 92, 246, 0.28) 48%,
+          transparent 100%
+        );
+        animation: kuromi-shimmer-sweep 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="waiting"]::after {
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(217, 119, 6, 0.24) 48%,
+          transparent 100%
+        );
+        animation-duration: 1.5s;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"]),
+      body.theme-light:not(.dark):not(.theme-dark)[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"] {
+        position: relative !important;
+        overflow: hidden !important;
+        background-color: rgba(201, 84, 146, 0.10) !important;
+        background-image: linear-gradient(
+          90deg,
+          rgba(201, 84, 146, 0.13) 0%,
+          rgba(154, 114, 232, 0.05) 64%,
+          transparent 100%
+        ) !important;
+        box-shadow:
+          inset 2.5px 0 0 0 #c95492,
+          inset 0 0 0 1px rgba(201, 84, 146, 0.36) !important;
+        --row-bg: transparent !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"])::before,
+      body.theme-light:not(.dark):not(.theme-dark)[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"]::before {
+        content: "";
+        position: absolute;
+        left: 11px;
+        top: 50%;
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: #c95492;
+        pointer-events: none;
+        z-index: 2;
+        animation: kuromi-done-dot-pulse-light 2.2s ease-out infinite;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"])::after,
+      body.theme-light:not(.dark):not(.theme-dark)[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        border-radius: inherit;
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(190, 75, 138, 0.18) 48%,
+          transparent 100%
+        );
+        animation: kuromi-shimmer-sweep 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
+      /* 9. 顶栏菜单项与工具图标悬停态 */
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="title-menu-bar-item"]:hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-main-content-header] button:hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-main-content-header] [data-testid="breadcrumb-segment"]:hover,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] > div:first-child button:hover {
+        background-color: rgba(98, 70, 168, 0.09) !important;
+      }
+
+      /* 9.5 浮层弹窗、菜单与代码块柔圆角与克制边框 */
+      body.theme-light:not(.dark):not(.theme-dark) [role="menu"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="listbox"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"]:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark) [data-radix-popper-content-wrapper] > div {
+        border-radius: 14px !important;
+        border-color: rgba(42, 30, 72, 0.12) !important;
+        backdrop-filter: blur(18px) saturate(1.15) !important;
+        -webkit-backdrop-filter: blur(18px) saturate(1.15) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [role="menuitem"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="option"] {
+        border-radius: 8px !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) pre {
+        border-radius: 12px !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) ::-webkit-scrollbar-thumb {
+        border-radius: 9999px !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) ::selection {
+        background-color: rgba(98, 70, 168, 0.20) !important;
+        color: inherit !important;
+      }
+
+      /* 9.6 发送消息按钮（浅色：凝练纯色深鸢尾紫圆按钮，高对比、无三色霓虹溢出） */
+      body.theme-light:not(.dark):not(.theme-dark) button[data-kuromi-send-btn="1"],
+      body.theme-light:not(.dark):not(.theme-dark) button[data-testid*="send" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]),
+      body.theme-light:not(.dark):not(.theme-dark) button[data-testid*="submit" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]) {
+        background-color: #6246a8 !important;
+        background-image: none !important;
+        color: #ffffff !important;
+        border: 1px solid rgba(74, 49, 138, 0.25) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.20),
+          0 2px 6px rgba(60, 40, 110, 0.22) !important;
+        transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, box-shadow 150ms ease !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) button[data-kuromi-send-btn="1"]:hover:not(:disabled),
+      body.theme-light:not(.dark):not(.theme-dark) button[data-testid*="send" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]):hover:not(:disabled),
+      body.theme-light:not(.dark):not(.theme-dark) button[data-testid*="submit" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]):hover:not(:disabled) {
+        transform: scale(1.05);
+        background-color: #523794 !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.22),
+          0 4px 10px -2px rgba(60, 40, 110, 0.28) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) button[data-kuromi-send-btn="1"]:disabled,
+      body.theme-light:not(.dark):not(.theme-dark) button[data-testid*="send" i]:disabled,
+      body.theme-light:not(.dark):not(.theme-dark) button[data-testid*="submit" i]:disabled {
+        opacity: 0.42 !important;
+        box-shadow: none !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) button[data-kuromi-send-btn="1"] svg {
+        color: #ffffff !important;
+        stroke: #ffffff !important;
+      }
+
+      /* 9.7 浅色模式设置页 / 设置弹窗：柔和暖紫白画布 + 高对比主次按钮（彻底修复 <a class="bg-primary"> 紫底紫字灾难） */
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-ancestor="1"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-root="1"]:not(.settings-modal-container) {
+        --primary: #6246a8 !important;
+        --primary-foreground: #ffffff !important;
+        --secondary: #efebf7 !important;
+        --secondary-foreground: #261f36 !important;
+        --ring: rgba(98, 70, 168, 0.34) !important;
+        background-color: transparent !important;
+        background-image: none !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .settings-modal-container {
+        --background: #faf8fd !important;
+        --color-background: #faf8fd !important;
+        --content: #faf8fd !important;
+        --sidebar: #f3effa !important;
+        --color-sidebar: #f3effa !important;
+        --card: #ffffff !important;
+        --color-card: #ffffff !important;
+        --foreground: #1c1726 !important;
+        --color-foreground: #1c1726 !important;
+        --muted-foreground: #605773 !important;
+        --primary: #6246a8 !important;
+        --color-primary: #6246a8 !important;
+        --primary-foreground: #ffffff !important;
+        --color-primary-foreground: #ffffff !important;
+        --secondary: #efebf7 !important;
+        --color-secondary: #efebf7 !important;
+        --secondary-foreground: #261f36 !important;
+        --color-secondary-foreground: #261f36 !important;
+        --border: rgba(42, 30, 72, 0.10) !important;
+        --color-border: rgba(42, 30, 72, 0.10) !important;
+        --ring: rgba(98, 70, 168, 0.34) !important;
+        background-color: #faf8fd !important;
+        background-image: none !important;
+        border: 1px solid rgba(42, 30, 72, 0.14) !important;
+        box-shadow: 0 20px 48px -12px rgba(28, 20, 48, 0.20), 0 2px 8px rgba(28, 20, 48, 0.06) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .settings-modal-container .bg-background,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] .bg-sidebar {
+        background-color: transparent !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] {
+        background-color: #f3effa !important;
+        background-image: var(--kuromi-sidebar-glass) !important;
+        backdrop-filter: blur(20px) saturate(1.2) !important;
+        -webkit-backdrop-filter: blur(20px) saturate(1.2) !important;
+        border-right: 1px solid rgba(42, 30, 72, 0.09) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] button:not(.bg-sidebar-secondary):hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] a:not(.bg-sidebar-secondary):hover {
+        background-color: rgba(98, 70, 168, 0.08) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] .bg-sidebar-secondary,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [aria-selected="true"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [aria-current="page"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [data-active="true"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [data-selected="true"] {
+        background: #ece5f9 !important;
+        color: #4b3488 !important;
+        box-shadow: inset 0 0 0 1px rgba(98, 70, 168, 0.16) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] {
+        --primary: #6246a8 !important;
+        --color-primary: #6246a8 !important;
+        --primary-foreground: #ffffff !important;
+        --color-primary-foreground: #ffffff !important;
+        --secondary: #efebf7 !important;
+        --color-secondary: #efebf7 !important;
+        --secondary-foreground: #261f36 !important;
+        --color-secondary-foreground: #261f36 !important;
+        --foreground: #1c1726 !important;
+        --muted-foreground: #605773 !important;
+        --ring: rgba(98, 70, 168, 0.34) !important;
+        background-color: #faf8fd !important;
+        background-image: none !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] > div {
+        background-color: transparent !important;
+      }
+      /* 设置页右侧内部卡片：纯净白卡配纤细紫调中性描边 */
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [class*="border"][class*="rounded"]:not(button):not(input):not(a):not(.inline-flex):not([role="radio"]) {
+        background-color: rgba(255, 255, 255, 0.92) !important;
+        border-color: rgba(42, 30, 72, 0.09) !important;
+        box-shadow: 0 1px 2px rgba(28, 20, 48, 0.04) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [role="radio"][aria-checked="false"] {
+        background: rgba(255, 255, 255, 0.78) !important;
+        border-color: rgba(42, 30, 72, 0.10) !important;
+        box-shadow: none !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [role="radio"][aria-checked="false"]:hover {
+        background: #f5f1fc !important;
+        border-color: rgba(98, 70, 168, 0.24) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [role="radio"][aria-checked="true"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [role="radio"][data-checked],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [class*="border-blue"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [class*="bg-blue"] {
+        background: #f1ecfa !important;
+        border-color: rgba(98, 70, 168, 0.45) !important;
+        box-shadow: 0 2px 8px -2px rgba(98, 70, 168, 0.16) !important;
+      }
+      /* 仅着重普通文本链接，绝不污染 <a class="bg-primary"> / <a class="bg-secondary"> / <a class="agy-button"> 按钮 */
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] a:not(.agy-button):not([class*="bg-"]):not([class*="btn"]) {
+        color: #5b3fa3 !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] a:not(.agy-button):not([class*="bg-"]):not([class*="btn"]):hover {
+        color: #462d85 !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] a.bg-primary,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] .bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] a.bg-primary,
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]) {
+        background-color: #6246a8 !important;
+        background-image: none !important;
+        color: #ffffff !important;
+        border-color: transparent !important;
+        box-shadow: 0 1px 2px rgba(28, 20, 48, 0.12) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] a.bg-primary:hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] .bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] a.bg-primary:hover,
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover {
+        background-color: #523794 !important;
+        color: #ffffff !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] a.bg-secondary,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] .bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] a.bg-secondary,
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]) {
+        background-color: #efebf7 !important;
+        background-image: none !important;
+        color: #261f36 !important;
+        border: 1px solid rgba(42, 30, 72, 0.10) !important;
+        box-shadow: none !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] a.bg-secondary:hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] .bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] a.bg-secondary:hover,
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover {
+        background-color: #e4ddf3 !important;
+        color: #1c1726 !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] input[type="range"] {
+        accent-color: #6246a8 !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-slider-thumb="1"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [role="slider"] {
+        background: #6246a8 !important;
+        border: 2px solid #ffffff !important;
+        box-shadow: 0 1px 4px rgba(28, 20, 48, 0.28) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"]:not([data-has-browser-hole="true"]):not([data-kuromi-settings-root="1"]),
+      body.theme-light:not(.dark):not(.theme-dark) [aria-modal="true"]:not([data-has-browser-hole="true"]):not([data-kuromi-settings-root="1"]) {
+        --primary: #6246a8 !important;
+        --primary-foreground: #ffffff !important;
+        --secondary: #efebf7 !important;
+        --secondary-foreground: #261f36 !important;
+        --ring: rgba(98, 70, 168, 0.34) !important;
+        background: #faf8fd !important;
+        border: 1px solid rgba(42, 30, 72, 0.14) !important;
+        box-shadow: 0 20px 48px -12px rgba(28, 20, 48, 0.22), 0 2px 8px rgba(28, 20, 48, 0.06) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-settings-view="1"] [data-main-content-body]:not([data-has-browser-hole="true"]) {
+        --primary: #6246a8 !important;
+        --primary-foreground: #ffffff !important;
+        --secondary: #efebf7 !important;
+        --secondary-foreground: #261f36 !important;
+        --ring: rgba(98, 70, 168, 0.34) !important;
+        background: #faf8fd !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [role="switch"][aria-checked="true"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="switch"][data-state="checked"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="checkbox"][aria-checked="true"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="checkbox"][data-state="checked"] {
+        background-color: #6246a8 !important;
+        background-image: none !important;
+        border-color: #6246a8 !important;
+        box-shadow: none !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [role="switch"][aria-checked="false"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] [role="switch"][data-state="unchecked"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="switch"][aria-checked="false"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="switch"][data-state="unchecked"] {
+        background-color: rgba(42, 30, 72, 0.16) !important;
+        border-color: rgba(42, 30, 72, 0.12) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] [role="tab"][aria-selected="true"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"] [role="tab"][data-state="active"],
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-settings-view="1"] [role="tab"][aria-selected="true"],
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-settings-view="1"] [role="tab"][data-state="active"],
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-settings-view="1"] [aria-current="page"] {
+        background: #ece5f9 !important;
+        color: #4b3488 !important;
+        box-shadow: inset 0 0 0 1px rgba(98, 70, 168, 0.18) !important;
+        border-radius: 10px !important;
+      }
+
+      /* ============================================================================
+       * 10. 深色模式重构：Kuromi Atelier 暗夜曜石紫（低饱和冷紫中性层 + 耐看紫色交互）
+       * ============================================================================ */
+      /* 10.1 打通深色非打洞模式透明通道，透出底层 Windows 11 深色 Acrylic 亚克力 */
+      html:has(body.theme-dark:not([data-has-browser-hole="true"])),
+      html:has(body.dark:not([data-has-browser-hole="true"])),
+      body.theme-dark:not([data-has-browser-hole="true"]),
+      body.dark:not([data-has-browser-hole="true"]),
+      body.theme-dark:not([data-has-browser-hole="true"]) #root,
+      body.dark:not([data-has-browser-hole="true"]) #root,
+      body.theme-dark:not([data-has-browser-hole="true"]) .agy-shell:not([data-has-browser-hole="true"]),
+      body.dark:not([data-has-browser-hole="true"]) .agy-shell:not([data-has-browser-hole="true"]),
+      body.theme-dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]),
+      body.dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) {
+        background-color: transparent !important;
+        background-image: none !important;
+      }
+
+      /* 10.2 深色语义变量体系（OKLCH 协调：曜石黑紫底阶梯 + 高对比 #7356ba 按钮 + 柔紫文本链接） */
+      body.theme-dark,
+      body.dark {
+        --kuromi-dark-topbar:
+          radial-gradient(ellipse 40% 80px at 20% 0%, rgba(115, 86, 186, 0.14) 0%, rgba(19, 17, 26, 0) 100%),
+          linear-gradient(90deg, #13111a 0%, #13111a 100%);
+        --kuromi-dark-sidebar-glass:
+          linear-gradient(180deg, rgba(25, 21, 36, 0.56) 0%, rgba(20, 17, 29, 0.84) 65%, rgba(28, 22, 39, 0.72) 100%);
+        --background: #181521 !important;
+        --card: #201c2b !important;
+        --popover: #1c1826 !important;
+        --secondary: #292438 !important;
+        --secondary-foreground: #ede9f7 !important;
+        --color-secondary: #292438 !important;
+        --color-secondary-foreground: #ede9f7 !important;
+        --muted: #221d2e !important;
+        --border: rgba(235, 226, 255, 0.10) !important;
+        --foreground: #ede9f7 !important;
+        --muted-foreground: #a79ebd !important;
+        --shell: rgba(19, 17, 26, 0.88) !important;
+        --shell-canvas: rgba(19, 17, 26, 0.88) !important;
+        --onyx-frame: rgba(19, 17, 26, 0.88) !important;
+        --onyx-well: #14111c !important;
+        --onyx-key: #292438 !important;
+        --sidebar: #15121d !important;
+        --color-sidebar: #15121d !important;
+        --sidebar-foreground: #e3dcf2 !important;
+        --sidebar-muted: rgba(148, 118, 224, 0.10) !important;
+        --color-sidebar-muted: rgba(148, 118, 224, 0.10) !important;
+        --sidebar-secondary: #262038 !important;
+        --color-sidebar-secondary: #262038 !important;
+        --onyx-selected: #29223d !important;
+        --primary: #7356ba !important;
+        --color-primary: #7356ba !important;
+        --primary-foreground: #ffffff !important;
+        --color-primary-foreground: #ffffff !important;
+        --ring: rgba(156, 128, 224, 0.42) !important;
+      }
+
+      /* 10.3 深色顶栏：曜石黑紫 #13111a（匹配原生右上角控制钮） */
+      body.theme-dark [data-testid="title-menu-bar"]:not([data-has-browser-hole="true"]),
+      body.dark [data-testid="title-menu-bar"]:not([data-has-browser-hole="true"]) {
+        background-color: #13111a !important;
+        background-image: var(--kuromi-dark-topbar) !important;
+        border-bottom: 1px solid rgba(235, 226, 255, 0.08) !important;
+      }
+
+      /* 10.4 深色左侧任务栏：深邃曜石紫毛玻璃 */
+      body.theme-dark .agy-inset-shell [role="navigation"]:not([data-has-browser-hole="true"]),
+      body.dark .agy-inset-shell [role="navigation"]:not([data-has-browser-hole="true"]) {
+        --sidebar: transparent !important;
+        background-color: rgba(21, 18, 29, 0.84) !important;
+        background-image: var(--kuromi-dark-sidebar-glass) !important;
+        backdrop-filter: blur(22px) saturate(1.2) !important;
+        -webkit-backdrop-filter: blur(22px) saturate(1.2) !important;
+        color: #e3dcf2 !important;
+      }
+      body.theme-dark .agy-inset-shell [role="navigation"] a:not([data-testid="new-conversation-button"]),
+      body.dark .agy-inset-shell [role="navigation"] a:not([data-testid="new-conversation-button"]),
+      body.theme-dark .agy-inset-shell [role="navigation"] button:not([data-testid="new-conversation-button"]),
+      body.dark .agy-inset-shell [role="navigation"] button:not([data-testid="new-conversation-button"]),
+      body.theme-dark .agy-inset-shell [role="navigation"] .agy-sidebar-row,
+      body.dark .agy-inset-shell [role="navigation"] .agy-sidebar-row {
+        color: #e3dcf2 !important;
+      }
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-testid="project-header"],
+      body.dark .agy-inset-shell [role="navigation"] [data-testid="project-header"],
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id],
+      body.dark .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id] {
+        color: #b2a8c9 !important;
+      }
+      body.theme-dark .agy-inset-shell [role="navigation"] .bg-sidebar,
+      body.dark .agy-inset-shell [role="navigation"] .bg-sidebar,
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id],
+      body.dark .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id],
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id="main-section-header"],
+      body.dark .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id="main-section-header"],
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-testid="pinned-section-header"],
+      body.dark .agy-inset-shell [role="navigation"] [data-testid="pinned-section-header"],
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-testid="project-header"],
+      body.dark .agy-inset-shell [role="navigation"] [data-testid="project-header"] {
+        background-color: transparent !important;
+        background-image: none !important;
+        box-shadow: none !important;
+      }
+
+      /* 10.5 深色分割线、工作区外框与顶栏条 */
+      body.theme-dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) [data-split-sash="true"],
+      body.dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) [data-split-sash="true"] {
+        background-color: rgba(235, 226, 255, 0.08) !important;
+        background-image: none !important;
+      }
+      body.theme-dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) .agy-sheet[data-sheet-inset]:not([data-has-browser-hole="true"]),
+      body.dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) .agy-sheet[data-sheet-inset]:not([data-has-browser-hole="true"]) {
+        background-color: rgba(20, 17, 29, 0.90) !important;
+        background-image:
+          radial-gradient(ellipse 65% 32% at 85% 0%, rgba(115, 86, 186, 0.06) 0%, transparent 70%) !important;
+        backdrop-filter: blur(18px) saturate(1.15) !important;
+        -webkit-backdrop-filter: blur(18px) saturate(1.15) !important;
+      }
+      body.theme-dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
+      body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
+      body.theme-dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]),
+      body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]) {
+        background-color: rgba(21, 18, 29, 0.78) !important;
+        background-image: none !important;
+        backdrop-filter: blur(14px) !important;
+        -webkit-backdrop-filter: blur(14px) !important;
+      }
+
+      /* 10.6 深色主对话卡片与右侧辅助面板：统一冷静深渊紫灰 #181521 */
+      body.theme-dark .agy-inset-shell,
+      body.dark .agy-inset-shell {
+        --card-edge: rgba(235, 226, 255, 0.10);
+        --card-radius: 18px;
+        --sash-line: rgba(235, 226, 255, 0.08);
+      }
+      body.theme-dark .agy-sheet[data-sheet-inset] [data-main-content-body]:not([data-has-browser-hole="true"]),
+      body.dark .agy-sheet[data-sheet-inset] [data-main-content-body]:not([data-has-browser-hole="true"]),
+      body.theme-dark .agy-inset-shell [data-side-panel-body]:not([data-has-browser-hole="true"]),
+      body.dark .agy-inset-shell [data-side-panel-body]:not([data-has-browser-hole="true"]) {
+        background-color: #181521 !important;
+        background-image: none !important;
+        border: 1px solid rgba(235, 226, 255, 0.10) !important;
+        border-radius: 18px !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.04),
+          0 8px 24px -8px rgba(0, 0, 0, 0.45) !important;
+      }
+      body.theme-dark [data-main-content-body] [class*="bg-gradient-to-t"],
+      body.dark [data-main-content-body] [class*="bg-gradient-to-t"],
+      body.theme-dark [data-main-content-body] [class*="from-background"],
+      body.dark [data-main-content-body] [class*="from-background"] {
+        --tw-gradient-from: #181521 !important;
+        --tw-gradient-to: rgba(24, 21, 33, 0) !important;
+        background-image: linear-gradient(to top, #181521 18%, rgba(24, 21, 33, 0) 100%) !important;
+      }
+      body.theme-dark [data-main-content-body] form,
+      body.dark [data-main-content-body] form,
+      body.theme-dark [data-main-content-body] [class*="composer"],
+      body.dark [data-main-content-body] [class*="composer"] {
+        border-color: rgba(235, 226, 255, 0.12) !important;
+      }
+      body.theme-dark [data-testid="sidecar-iframe-slot"],
+      body.dark [data-testid="sidecar-iframe-slot"] {
+        background-color: #181521 !important;
+        border-radius: 16px !important;
+        overflow: hidden !important;
+      }
+
+      /* 10.7 深色「+ 新建对话」与发送消息按钮：库洛米雾面紫晶浅斜向微渐变 */
+      body.theme-dark [data-testid="new-conversation-button"],
+      body.dark [data-testid="new-conversation-button"] {
+        background-color: #7657c4 !important;
+        background-image: linear-gradient(135deg, #6d4fbf 0%, #7e5ed1 58%, #8f6dd9 100%) !important;
+        background-origin: border-box !important;
+        background-clip: border-box !important;
+        background-repeat: no-repeat !important;
+        background-size: 100% 100% !important;
+        color: #ffffff !important;
+        border: 1px solid rgba(235, 226, 255, 0.16) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.18),
+          0 2px 8px rgba(0, 0, 0, 0.30) !important;
+        transition: background-color 150ms ease, box-shadow 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+      }
+      body.theme-dark [data-testid="new-conversation-button"]:hover,
+      body.dark [data-testid="new-conversation-button"]:hover {
+        background-color: #8262d1 !important;
+        background-image: linear-gradient(135deg, #7758c9 0%, #8968db 58%, #9a77e3 100%) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.22),
+          0 4px 12px -2px rgba(0, 0, 0, 0.38) !important;
+        transform: translateY(-0.5px);
+      }
+
+      body.theme-dark button[data-kuromi-send-btn="1"],
+      body.dark button[data-kuromi-send-btn="1"],
+      body.theme-dark button[data-testid*="send" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]),
+      body.dark button[data-testid*="send" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]),
+      body.theme-dark button[data-testid*="submit" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]),
+      body.dark button[data-testid*="submit" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]) {
+        background-color: #7356ba !important;
+        background-image: none !important;
+        color: #ffffff !important;
+        border: 1px solid rgba(235, 226, 255, 0.14) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.16),
+          0 2px 6px rgba(0, 0, 0, 0.28) !important;
+        transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, box-shadow 150ms ease !important;
+      }
+      body.theme-dark button[data-kuromi-send-btn="1"]:hover:not(:disabled),
+      body.dark button[data-kuromi-send-btn="1"]:hover:not(:disabled) {
+        transform: scale(1.05);
+        background-color: #7f62c7 !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.22),
+          0 3px 8px rgba(0, 0, 0, 0.35) !important;
+      }
+      body.theme-dark button[data-kuromi-send-btn="1"]:disabled,
+      body.dark button[data-kuromi-send-btn="1"]:disabled {
+        opacity: 0.42 !important;
+        box-shadow: none !important;
+      }
+      body.theme-dark button[data-kuromi-send-btn="1"] svg,
+      body.dark button[data-kuromi-send-btn="1"] svg {
+        color: #ffffff !important;
+        stroke: #ffffff !important;
+      }
+
+      /* 10.8 深色导航项、悬停态、选中态、状态灯、菜单、设置页与开关 */
+      body.theme-dark .agy-sidebar-row:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]):not([data-kuromi-live="done"]):hover,
+      body.dark .agy-sidebar-row:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]):not([data-kuromi-live="done"]):hover,
+      body.theme-dark [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):not(.bg-sidebar-secondary):hover,
+      body.dark [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):not(.bg-sidebar-secondary):hover,
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-testid="project-header"]:hover,
+      body.dark .agy-inset-shell [role="navigation"] [data-testid="project-header"]:hover {
+        background-color: rgba(148, 118, 224, 0.10) !important;
+      }
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav).bg-sidebar-secondary,
+      body.dark:not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav).bg-sidebar-secondary,
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav)[aria-current="page"],
+      body.dark:not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav)[aria-current="page"],
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav)[data-active="true"],
+      body.dark:not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav)[data-active="true"] {
+        background-color: #262038 !important;
+        background-image: linear-gradient(
+          90deg,
+          rgba(156, 128, 224, 0.22) 0%,
+          rgba(115, 86, 186, 0.10) 62%,
+          rgba(38, 32, 56, 0.25) 100%
+        ) !important;
+        color: #f2eefb !important;
+        box-shadow:
+          inset 3.5px 0 0 0 #b388ff,
+          inset 0 0 0 1px rgba(179, 136, 255, 0.24) !important;
+        font-weight: 500;
+      }
+      body.theme-dark [data-testid="title-menu-bar-item"]:hover,
+      body.dark [data-testid="title-menu-bar-item"]:hover,
+      body.theme-dark [data-main-content-header] button:hover,
+      body.dark [data-main-content-header] button:hover,
+      body.theme-dark [data-main-content-header] [data-testid="breadcrumb-segment"]:hover,
+      body.dark [data-main-content-header] [data-testid="breadcrumb-segment"]:hover,
+      body.theme-dark .agy-inset-shell [role="navigation"] > div:first-child button:hover,
+      body.dark .agy-inset-shell [role="navigation"] > div:first-child button:hover {
+        background-color: rgba(235, 226, 255, 0.09) !important;
+      }
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"],
+      body.dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"] {
+        color: #f2eefb !important;
+      }
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"]:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]),
+      body.dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"]:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]) {
+        background-color: #262038 !important;
+        background-image: linear-gradient(
+          90deg,
+          rgba(156, 128, 224, 0.22) 0%,
+          rgba(115, 86, 186, 0.10) 60%,
+          rgba(38, 32, 56, 0.25) 100%
+        ) !important;
+        box-shadow:
+          inset 3.5px 0 0 0 #b388ff,
+          inset 0 0 0 1px rgba(179, 136, 255, 0.24) !important;
+      }
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"]:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]):hover,
+      body.dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"]:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]):hover {
+        background-color: #2d2542 !important;
+        background-image: linear-gradient(
+          90deg,
+          rgba(156, 128, 224, 0.28) 0%,
+          rgba(115, 86, 186, 0.14) 60%,
+          rgba(45, 37, 66, 0.35) 100%
+        ) !important;
+      }
+
+      /* 深色浮层菜单、弹窗、设置页、开关与代码块 */
+      body.theme-dark [role="menu"],
+      body.dark [role="menu"],
+      body.theme-dark [role="listbox"],
+      body.dark [role="listbox"],
+      body.theme-dark [data-radix-popper-content-wrapper] > div,
+      body.dark [data-radix-popper-content-wrapper] > div {
+        background-color: #1c1826 !important;
+        border-radius: 14px !important;
+        border-color: rgba(235, 226, 255, 0.12) !important;
+        backdrop-filter: blur(20px) saturate(1.15) !important;
+        -webkit-backdrop-filter: blur(20px) saturate(1.15) !important;
+        box-shadow: 0 14px 36px -6px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(235, 226, 255, 0.08) !important;
+      }
+      /* 深色设置页 / 设置弹窗：左侧 #15121d + 右侧 #181521（与外面主画布完全对齐） */
+      body.theme-dark [data-kuromi-settings-ancestor="1"],
+      body.dark [data-kuromi-settings-ancestor="1"],
+      body.theme-dark [data-kuromi-settings-root="1"]:not(.settings-modal-container),
+      body.dark [data-kuromi-settings-root="1"]:not(.settings-modal-container) {
+        --primary: #7356ba !important;
+        --primary-foreground: #ffffff !important;
+        --secondary: #292438 !important;
+        --secondary-foreground: #ede9f7 !important;
+        --ring: rgba(156, 128, 224, 0.42) !important;
+        background-color: transparent !important;
+        background-image: none !important;
+      }
+      body.theme-dark .settings-modal-container,
+      body.dark .settings-modal-container {
+        --background: #181521 !important;
+        --color-background: #181521 !important;
+        --content: #181521 !important;
+        --sidebar: #15121d !important;
+        --color-sidebar: #15121d !important;
+        --card: #201c2b !important;
+        --color-card: #201c2b !important;
+        --foreground: #ede9f7 !important;
+        --color-foreground: #ede9f7 !important;
+        --muted-foreground: #a79ebd !important;
+        --secondary: #292438 !important;
+        --color-secondary: #292438 !important;
+        --secondary-foreground: #ede9f7 !important;
+        --color-secondary-foreground: #ede9f7 !important;
+        --muted: #221d2e !important;
+        --color-muted: #221d2e !important;
+        --border: rgba(235, 226, 255, 0.10) !important;
+        --color-border: rgba(235, 226, 255, 0.10) !important;
+        --onyx-well: #14111c !important;
+        --onyx-key: #292438 !important;
+        --primary: #7356ba !important;
+        --color-primary: #7356ba !important;
+        --primary-foreground: #ffffff !important;
+        --color-primary-foreground: #ffffff !important;
+        --ring: rgba(156, 128, 224, 0.42) !important;
+        background-color: #181521 !important;
+        background-image: none !important;
+        border: 1px solid rgba(235, 226, 255, 0.12) !important;
+        box-shadow: 0 22px 54px -10px rgba(0, 0, 0, 0.68) !important;
+      }
+      body.theme-dark .settings-modal-container .bg-background,
+      body.dark .settings-modal-container .bg-background,
+      body.theme-dark [data-kuromi-settings-nav="1"] .bg-sidebar,
+      body.dark [data-kuromi-settings-nav="1"] .bg-sidebar {
+        background-color: transparent !important;
+      }
+      body.theme-dark [data-kuromi-settings-nav="1"],
+      body.dark [data-kuromi-settings-nav="1"] {
+        background-color: #15121d !important;
+        background-image: none !important;
+        border-right: 1px solid rgba(235, 226, 255, 0.09) !important;
+        color: #e3dcf2 !important;
+      }
+      body.theme-dark [data-kuromi-settings-nav="1"] button:not(.bg-sidebar-secondary):hover,
+      body.dark [data-kuromi-settings-nav="1"] button:not(.bg-sidebar-secondary):hover,
+      body.theme-dark [data-kuromi-settings-nav="1"] a:not(.bg-sidebar-secondary):hover,
+      body.dark [data-kuromi-settings-nav="1"] a:not(.bg-sidebar-secondary):hover {
+        background-color: rgba(148, 118, 224, 0.11) !important;
+      }
+      body.theme-dark [data-kuromi-settings-nav="1"] .bg-sidebar-secondary,
+      body.dark [data-kuromi-settings-nav="1"] .bg-sidebar-secondary,
+      body.theme-dark [data-kuromi-settings-nav="1"] [aria-selected="true"],
+      body.dark [data-kuromi-settings-nav="1"] [aria-selected="true"],
+      body.theme-dark [data-kuromi-settings-nav="1"] [aria-current="page"],
+      body.dark [data-kuromi-settings-nav="1"] [aria-current="page"],
+      body.theme-dark [data-kuromi-settings-nav="1"] [data-active="true"],
+      body.dark [data-kuromi-settings-nav="1"] [data-active="true"],
+      body.theme-dark [data-kuromi-settings-nav="1"] [data-selected="true"],
+      body.dark [data-kuromi-settings-nav="1"] [data-selected="true"] {
+        background: #29223d !important;
+        color: #f2eefb !important;
+        box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.22) !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"],
+      body.dark [data-kuromi-settings-main="1"] {
+        --primary: #7356ba !important;
+        --color-primary: #7356ba !important;
+        --primary-foreground: #ffffff !important;
+        --color-primary-foreground: #ffffff !important;
+        --secondary: #292438 !important;
+        --color-secondary: #292438 !important;
+        --secondary-foreground: #ede9f7 !important;
+        --color-secondary-foreground: #ede9f7 !important;
+        --foreground: #ede9f7 !important;
+        --muted-foreground: #a79ebd !important;
+        --ring: rgba(156, 128, 224, 0.42) !important;
+        background-color: #181521 !important;
+        background-image: none !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] > div,
+      body.dark [data-kuromi-settings-main="1"] > div {
+        background-color: transparent !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] [class*="border"][class*="rounded"]:not(button):not(input):not(a):not(.inline-flex):not([role="radio"]),
+      body.dark [data-kuromi-settings-main="1"] [class*="border"][class*="rounded"]:not(button):not(input):not(a):not(.inline-flex):not([role="radio"]) {
+        background-color: #201c2b !important;
+        border-color: rgba(235, 226, 255, 0.10) !important;
+        box-shadow: none !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] [role="radio"][aria-checked="false"],
+      body.dark [data-kuromi-settings-main="1"] [role="radio"][aria-checked="false"] {
+        background: rgba(32, 28, 43, 0.65) !important;
+        border-color: rgba(235, 226, 255, 0.09) !important;
+        box-shadow: none !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] [role="radio"][aria-checked="false"]:hover,
+      body.dark [data-kuromi-settings-main="1"] [role="radio"][aria-checked="false"]:hover {
+        background: #262134 !important;
+        border-color: rgba(235, 226, 255, 0.18) !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] [role="radio"][aria-checked="true"],
+      body.dark [data-kuromi-settings-main="1"] [role="radio"][aria-checked="true"],
+      body.theme-dark [data-kuromi-settings-main="1"] [role="radio"][data-checked],
+      body.dark [data-kuromi-settings-main="1"] [role="radio"][data-checked],
+      body.theme-dark [data-kuromi-settings-main="1"] [class*="border-blue"],
+      body.dark [data-kuromi-settings-main="1"] [class*="border-blue"],
+      body.theme-dark [data-kuromi-settings-main="1"] [class*="bg-blue"],
+      body.dark [data-kuromi-settings-main="1"] [class*="bg-blue"] {
+        background: #28213b !important;
+        border-color: rgba(156, 128, 224, 0.56) !important;
+        box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.28) !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] a:not(.agy-button):not([class*="bg-"]):not([class*="btn"]),
+      body.dark [data-kuromi-settings-main="1"] a:not(.agy-button):not([class*="bg-"]):not([class*="btn"]) {
+        color: #b8a0f0 !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] a:not(.agy-button):not([class*="bg-"]):not([class*="btn"]):hover,
+      body.dark [data-kuromi-settings-main="1"] a:not(.agy-button):not([class*="bg-"]):not([class*="btn"]):hover {
+        color: #cbb8f6 !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] a.bg-primary,
+      body.dark [data-kuromi-settings-main="1"] a.bg-primary,
+      body.theme-dark [data-kuromi-settings-main="1"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.dark [data-kuromi-settings-main="1"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.theme-dark [data-kuromi-settings-main="1"] .bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.dark [data-kuromi-settings-main="1"] .bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.theme-dark [role="dialog"] a.bg-primary,
+      body.dark [role="dialog"] a.bg-primary,
+      body.theme-dark [role="dialog"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.dark [role="dialog"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]) {
+        background-color: #7356ba !important;
+        background-image: none !important;
+        color: #ffffff !important;
+        border-color: transparent !important;
+        box-shadow: none !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] a.bg-primary:hover,
+      body.dark [data-kuromi-settings-main="1"] a.bg-primary:hover,
+      body.theme-dark [data-kuromi-settings-main="1"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.dark [data-kuromi-settings-main="1"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.theme-dark [data-kuromi-settings-main="1"] .bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.dark [data-kuromi-settings-main="1"] .bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.theme-dark [role="dialog"] a.bg-primary:hover,
+      body.dark [role="dialog"] a.bg-primary:hover,
+      body.theme-dark [role="dialog"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.dark [role="dialog"] button.bg-primary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover {
+        background-color: #7f62c7 !important;
+        color: #ffffff !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] a.bg-secondary,
+      body.dark [data-kuromi-settings-main="1"] a.bg-secondary,
+      body.theme-dark [data-kuromi-settings-main="1"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.dark [data-kuromi-settings-main="1"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.theme-dark [data-kuromi-settings-main="1"] .bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.dark [data-kuromi-settings-main="1"] .bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.theme-dark [role="dialog"] a.bg-secondary,
+      body.dark [role="dialog"] a.bg-secondary,
+      body.theme-dark [role="dialog"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]),
+      body.dark [role="dialog"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]) {
+        background-color: #292438 !important;
+        background-image: none !important;
+        color: #ede9f7 !important;
+        border: 1px solid rgba(235, 226, 255, 0.12) !important;
+        box-shadow: none !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] a.bg-secondary:hover,
+      body.dark [data-kuromi-settings-main="1"] a.bg-secondary:hover,
+      body.theme-dark [data-kuromi-settings-main="1"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.dark [data-kuromi-settings-main="1"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.theme-dark [data-kuromi-settings-main="1"] .bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.dark [data-kuromi-settings-main="1"] .bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.theme-dark [role="dialog"] a.bg-secondary:hover,
+      body.dark [role="dialog"] a.bg-secondary:hover,
+      body.theme-dark [role="dialog"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover,
+      body.dark [role="dialog"] button.bg-secondary:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not([role="tab"]):hover {
+        background-color: #322c44 !important;
+        color: #ffffff !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] input[type="range"],
+      body.dark [data-kuromi-settings-main="1"] input[type="range"] {
+        accent-color: #9c80e0 !important;
+      }
+      body.theme-dark [data-kuromi-slider-thumb="1"],
+      body.dark [data-kuromi-slider-thumb="1"],
+      body.theme-dark [data-kuromi-settings-main="1"] [role="slider"],
+      body.dark [data-kuromi-settings-main="1"] [role="slider"] {
+        background: #9c80e0 !important;
+        border: 2px solid #ede9f7 !important;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.40) !important;
+      }
+      body.theme-dark [role="dialog"]:not([data-has-browser-hole="true"]):not([data-kuromi-settings-root="1"]),
+      body.dark [role="dialog"]:not([data-has-browser-hole="true"]):not([data-kuromi-settings-root="1"]),
+      body.theme-dark [aria-modal="true"]:not([data-has-browser-hole="true"]):not([data-kuromi-settings-root="1"]),
+      body.dark [aria-modal="true"]:not([data-has-browser-hole="true"]):not([data-kuromi-settings-root="1"]) {
+        --primary: #7356ba !important;
+        --primary-foreground: #ffffff !important;
+        --secondary: #292438 !important;
+        --secondary-foreground: #ede9f7 !important;
+        --ring: rgba(156, 128, 224, 0.42) !important;
+        background: #1c1826 !important;
+        border-radius: 16px !important;
+        border: 1px solid rgba(235, 226, 255, 0.12) !important;
+        backdrop-filter: blur(22px) saturate(1.15) !important;
+        -webkit-backdrop-filter: blur(22px) saturate(1.15) !important;
+        box-shadow: 0 22px 54px -10px rgba(0, 0, 0, 0.68) !important;
+      }
+      body.theme-dark [role="menuitem"],
+      body.dark [role="menuitem"],
+      body.theme-dark [role="option"],
+      body.dark [role="option"] {
+        border-radius: 8px !important;
+      }
+      body.theme-dark [role="switch"][aria-checked="true"],
+      body.dark [role="switch"][aria-checked="true"],
+      body.theme-dark [role="switch"][data-state="checked"],
+      body.dark [role="switch"][data-state="checked"],
+      body.theme-dark [role="checkbox"][aria-checked="true"],
+      body.dark [role="checkbox"][aria-checked="true"],
+      body.theme-dark [role="checkbox"][data-state="checked"],
+      body.dark [role="checkbox"][data-state="checked"] {
+        background-color: #7356ba !important;
+        background-image: none !important;
+        border-color: rgba(184, 160, 240, 0.45) !important;
+        box-shadow: none !important;
+      }
+      body.theme-dark [data-kuromi-settings-main="1"] [role="switch"][aria-checked="false"],
+      body.dark [data-kuromi-settings-main="1"] [role="switch"][aria-checked="false"],
+      body.theme-dark [data-kuromi-settings-main="1"] [role="switch"][data-state="unchecked"],
+      body.dark [data-kuromi-settings-main="1"] [role="switch"][data-state="unchecked"],
+      body.theme-dark [role="switch"][aria-checked="false"],
+      body.dark [role="switch"][aria-checked="false"],
+      body.theme-dark [role="switch"][data-state="unchecked"],
+      body.dark [role="switch"][data-state="unchecked"] {
+        background-color: rgba(235, 226, 255, 0.18) !important;
+        border-color: rgba(235, 226, 255, 0.12) !important;
+      }
+      body.theme-dark [role="dialog"] [role="tab"][aria-selected="true"],
+      body.dark [role="dialog"] [role="tab"][aria-selected="true"],
+      body.theme-dark [role="dialog"] [role="tab"][data-state="active"],
+      body.dark [role="dialog"] [role="tab"][data-state="active"],
+      body.theme-dark[data-kuromi-settings-view="1"] [role="tab"][aria-selected="true"],
+      body.dark[data-kuromi-settings-view="1"] [role="tab"][aria-selected="true"],
+      body.theme-dark[data-kuromi-settings-view="1"] [role="tab"][data-state="active"],
+      body.dark[data-kuromi-settings-view="1"] [role="tab"][data-state="active"],
+      body.theme-dark[data-kuromi-settings-view="1"] [aria-current="page"],
+      body.dark[data-kuromi-settings-view="1"] [aria-current="page"] {
+        background: #29223d !important;
+        color: #f2eefb !important;
+        box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.22) !important;
+        border-radius: 10px !important;
+      }
+      pre:has(> div),
+      pre:has(.code-block) {
+        background-color: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+      body.theme-dark pre:not(:has(> div)):not(:has(.code-block)),
+      body.dark pre:not(:has(> div)):not(:has(.code-block)) {
+        background-color: #14111c !important;
+        border: 1px solid rgba(235, 226, 255, 0.10) !important;
+        border-radius: 12px !important;
+      }
+      body.theme-dark ::-webkit-scrollbar-thumb,
+      body.dark ::-webkit-scrollbar-thumb {
+        background-color: rgba(235, 226, 255, 0.18) !important;
+        border-radius: 9999px !important;
+      }
+      body.theme-dark ::selection,
+      body.dark ::selection {
+        background-color: rgba(156, 128, 224, 0.28) !important;
+        color: inherit !important;
+      }
+      @keyframes kuromi-row-breathe-dark {
+        0%, 100% {
+          background-color: rgba(138, 102, 214, 0.14);
+          box-shadow: inset 0 0 0 1px rgba(186, 152, 245, 0.24);
+        }
+        50% {
+          background-color: rgba(154, 114, 232, 0.28);
+          box-shadow:
+            inset 0 0 0 1.5px rgba(212, 184, 255, 0.50),
+            0 0 14px rgba(168, 130, 245, 0.24);
+        }
+      }
+      @keyframes kuromi-row-breathe-selected-dark {
+        0%, 100% {
+          background-color: rgba(146, 108, 224, 0.22);
+          box-shadow:
+            inset 3.5px 0 0 0 #b388ff,
+            inset 0 0 0 1px rgba(196, 166, 250, 0.36);
+        }
+        50% {
+          background-color: rgba(164, 124, 242, 0.36);
+          box-shadow:
+            inset 3.5px 0 0 0 #d1b3ff,
+            inset 0 0 0 1.5px rgba(220, 196, 255, 0.60),
+            0 0 16px rgba(176, 138, 252, 0.30);
+        }
+      }
+      @keyframes kuromi-row-wait-dark {
+        0%, 100% {
+          background-color: rgba(217, 119, 6, 0.08);
+          box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.20);
+        }
+        50% {
+          background-color: rgba(217, 119, 6, 0.20);
+          box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.56);
+        }
+      }
+      @keyframes kuromi-row-wait-selected-dark {
+        0%, 100% {
+          background-color: rgba(217, 119, 6, 0.14);
+          box-shadow:
+            inset 3.5px 0 0 0 #f59e0b,
+            inset 0 0 0 1px rgba(245, 158, 11, 0.28);
+        }
+        50% {
+          background-color: rgba(217, 119, 6, 0.26);
+          box-shadow:
+            inset 3.5px 0 0 0 #fbbf24,
+            inset 0 0 0 1.5px rgba(245, 158, 11, 0.62);
+        }
+      }
+      @keyframes kuromi-row-done-dark {
+        0%, 100% {
+          background-color: rgba(212, 118, 174, 0.08);
+          box-shadow:
+            inset 2.5px 0 0 0 rgba(224, 142, 192, 0.68),
+            inset 0 0 0 1px rgba(212, 118, 174, 0.24);
+        }
+        50% {
+          background-color: rgba(212, 118, 174, 0.19);
+          box-shadow:
+            inset 2.5px 0 0 0 #e08ec0,
+            inset 0 0 0 1px rgba(224, 142, 192, 0.54);
+        }
+      }
+      @keyframes kuromi-done-dot-pulse-dark {
+        0% {
+          transform: translateY(-50%) scale(0.92);
+          box-shadow: 0 0 0 0 rgba(224, 142, 192, 0.56);
+        }
+        65% {
+          transform: translateY(-50%) scale(1.08);
+          box-shadow: 0 0 0 5px rgba(224, 142, 192, 0);
+        }
+        100% {
+          transform: translateY(-50%) scale(0.92);
+          box-shadow: 0 0 0 0 rgba(224, 142, 192, 0);
+        }
+      }
+      @keyframes kuromi-live-dots-dark {
+        0%, 100% {
+          background-color: #e9ddff;
+          box-shadow:
+            5.5px 0 0 -0.15px rgba(179, 136, 255, 0.28),
+            5.5px 5.5px 0 -0.15px rgba(179, 136, 255, 0.28),
+            0 5.5px 0 0.1px rgba(196, 166, 255, 0.65);
+        }
+        25% {
+          background-color: rgba(196, 166, 255, 0.65);
+          box-shadow:
+            5.5px 0 0 0.45px #e9ddff,
+            5.5px 5.5px 0 -0.15px rgba(179, 136, 255, 0.28),
+            0 5.5px 0 -0.15px rgba(179, 136, 255, 0.28);
+        }
+        50% {
+          background-color: rgba(179, 136, 255, 0.28);
+          box-shadow:
+            5.5px 0 0 0.1px rgba(196, 166, 255, 0.65),
+            5.5px 5.5px 0 0.45px #e9ddff,
+            0 5.5px 0 -0.15px rgba(179, 136, 255, 0.28);
+        }
+        75% {
+          background-color: rgba(179, 136, 255, 0.28);
+          box-shadow:
+            5.5px 0 0 -0.15px rgba(179, 136, 255, 0.28),
+            5.5px 5.5px 0 0.1px rgba(196, 166, 255, 0.65),
+            0 5.5px 0 0.45px #e9ddff;
+        }
+      }
+      @keyframes kuromi-live-dots-wait-dark {
+        0%, 100% {
+          background-color: #fde68a;
+          box-shadow:
+            5.5px 0 0 -0.15px rgba(245, 158, 11, 0.28),
+            5.5px 5.5px 0 -0.15px rgba(245, 158, 11, 0.28),
+            0 5.5px 0 0.1px rgba(251, 191, 36, 0.62);
+        }
+        25% {
+          background-color: rgba(251, 191, 36, 0.62);
+          box-shadow:
+            5.5px 0 0 0.45px #fde68a,
+            5.5px 5.5px 0 -0.15px rgba(245, 158, 11, 0.28),
+            0 5.5px 0 -0.15px rgba(245, 158, 11, 0.28);
+        }
+        50% {
+          background-color: rgba(245, 158, 11, 0.28);
+          box-shadow:
+            5.5px 0 0 0.1px rgba(251, 191, 36, 0.62),
+            5.5px 5.5px 0 0.45px #fde68a,
+            0 5.5px 0 -0.15px rgba(245, 158, 11, 0.28);
+        }
+        75% {
+          background-color: rgba(245, 158, 11, 0.28);
+          box-shadow:
+            5.5px 0 0 -0.15px rgba(245, 158, 11, 0.28),
+            5.5px 5.5px 0 0.1px rgba(251, 191, 36, 0.62),
+            0 5.5px 0 0.45px #fde68a;
+        }
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="running"],
+      body.dark .agy-sidebar-row[data-kuromi-live="running"],
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="waiting"],
+      body.dark .agy-sidebar-row[data-kuromi-live="waiting"] {
+        position: relative !important;
+        overflow: hidden !important;
+        background-image: none !important;
+        --row-bg: transparent !important;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="running"]::before,
+      body.dark .agy-sidebar-row[data-kuromi-live="running"]::before,
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="waiting"]::before,
+      body.dark .agy-sidebar-row[data-kuromi-live="waiting"]::before {
+        content: "";
+        position: absolute;
+        left: 11px;
+        top: calc(50% - 4.5px);
+        width: 3.5px;
+        height: 3.5px;
+        border-radius: 999px;
+        pointer-events: none;
+        z-index: 2;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="running"]::before,
+      body.dark .agy-sidebar-row[data-kuromi-live="running"]::before {
+        animation: kuromi-live-dots-dark 1.2s ease-in-out infinite;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="waiting"]::before,
+      body.dark .agy-sidebar-row[data-kuromi-live="waiting"]::before {
+        animation: kuromi-live-dots-wait-dark 1.2s ease-in-out infinite;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="running"],
+      body.dark .agy-sidebar-row[data-kuromi-live="running"] {
+        animation: kuromi-row-breathe-dark 1.8s ease-in-out infinite !important;
+      }
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"][data-kuromi-live="running"],
+      body.dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"][data-kuromi-live="running"] {
+        animation: kuromi-row-breathe-selected-dark 1.8s ease-in-out infinite !important;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="running"]::after,
+      body.dark .agy-sidebar-row[data-kuromi-live="running"]::after,
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="waiting"]::after,
+      body.dark .agy-sidebar-row[data-kuromi-live="waiting"]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        border-radius: inherit;
+        background: linear-gradient(90deg, transparent 0%, rgba(196, 166, 255, 0.26) 48%, transparent 100%);
+        animation: kuromi-shimmer-sweep 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="waiting"],
+      body.dark .agy-sidebar-row[data-kuromi-live="waiting"] {
+        animation: kuromi-row-wait-dark 1.5s ease-in-out infinite !important;
+      }
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"][data-kuromi-live="waiting"],
+      body.dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"][data-kuromi-live="waiting"] {
+        animation: kuromi-row-wait-selected-dark 1.5s ease-in-out infinite !important;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="waiting"]::after,
+      body.dark .agy-sidebar-row[data-kuromi-live="waiting"]::after {
+        background: linear-gradient(90deg, transparent 0%, rgba(245, 158, 11, 0.24) 48%, transparent 100%);
+        animation-duration: 1.5s;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"]),
+      body.dark .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"]),
+      body.theme-dark[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"],
+      body.dark[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"] {
+        position: relative !important;
+        overflow: hidden !important;
+        background-image: linear-gradient(
+          90deg,
+          rgba(212, 118, 174, 0.16) 0%,
+          rgba(156, 128, 224, 0.06) 64%,
+          transparent 100%
+        ) !important;
+        animation: kuromi-row-done-dark 2.4s ease-in-out infinite !important;
+        --row-bg: transparent !important;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"])::before,
+      body.dark .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"])::before,
+      body.theme-dark[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"]::before,
+      body.dark[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"]::before {
+        content: "";
+        position: absolute;
+        left: 11px;
+        top: 50%;
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: #e08ec0;
+        pointer-events: none;
+        z-index: 2;
+        animation: kuromi-done-dot-pulse-dark 2.2s ease-out infinite;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"])::after,
+      body.dark .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"])::after,
+      body.theme-dark[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"]::after,
+      body.dark[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        border-radius: inherit;
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(224, 142, 192, 0.22) 48%,
+          transparent 100%
+        );
+        animation: kuromi-shimmer-sweep 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
+      /* 10.8 用户已发送消息气泡（浅/深色统一库洛米柔紫圆角卡片，消除原生黑灰胶囊割裂感） */
+      .agy-user-bubble-frame {
+        border-radius: 13px !important;
+        background-color: transparent !important;
+        background-image: none !important;
+      }
+      .agy-user-bubble {
+        border-radius: 12px !important;
+        border: none !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .agy-user-bubble {
+        background-color: #f1eafb !important;
+        background-image: linear-gradient(180deg, rgba(244, 236, 255, 0.96) 0%, rgba(236, 227, 250, 0.92) 100%) !important;
+        color: #261f36 !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.72),
+          0 0 0 1px rgba(124, 92, 198, 0.16),
+          0 2px 8px -4px rgba(74, 49, 138, 0.10) !important;
+      }
+      body.theme-dark .agy-user-bubble,
+      body.dark .agy-user-bubble {
+        background-color: #262036 !important;
+        background-image: linear-gradient(180deg, rgba(156, 128, 224, 0.10) 0%, rgba(115, 86, 186, 0.04) 100%) !important;
+        color: #f1ecf9 !important;
+        box-shadow:
+          inset 0 1px 0 rgba(235, 226, 255, 0.08),
+          0 0 0 1px rgba(176, 148, 240, 0.18),
+          0 2px 10px -4px rgba(10, 8, 18, 0.34) !important;
+      }
+
+      /* 11. 「对话中」底部输入框库洛米主题火焰动效背景（纯 GPU 合成层，不增删 DOM，不裁切浮层） */
+      @keyframes kuromi-flame-tongues {
+        0%, 100% {
+          transform: translate3d(-1%, 0, 0) scale3d(0.99, 0.96, 1);
+          opacity: 0.88;
+        }
+        35% {
+          transform: translate3d(1.2%, -0.8%, 0) scale3d(1.01, 1.04, 1);
+          opacity: 1;
+        }
+        70% {
+          transform: translate3d(-0.6%, 0.4%, 0) scale3d(1, 0.98, 1);
+          opacity: 0.92;
+        }
+      }
+
+      @keyframes kuromi-flame-wisps {
+        0%, 100% {
+          transform: translate3d(0.8%, 0, 0) scale3d(0.99, 0.94, 1);
+          opacity: 0.78;
+        }
+        45% {
+          transform: translate3d(-1%, -1%, 0) scale3d(1.015, 1.04, 1);
+          opacity: 0.98;
+        }
+      }
+
+      [data-kuromi-composer="1"] {
+        position: relative !important;
+        isolation: isolate !important;
+        transition: border-color 320ms ease, box-shadow 360ms ease !important;
+      }
+
+      [data-kuromi-composer="1"]::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        z-index: -1;
+        opacity: 0;
+        transition: opacity 420ms ease;
+      }
+
+      [data-kuromi-composer="1"]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        z-index: 2;
+        opacity: 0;
+        transition: opacity 420ms ease;
+      }
+
+      @property --kuromi-angle {
+        syntax: "<angle>";
+        initial-value: 0deg;
+        inherits: false;
+      }
+
+      @keyframes kuromi-beam-spin {
+        to { --kuromi-angle: 360deg; }
+      }
+
+      @keyframes kuromi-veil-breathe {
+        0%, 100% { transform: scaleX(0.96) translateY(6px); }
+        50% { transform: scaleX(1.03) translateY(-4px); }
+      }
+
+      @keyframes kuromi-voice-ring-breathe {
+        0%, 100% { opacity: 0.78; }
+        50% { opacity: 1; }
+      }
+
+      #agy-kuromi-outer-flame-canvas,
+      #agy-kuromi-outer-particle-canvas,
+      #agy-kuromi-voice-glow-canvas {
+        position: fixed !important;
+        left: var(--kuromi-flame-left, 0px) !important;
+        width: var(--kuromi-flame-width, 100vw) !important;
+        bottom: var(--kuromi-flame-bottom, 8px) !important;
+        height: var(--kuromi-flame-height, 300px) !important;
+        border-radius: 0 0 18px 18px !important;
+        pointer-events: none !important;
+        z-index: 15 !important;
+        opacity: 0;
+        display: block !important;
+        transition: opacity 420ms ease !important;
+      }
+
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-outer-flame-canvas,
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-outer-particle-canvas,
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-voice-glow-canvas {
+        opacity: 1 !important;
+      }
+
+      body.theme-dark #agy-kuromi-outer-flame-canvas,
+      body.dark #agy-kuromi-outer-flame-canvas,
+      body.theme-dark #agy-kuromi-voice-glow-canvas,
+      body.dark #agy-kuromi-voice-glow-canvas {
+        mix-blend-mode: screen !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-outer-flame-canvas,
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-voice-glow-canvas {
+        mix-blend-mode: normal !important;
+      }
+
+      #agy-kuromi-voice-ring {
+        position: fixed !important;
+        left: var(--kuromi-card-left, 0px) !important;
+        top: var(--kuromi-card-top, 0px) !important;
+        width: var(--kuromi-card-width, 0px) !important;
+        height: var(--kuromi-card-height, 0px) !important;
+        border-radius: calc(var(--kuromi-card-radius, 18px) + 1px) !important;
+        pointer-events: none !important;
+        z-index: 16 !important;
+        opacity: 0;
+        box-shadow:
+          0 0 0 1px rgba(84, 174, 255, 0.28),
+          0 0 24px -4px rgba(66, 163, 255, 0.22);
+        transition: opacity 420ms ease !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-voice-ring {
+        box-shadow:
+          0 0 0 1px rgba(56, 170, 245, 0.26),
+          0 12px 32px -16px rgba(18, 21, 28, 0.12);
+      }
+      body[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="voice-glow"] #agy-kuromi-voice-ring {
+        opacity: 1 !important;
+        animation: kuromi-voice-ring-breathe 3.6s ease-in-out infinite;
+      }
+
+      /* Embers / Apple Glow 底部氛围底光（body::after，纯展示不占交互） */
+      body[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="embers"]::after {
+        content: "";
+        position: fixed !important;
+        left: var(--kuromi-flame-left, 0px) !important;
+        width: var(--kuromi-flame-width, 100vw) !important;
+        bottom: var(--kuromi-flame-bottom, 8px) !important;
+        height: calc(var(--kuromi-effect-range, 220px) * 0.74) !important;
+        border-radius: 0 0 18px 18px !important;
+        pointer-events: none !important;
+        z-index: 14 !important;
+        filter: blur(28px);
+        opacity: min(1, calc(0.72 * var(--kuromi-effect-intensity, 1)));
+        background:
+          radial-gradient(ellipse 46% 82% at 50% 100%, rgba(168, 85, 247, 0.44) 0%, transparent 74%),
+          radial-gradient(ellipse 68% 76% at 50% 100%, rgba(236, 72, 153, 0.24) 0%, transparent 78%);
+        transition: opacity 420ms ease !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="embers"]::after {
+        opacity: min(1, calc(0.76 * var(--kuromi-effect-intensity, 1)));
+        background:
+          radial-gradient(ellipse 46% 82% at 50% 100%, rgba(192, 132, 252, 0.34) 0%, transparent 74%),
+          radial-gradient(ellipse 68% 76% at 50% 100%, rgba(244, 114, 182, 0.28) 0%, transparent 78%),
+          radial-gradient(ellipse 80% 68% at 50% 100%, rgba(216, 180, 254, 0.32) 0%, transparent 80%);
+      }
+
+      body[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="apple-glow"]::after {
+        content: "";
+        position: fixed !important;
+        left: var(--kuromi-flame-left, 0px) !important;
+        width: var(--kuromi-flame-width, 100vw) !important;
+        bottom: var(--kuromi-flame-bottom, 8px) !important;
+        height: var(--kuromi-effect-range, 220px) !important;
+        border-radius: 0 0 18px 18px !important;
+        pointer-events: none !important;
+        z-index: 14 !important;
+        filter: blur(36px);
+        opacity: min(1, calc(0.68 * var(--kuromi-effect-intensity, 1)));
+        background:
+          radial-gradient(ellipse 36% 78% at 30% 100%, rgba(168, 85, 247, 0.42) 0%, transparent 74%),
+          radial-gradient(ellipse 38% 84% at 52% 100%, rgba(232, 121, 249, 0.36) 0%, transparent 76%),
+          radial-gradient(ellipse 36% 78% at 72% 100%, rgba(244, 114, 182, 0.38) 0%, transparent 74%);
+        animation: kuromi-veil-breathe 4.4s ease-in-out infinite;
+        transition: opacity 420ms ease !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="apple-glow"]::after {
+        opacity: min(1, calc(0.64 * var(--kuromi-effect-intensity, 1)));
+        background:
+          radial-gradient(ellipse 36% 78% at 30% 100%, rgba(168, 85, 247, 0.30) 0%, transparent 74%),
+          radial-gradient(ellipse 38% 84% at 52% 100%, rgba(232, 121, 249, 0.26) 0%, transparent 76%),
+          radial-gradient(ellipse 36% 78% at 72% 100%, rgba(244, 114, 182, 0.28) 0%, transparent 74%);
+      }
+
+      /* Apple Intelligence 三层流光环（固定贴合输入卡片外框） */
+      #agy-kuromi-apple-rim {
+        position: fixed !important;
+        left: var(--kuromi-card-left, 0px) !important;
+        top: var(--kuromi-card-top, 0px) !important;
+        width: var(--kuromi-card-width, 0px) !important;
+        height: var(--kuromi-card-height, 0px) !important;
+        border-radius: var(--kuromi-card-radius, 18px) !important;
+        pointer-events: none !important;
+        z-index: 16 !important;
+        opacity: 0;
+        transition: opacity 420ms ease !important;
+      }
+
+      body[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="apple-glow"] #agy-kuromi-apple-rim {
+        opacity: 1 !important;
+      }
+
+      #agy-kuromi-apple-rim .kuromi-apple-rim-beam,
+      #agy-kuromi-apple-rim .kuromi-apple-rim-bloom {
+        position: absolute;
+        inset: -1.5px;
+        border-radius: calc(var(--kuromi-card-radius, 18px) + 1.5px);
+        pointer-events: none;
+        background: conic-gradient(
+          from var(--kuromi-angle),
+          #7c3aed 0deg,
+          #c084fc 68deg,
+          #f5d0fe 120deg,
+          #f472b6 185deg,
+          #9333ea 255deg,
+          #e879f9 315deg,
+          #7c3aed 360deg
+        );
+        animation: kuromi-beam-spin 4.2s linear infinite;
+      }
+
+      #agy-kuromi-apple-rim .kuromi-apple-rim-beam {
+        padding: 1.5px;
+        opacity: min(1, calc(0.95 * var(--kuromi-effect-intensity, 1)));
+        -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor;
+        mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        mask-composite: exclude;
+      }
+
+      #agy-kuromi-apple-rim .kuromi-apple-rim-bloom {
+        inset: -6px;
+        border-radius: calc(var(--kuromi-card-radius, 18px) + 6px);
+        filter: blur(15px);
+        opacity: min(1, calc(0.55 * var(--kuromi-effect-intensity, 1)));
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-apple-rim .kuromi-apple-rim-beam,
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-apple-rim .kuromi-apple-rim-bloom {
+        background: conic-gradient(
+          from var(--kuromi-angle),
+          #8b5cf6 0deg,
+          #d946ef 70deg,
+          #fb7185 130deg,
+          #a855f7 195deg,
+          #f472b6 260deg,
+          #7c3aed 315deg,
+          #8b5cf6 360deg
+        );
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-apple-rim .kuromi-apple-rim-bloom {
+        opacity: min(1, calc(0.46 * var(--kuromi-effect-intensity, 1)));
+      }
+
+      /* 11.1 深色主题库洛米火焰：暗紫曜石 + 电光紫罗兰焰 + 玫粉高光火芯 */
+      body.theme-dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-dark [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        z-index: 13 !important;
+        border-color: rgba(232, 121, 249, 0.68) !important;
+        box-shadow:
+          inset 0 -20px 32px -10px rgba(217, 70, 239, 0.46),
+          0 10px 30px -8px rgba(168, 85, 247, 0.54),
+          0 0 0 1px rgba(244, 114, 182, 0.30) !important;
+      }
+
+      body.theme-dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before {
+        opacity: 0.96;
+        background-repeat: no-repeat;
+        background-position: 6% 100%, 28% 100%, 50% 100%, 72% 100%, 94% 100%;
+        background-size: 30% 90%, 34% 104%, 38% 114%, 34% 100%, 28% 82%;
+        transform-origin: 50% 100%;
+        will-change: transform, opacity;
+        background-image:
+          radial-gradient(ellipse 68% 92% at 50% 100%, rgba(168, 85, 247, 0.72) 0%, rgba(109, 40, 217, 0.34) 48%, transparent 80%),
+          radial-gradient(ellipse 56% 96% at 50% 100%, rgba(232, 121, 249, 0.60) 0%, rgba(147, 51, 234, 0.28) 48%, transparent 80%),
+          radial-gradient(ellipse 62% 100% at 50% 100%, rgba(244, 114, 182, 0.64) 0%, rgba(168, 85, 247, 0.30) 48%, transparent 82%),
+          radial-gradient(ellipse 54% 94% at 50% 100%, rgba(192, 132, 252, 0.62) 0%, rgba(126, 34, 206, 0.28) 46%, transparent 80%),
+          radial-gradient(ellipse 64% 90% at 50% 100%, rgba(139, 92, 246, 0.64) 0%, rgba(91, 33, 182, 0.28) 46%, transparent 80%);
+        animation: kuromi-flame-tongues 2.1s ease-in-out infinite;
+      }
+
+      body.theme-dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+        mix-blend-mode: screen;
+        background-repeat: no-repeat;
+        background-position: 16% 100%, 40% 100%, 62% 100%, 84% 100%;
+        background-size: 32% 76%, 40% 96%, 36% 90%, 30% 72%;
+        transform-origin: 50% 100%;
+        will-change: transform, opacity;
+        background-image:
+          radial-gradient(ellipse 62% 76% at 50% 100%, rgba(232, 121, 249, 0.42) 0%, rgba(168, 85, 247, 0.16) 46%, transparent 74%),
+          radial-gradient(ellipse 56% 84% at 50% 100%, rgba(245, 208, 254, 0.36) 0%, rgba(244, 114, 182, 0.24) 34%, transparent 72%),
+          radial-gradient(ellipse 58% 78% at 50% 100%, rgba(192, 132, 252, 0.40) 0%, rgba(147, 51, 234, 0.16) 46%, transparent 74%),
+          radial-gradient(ellipse 64% 72% at 50% 100%, rgba(244, 114, 182, 0.38) 0%, rgba(109, 40, 217, 0.14) 46%, transparent 74%);
+        animation: kuromi-flame-wisps 3.1s ease-in-out infinite;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before {
+        opacity: 0.88;
+        background-repeat: no-repeat;
+        background-position: 6% 100%, 28% 100%, 50% 100%, 72% 100%, 94% 100%;
+        background-size: 30% 90%, 34% 104%, 38% 114%, 34% 100%, 28% 82%;
+        transform-origin: 50% 100%;
+        will-change: transform, opacity;
+        background-image:
+          radial-gradient(ellipse 68% 92% at 50% 100%, rgba(168, 85, 247, 0.32) 0%, rgba(216, 180, 254, 0.14) 52%, transparent 80%),
+          radial-gradient(ellipse 56% 96% at 50% 100%, rgba(244, 114, 182, 0.30) 0%, rgba(232, 121, 249, 0.14) 52%, transparent 80%),
+          radial-gradient(ellipse 62% 100% at 50% 100%, rgba(232, 121, 249, 0.28) 0%, rgba(192, 132, 252, 0.12) 52%, transparent 82%),
+          radial-gradient(ellipse 54% 94% at 50% 100%, rgba(147, 51, 234, 0.28) 0%, transparent 78%),
+          radial-gradient(ellipse 64% 90% at 50% 100%, rgba(217, 70, 239, 0.26) 0%, transparent 78%);
+        animation: kuromi-flame-tongues 2.1s ease-in-out infinite;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+        mix-blend-mode: normal;
+        opacity: 0.78;
+        background-repeat: no-repeat;
+        background-position: 16% 100%, 40% 100%, 62% 100%, 84% 100%;
+        background-size: 32% 76%, 40% 96%, 36% 90%, 30% 72%;
+        transform-origin: 50% 100%;
+        will-change: transform, opacity;
+        background-image:
+          radial-gradient(ellipse 62% 76% at 50% 100%, rgba(232, 121, 249, 0.24) 0%, transparent 74%),
+          radial-gradient(ellipse 56% 84% at 50% 100%, rgba(244, 114, 182, 0.26) 0%, rgba(216, 180, 254, 0.12) 40%, transparent 72%),
+          radial-gradient(ellipse 58% 78% at 50% 100%, rgba(192, 132, 252, 0.22) 0%, transparent 74%),
+          radial-gradient(ellipse 64% 72% at 50% 100%, rgba(244, 114, 182, 0.20) 0%, transparent 74%);
+        animation: kuromi-flame-wisps 3.1s ease-in-out infinite;
+      }
+
+      /* 语音模式氛围光启用时，输入框内部转为克制的冰蓝呼吸辉光以与外部氛围场统一 */
+      body.theme-dark[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(120, 196, 255, 0.42) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(190, 226, 255, 0.14),
+          0 0 0 1px rgba(66, 163, 255, 0.16),
+          0 12px 30px -10px rgba(32, 118, 224, 0.34) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(56, 170, 245, 0.40) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.72),
+          0 0 0 1px rgba(56, 170, 245, 0.16),
+          0 10px 26px -10px rgba(40, 140, 230, 0.18) !important;
+      }
+      body[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before {
+        opacity: 0.72;
+        background-position: 50% 0%;
+        background-size: 100% 100%;
+        background-image:
+          radial-gradient(ellipse 74% 58% at 50% 0%, rgba(92, 182, 255, 0.22) 0%, rgba(40, 120, 230, 0.08) 52%, transparent 82%);
+        animation: kuromi-voice-ring-breathe 3.6s ease-in-out infinite;
+      }
+      body[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+        opacity: 0 !important;
+        animation: none !important;
+      }
+    `;
+  }
+
+  function buildClaudeStyles() {
+    return `
+      /* === KuroGravity · Claude Architectural Theme (Warm Alabaster Light & Warm Charcoal Dark) === */
+      [data-kuromi-hidden-appearance="1"],
+      [data-kuromi-hidden-usage="1"],
+      [data-testid="model-selector-plan-footer"],
+      [data-testid="model-selector-view-usage"] {
+        display: none !important;
+      }
+
+      /* 1. 浅色模式 (Warm Parchment & Ivory Vellum) */
+      body.theme-light:not(.dark):not(.theme-dark) {
+        --background: #eee7da !important;
+        --color-background: #eee7da !important;
+        --content: #eee7da !important;
+        --shell: #e4dbca !important;
+        --shell-canvas: #e4dbca !important;
+        --onyx-frame: #e4dbca !important;
+        --sidebar: #e4dbca !important;
+        --color-sidebar: #e4dbca !important;
+        --sidebar-foreground: #2a231c !important;
+        --sidebar-muted: rgba(54, 38, 22, 0.065) !important;
+        --color-sidebar-muted: rgba(54, 38, 22, 0.065) !important;
+        --sidebar-secondary: #f6efe3 !important;
+        --color-sidebar-secondary: #f6efe3 !important;
+        --onyx-selected: #f6efe3 !important;
+        --onyx-raised: #f6efe3 !important;
+        --onyx-well: #e6dece !important;
+        --onyx-key: #ddd3c0 !important;
+        --card: #f6efe3 !important;
+        --color-card: #f6efe3 !important;
+        --card-border: rgba(54, 38, 22, 0.13) !important;
+        --color-card-border: rgba(54, 38, 22, 0.13) !important;
+        --popover: #f6efe3 !important;
+        --color-popover: #f6efe3 !important;
+        --glass: #f6efe3 !important;
+        --glass-border: rgba(54, 38, 22, 0.12) !important;
+        --glass-highlight: rgba(255, 250, 240, 0.65) !important;
+        --secondary: #e2d8c5 !important;
+        --color-secondary: #e2d8c5 !important;
+        --secondary-foreground: #201a14 !important;
+        --color-secondary-foreground: #201a14 !important;
+        --muted: #e6dece !important;
+        --color-muted: #e6dece !important;
+        --foreground: #201a14 !important;
+        --color-foreground: #201a14 !important;
+        --muted-foreground: #5b5044 !important;
+        --color-muted-foreground: #5b5044 !important;
+        --placeholder: #8a7d6c !important;
+        --border: rgba(54, 38, 22, 0.12) !important;
+        --color-border: rgba(54, 38, 22, 0.12) !important;
+        --primary: #b8502b !important;
+        --color-primary: #b8502b !important;
+        --cta: #b8502b !important;
+        --primary-foreground: #fdf9f2 !important;
+        --color-primary-foreground: #fdf9f2 !important;
+        --cta-foreground: #fdf9f2 !important;
+        --ring: rgba(184, 80, 43, 0.36) !important;
+      }
+
+      /* 2. 深色模式 (Warm Charcoal) */
+      body.theme-dark,
+      body.dark {
+        --background: #141413 !important;
+        --color-background: #141413 !important;
+        --content: #141413 !important;
+        --shell: #10100f !important;
+        --shell-canvas: #10100f !important;
+        --onyx-frame: #10100f !important;
+        --sidebar: #10100f !important;
+        --color-sidebar: #10100f !important;
+        --sidebar-foreground: #e8e3da !important;
+        --sidebar-muted: rgba(255, 255, 255, 0.05) !important;
+        --color-sidebar-muted: rgba(255, 255, 255, 0.05) !important;
+        --sidebar-secondary: rgba(255, 255, 255, 0.065) !important;
+        --color-sidebar-secondary: rgba(255, 255, 255, 0.065) !important;
+        --onyx-selected: #1e1d1b !important;
+        --onyx-raised: #1b1a18 !important;
+        --onyx-well: #100f0e !important;
+        --onyx-key: #22201d !important;
+        --card: #1b1a18 !important;
+        --color-card: #1b1a18 !important;
+        --card-border: rgba(245, 240, 230, 0.10) !important;
+        --color-card-border: rgba(245, 240, 230, 0.10) !important;
+        --popover: #1b1a18 !important;
+        --color-popover: #1b1a18 !important;
+        --glass: #1b1a18 !important;
+        --glass-border: rgba(245, 240, 230, 0.10) !important;
+        --glass-highlight: rgba(255, 248, 235, 0.04) !important;
+        --secondary: #22201d !important;
+        --color-secondary: #22201d !important;
+        --secondary-foreground: #f2efe9 !important;
+        --color-secondary-foreground: #f2efe9 !important;
+        --muted: #22201d !important;
+        --color-muted: #22201d !important;
+        --foreground: #f2efe9 !important;
+        --color-foreground: #f2efe9 !important;
+        --muted-foreground: #a39e93 !important;
+        --color-muted-foreground: #a39e93 !important;
+        --placeholder: #787268 !important;
+        --border: rgba(245, 240, 230, 0.09) !important;
+        --color-border: rgba(245, 240, 230, 0.09) !important;
+        --primary: #c25934 !important;
+        --color-primary: #c25934 !important;
+        --cta: #c25934 !important;
+        --primary-foreground: #fdf9f2 !important;
+        --color-primary-foreground: #fdf9f2 !important;
+        --cta-foreground: #fdf9f2 !important;
+        --ring: rgba(217, 119, 87, 0.42) !important;
+      }
+
+      /* 3. 平铺建筑感工作台布局（零毛玻璃模糊，贴边直角主画布，纤细 1px 暖色调分割线） */
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) #root,
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) .agy-shell:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) {
+        background-color: #e4dbca !important;
+        background-image: none !important;
+      }
+      body.theme-dark:not([data-has-browser-hole="true"]),
+      body.dark:not([data-has-browser-hole="true"]),
+      body.theme-dark:not([data-has-browser-hole="true"]) #root,
+      body.dark:not([data-has-browser-hole="true"]) #root,
+      body.theme-dark:not([data-has-browser-hole="true"]) .agy-shell:not([data-has-browser-hole="true"]),
+      body.dark:not([data-has-browser-hole="true"]) .agy-shell:not([data-has-browser-hole="true"]),
+      body.theme-dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]),
+      body.dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) {
+        background-color: #10100f !important;
+        background-image: none !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="title-menu-bar"]:not([data-has-browser-hole="true"]) {
+        background-color: #e4dbca !important;
+        background-image: none !important;
+        border-bottom: 1px solid rgba(54, 38, 22, 0.11) !important;
+      }
+      body.theme-dark [data-testid="title-menu-bar"]:not([data-has-browser-hole="true"]),
+      body.dark [data-testid="title-menu-bar"]:not([data-has-browser-hole="true"]) {
+        background-color: #10100f !important;
+        background-image: none !important;
+        border-bottom: 1px solid rgba(245, 240, 230, 0.08) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"]:not([data-has-browser-hole="true"]) {
+        background-color: #e4dbca !important;
+        background-image: none !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        border-right: 1px solid rgba(54, 38, 22, 0.11) !important;
+        color: #201a14 !important;
+      }
+      body.theme-dark .agy-inset-shell [role="navigation"]:not([data-has-browser-hole="true"]),
+      body.dark .agy-inset-shell [role="navigation"]:not([data-has-browser-hole="true"]) {
+        background-color: #10100f !important;
+        background-image: none !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        border-right: 1px solid rgba(245, 240, 230, 0.08) !important;
+        color: #e8e3da !important;
+      }
+
+      body .agy-inset-shell [role="navigation"] .bg-sidebar,
+      body .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id],
+      body .agy-inset-shell [role="navigation"] [data-testid="pinned-section-header"],
+      body .agy-inset-shell [role="navigation"] [data-testid="project-header"] {
+        background-color: transparent !important;
+        background-image: none !important;
+        box-shadow: none !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] [data-testid="project-header"],
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id] {
+        color: #5b5044 !important;
+      }
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-testid="project-header"],
+      body.dark .agy-inset-shell [role="navigation"] [data-testid="project-header"],
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id],
+      body.dark .agy-inset-shell [role="navigation"] [data-sidebar-section-drop-id] {
+        color: #969084 !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell:not([data-has-browser-hole="true"]) [data-split-sash="true"] {
+        background-color: rgba(54, 38, 22, 0.12) !important;
+        background-image: none !important;
+      }
+      body.theme-dark .agy-inset-shell:not([data-has-browser-hole="true"]) [data-split-sash="true"],
+      body.dark .agy-inset-shell:not([data-has-browser-hole="true"]) [data-split-sash="true"] {
+        background-color: rgba(245, 240, 230, 0.08) !important;
+        background-image: none !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) .agy-sheet[data-sheet-inset]:not([data-has-browser-hole="true"]) {
+        background-color: #eee7da !important;
+        background-image: none !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+      }
+      body.theme-dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) .agy-sheet[data-sheet-inset]:not([data-has-browser-hole="true"]),
+      body.dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) .agy-sheet[data-sheet-inset]:not([data-has-browser-hole="true"]) {
+        background-color: #141413 !important;
+        background-image: none !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+      }
+
+      .agy-sheet[data-sheet-inset] [data-main-content-body]:not([data-has-browser-hole="true"]),
+      .agy-inset-shell [data-side-panel-body]:not([data-has-browser-hole="true"]) {
+        margin: 0 !important;
+        width: 100% !important;
+        max-height: 100% !important;
+        border-radius: 0 !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        box-sizing: border-box !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sheet[data-sheet-inset] [data-main-content-body]:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [data-side-panel-body]:not([data-has-browser-hole="true"]) {
+        background-color: #eee7da !important;
+        background-image: none !important;
+      }
+      body.theme-dark .agy-sheet[data-sheet-inset] [data-main-content-body]:not([data-has-browser-hole="true"]),
+      body.dark .agy-sheet[data-sheet-inset] [data-main-content-body]:not([data-has-browser-hole="true"]),
+      body.theme-dark .agy-inset-shell [data-side-panel-body]:not([data-has-browser-hole="true"]),
+      body.dark .agy-inset-shell [data-side-panel-body]:not([data-has-browser-hole="true"]) {
+        background-color: #141413 !important;
+        background-image: none !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]) {
+        background-color: #eee7da !important;
+        background-image: none !important;
+        backdrop-filter: none !important;
+        border-bottom: 1px solid rgba(54, 38, 22, 0.09) !important;
+      }
+      body.theme-dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
+      body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
+      body.theme-dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]),
+      body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]) {
+        background-color: #141413 !important;
+        background-image: none !important;
+        backdrop-filter: none !important;
+        border-bottom: 1px solid rgba(245, 240, 230, 0.07) !important;
+      }
+
+      /* 消除主区域底部原生实色遮罩条导致的水平割裂线，改为纯透遮罩 */
+      [data-main-content-body] .absolute.bottom-0.pointer-events-none[style*="var(--background)"] {
+        background: none !important;
+        background-image: none !important;
+        opacity: 0 !important;
+      }
+      [data-main-content-body] .relative:has(> .absolute.bottom-0.pointer-events-none[style*="var(--background)"]) {
+        -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="sidecar-iframe-slot"] {
+        background-color: #eee7da !important;
+        border-radius: 6px !important;
+      }
+      body.theme-dark [data-testid="sidecar-iframe-slot"],
+      body.dark [data-testid="sidecar-iframe-slot"] {
+        background-color: #141413 !important;
+        border-radius: 6px !important;
+      }
+
+      /* 4. 极简透明「+ 新建对话」按钮（对齐 Claude Desktop 克制美学） */
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="new-conversation-button"] {
+        background-color: transparent !important;
+        background-image: none !important;
+        color: #201a14 !important;
+        border: 1px solid rgba(54, 38, 22, 0.13) !important;
+        border-radius: 6px !important;
+        box-shadow: none !important;
+        transition: background-color 140ms ease, border-color 140ms ease !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="new-conversation-button"]:hover {
+        background-color: rgba(54, 38, 22, 0.065) !important;
+        border-color: rgba(184, 80, 43, 0.36) !important;
+      }
+      body.theme-dark [data-testid="new-conversation-button"],
+      body.dark [data-testid="new-conversation-button"] {
+        background-color: transparent !important;
+        background-image: none !important;
+        color: #f2efe9 !important;
+        border: 1px solid rgba(245, 240, 230, 0.10) !important;
+        border-radius: 6px !important;
+        box-shadow: none !important;
+        transition: background-color 140ms ease, border-color 140ms ease !important;
+      }
+      body.theme-dark [data-testid="new-conversation-button"]:hover,
+      body.dark [data-testid="new-conversation-button"]:hover {
+        background-color: #22201d !important;
+        border-color: rgba(217, 119, 87, 0.38) !important;
+      }
+
+      /* 5. 侧边栏会话列表：直角微圆 6px、2px 竖条指示灯、Glide Pill 滑移、运行中暖色流光与轨道加载环 */
+      .agy-sidebar-row {
+        position: relative !important;
+        border-radius: 6px !important;
+        --row-bg: transparent !important;
+        transition: background-color 140ms ease, color 140ms ease !important;
+      }
+      .agy-sidebar-row .agy-row-actions,
+      .agy-sidebar-row .agy-row-actions::before,
+      .agy-sidebar-row .agy-row-actions::after,
+      .agy-sidebar-row div:has(> button),
+      .agy-sidebar-row span:has(> button),
+      .agy-sidebar-row > div:has(button),
+      .agy-sidebar-row > div:has(button) > div,
+      .agy-sidebar-row button:not(:hover) {
+        background-color: transparent !important;
+        background-image: none !important;
+        box-shadow: none !important;
+      }
+      .agy-sidebar-row .agy-row-actions::before,
+      .agy-sidebar-row .agy-row-actions::after {
+        content: none !important;
+        display: none !important;
+      }
+      .agy-sidebar-row:has(.agy-row-actions):hover > div.grow,
+      .agy-sidebar-row:has(.agy-row-actions):focus-within > div.grow {
+        -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 58px), transparent calc(100% - 4px));
+        mask-image: linear-gradient(to right, #000 calc(100% - 58px), transparent calc(100% - 4px));
+      }
+
+      [data-testid="sidebar-navigation-items"] :is(a, button) {
+        position: relative !important;
+        border-radius: 6px !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]):not([data-kuromi-live="done"]):hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):not(.bg-sidebar-secondary):hover,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell [role="navigation"] [data-testid="project-header"]:hover {
+        background-color: rgba(54, 38, 22, 0.065) !important;
+        border-radius: 6px !important;
+      }
+      body.theme-dark .agy-sidebar-row:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]):not([data-kuromi-live="done"]):hover,
+      body.dark .agy-sidebar-row:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"]):not([data-kuromi-live="done"]):hover,
+      body.theme-dark [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):not(.bg-sidebar-secondary):hover,
+      body.dark [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):not(.bg-sidebar-secondary):hover,
+      body.theme-dark .agy-inset-shell [role="navigation"] [data-testid="project-header"]:hover,
+      body.dark .agy-inset-shell [role="navigation"] [data-testid="project-header"]:hover {
+        background-color: rgba(255, 255, 255, 0.05) !important;
+        border-radius: 6px !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row button:hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-testid="title-menu-bar-item"]:hover,
+      body.theme-light:not(.dark):not(.theme-dark) [data-main-content-header] button:hover {
+        background-color: rgba(54, 38, 22, 0.08) !important;
+        border-radius: 6px !important;
+      }
+      body.theme-dark .agy-sidebar-row button:hover,
+      body.dark .agy-sidebar-row button:hover,
+      body.theme-dark [data-testid="title-menu-bar-item"]:hover,
+      body.dark [data-testid="title-menu-bar-item"]:hover,
+      body.theme-dark [data-main-content-header] button:hover,
+      body.dark [data-main-content-header] button:hover {
+        background-color: rgba(255, 255, 255, 0.075) !important;
+        border-radius: 6px !important;
+      }
+
+      /* 选中会话行 & 侧栏导航激活项：暖象牙抬升面 + 左侧 2px 陶釉暖光竖条 */
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"],
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):is(.bg-sidebar-secondary, [aria-current="page"], [data-active="true"]) {
+        background-color: #f6efe3 !important;
+        color: #201a14 !important;
+        font-weight: 500;
+        box-shadow: 0 1px 2px rgba(54, 38, 22, 0.07), inset 0 0 0 1px rgba(54, 38, 22, 0.10) !important;
+      }
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"],
+      body.dark:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"],
+      body.theme-dark:not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):is(.bg-sidebar-secondary, [aria-current="page"], [data-active="true"]),
+      body.dark:not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):is(.bg-sidebar-secondary, [aria-current="page"], [data-active="true"]) {
+        background-color: rgba(255, 255, 255, 0.065) !important;
+        color: #f2efe9 !important;
+        font-weight: 500;
+        box-shadow: inset 0 0 0 1px rgba(245, 240, 230, 0.08) !important;
+      }
+      body:not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"]:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"])::before,
+      body:not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):is(.bg-sidebar-secondary, [aria-current="page"], [data-active="true"])::before {
+        content: "";
+        position: absolute;
+        left: 4px;
+        top: 7px;
+        bottom: 7px;
+        width: 2px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, #f0a37e 0%, #d97757 100%);
+        box-shadow: 0 0 8px rgba(217, 119, 87, 0.48);
+        pointer-events: none;
+        z-index: 2;
+      }
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) .agy-sidebar-row[data-selected="true"]:not([data-kuromi-live="running"]):not([data-kuromi-live="waiting"])::before,
+      body.theme-light:not(.dark):not(.theme-dark):not([data-agy-kuromi-suite-active="true"]) [data-testid="sidebar-navigation-items"] :is(a, button):not([data-testid="new-conversation-button"]):not(#agy-kuromi-suite-nav):is(.bg-sidebar-secondary, [aria-current="page"], [data-active="true"])::before {
+        background: linear-gradient(180deg, #d97757 0%, #b54d28 100%);
+        box-shadow: 0 0 6px rgba(194, 89, 52, 0.34);
+      }
+
+      /* Glide Pill 滑移残影覆盖层 */
+      #${CLAUDE_GLIDE_PILL_ID} {
+        position: fixed;
+        pointer-events: none;
+        z-index: 6;
+        border-radius: 6px;
+        box-sizing: border-box;
+      }
+      #${CLAUDE_GLIDE_PILL_ID} .claude-glide-accent-bar {
+        position: absolute;
+        left: 4px;
+        top: 7px;
+        bottom: 7px;
+        width: 2px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, #f0a37e 0%, #d97757 100%);
+        box-shadow: 0 0 8px rgba(217, 119, 87, 0.55);
+      }
+
+      [data-kuromi-hidden-dot="1"] {
+        display: none !important;
+      }
+
+      /* 运行 / 等待 / 完成 行态：水平暖橙水洗渐变 + 2px 渐亮竖条 + 轨道加载旋转环 */
+      @keyframes claude-orbit-spin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes claude-running-bar-pulse {
+        0%, 100% {
+          opacity: 0.58;
+          transform: scaleY(0.92);
+        }
+        50% {
+          opacity: 1;
+          transform: scaleY(1);
+        }
+      }
+      @keyframes claude-shimmer-sweep {
+        0% { transform: translateX(-140%) skewX(-18deg); }
+        100% { transform: translateX(240%) skewX(-18deg); }
+      }
+
+      .agy-sidebar-row[data-kuromi-live="running"],
+      .agy-sidebar-row[data-kuromi-live="waiting"] {
+        position: relative !important;
+        overflow: hidden !important;
+      }
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="running"],
+      body.dark .agy-sidebar-row[data-kuromi-live="running"] {
+        background-image: linear-gradient(90deg, rgba(217, 119, 87, 0.14) 0%, rgba(240, 163, 126, 0.04) 55%, transparent 100%) !important;
+        box-shadow: inset 0 0 0 1px rgba(217, 119, 87, 0.24) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="running"] {
+        background-image: linear-gradient(90deg, rgba(194, 89, 52, 0.12) 0%, rgba(217, 119, 87, 0.04) 55%, transparent 100%) !important;
+        box-shadow: inset 0 0 0 1px rgba(194, 89, 52, 0.24) !important;
+      }
+      .agy-sidebar-row[data-kuromi-live="running"]::before {
+        content: "";
+        position: absolute;
+        left: 4px;
+        top: 6px;
+        bottom: 6px;
+        width: 2px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, #f5c69e 0%, #d97757 100%);
+        box-shadow: 0 0 8px rgba(217, 119, 87, 0.52);
+        animation: claude-running-bar-pulse 1.6s ease-in-out infinite;
+        pointer-events: none;
+        z-index: 2;
+      }
+      .agy-sidebar-row[data-kuromi-live="running"]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        z-index: 1;
+        border-radius: inherit;
+        background: linear-gradient(90deg, transparent 0%, rgba(240, 163, 126, 0.18) 48%, transparent 100%);
+        animation: claude-shimmer-sweep 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
+      body.theme-dark .agy-sidebar-row[data-kuromi-live="waiting"],
+      body.dark .agy-sidebar-row[data-kuromi-live="waiting"] {
+        background-image: linear-gradient(90deg, rgba(245, 158, 11, 0.12) 0%, rgba(251, 191, 36, 0.03) 55%, transparent 100%) !important;
+        box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.26) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="waiting"] {
+        background-image: linear-gradient(90deg, rgba(217, 119, 6, 0.11) 0%, rgba(245, 158, 11, 0.03) 55%, transparent 100%) !important;
+        box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.28) !important;
+      }
+      .agy-sidebar-row[data-kuromi-live="waiting"]::before {
+        content: "";
+        position: absolute;
+        left: 4px;
+        top: 6px;
+        bottom: 6px;
+        width: 2px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, #fcd34d 0%, #d97706 100%);
+        pointer-events: none;
+        z-index: 2;
+      }
+
+      .agy-sidebar-row[data-kuromi-live="done"]:not([data-selected="true"]),
+      body[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"] {
+        background-image: linear-gradient(90deg, rgba(217, 119, 87, 0.10) 0%, transparent 65%) !important;
+        box-shadow: inset 2px 0 0 0 #d97757, inset 0 0 0 1px rgba(217, 119, 87, 0.22) !important;
+      }
+
+      /* 轨道圆环加载器（替代默认旋转器视觉） */
+      .agy-sidebar-row [data-testid="status-loading-spinner"] {
+        position: relative !important;
+        width: 14px !important;
+        height: 14px !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        border-radius: 999px !important;
+        background: transparent !important;
+      }
+      .agy-sidebar-row [data-testid="status-loading-spinner"] > * {
+        opacity: 0 !important;
+      }
+      .agy-sidebar-row [data-testid="status-loading-spinner"]::before {
+        content: "";
+        position: absolute;
+        inset: 1px;
+        border-radius: 999px;
+        border: 1.5px solid rgba(217, 119, 87, 0.22);
+        border-top-color: #d97757;
+        animation: claude-orbit-spin 0.9s linear infinite;
+      }
+      .agy-sidebar-row [data-testid="status-loading-spinner"]::after {
+        content: "";
+        position: absolute;
+        width: 4px;
+        height: 4px;
+        border-radius: 999px;
+        background: #f0a37e;
+        box-shadow: 0 0 6px rgba(217, 119, 87, 0.75);
+      }
+
+      /* 6. 对话输入卡片、发送按钮、气泡、代码块与浮层弹窗（利落建筑棱角） */
+      .surface-composer,
+      [data-kuromi-composer-dock="1"] .surface-composer {
+        border-radius: 11px !important;
+        background-color: transparent !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .surface-composer,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer-dock="1"] .surface-composer {
+        box-shadow: 0 0 0 3px #e6dece, 0 0 0 4px rgba(54, 38, 22, 0.09), 0 10px 24px -10px rgba(54, 38, 22, 0.10) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .surface-composer:focus-within,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer-dock="1"] .surface-composer:focus-within {
+        box-shadow: 0 0 0 3px #e6dece, 0 0 0 4px rgba(184, 80, 43, 0.34), 0 10px 24px -10px rgba(54, 38, 22, 0.12) !important;
+      }
+      body.theme-dark .surface-composer,
+      body.dark .surface-composer,
+      body.theme-dark [data-kuromi-composer-dock="1"] .surface-composer,
+      body.dark [data-kuromi-composer-dock="1"] .surface-composer {
+        box-shadow: 0 0 0 3px #191816, 0 0 0 4px rgba(245, 240, 230, 0.07), 0 10px 24px -10px rgba(0, 0, 0, 0.45) !important;
+      }
+      body.theme-dark .surface-composer:focus-within,
+      body.dark .surface-composer:focus-within,
+      body.theme-dark [data-kuromi-composer-dock="1"] .surface-composer:focus-within,
+      body.dark [data-kuromi-composer-dock="1"] .surface-composer:focus-within {
+        box-shadow: 0 0 0 3px #191816, 0 0 0 4px rgba(217, 119, 87, 0.34), 0 10px 24px -10px rgba(0, 0, 0, 0.50) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer="1"],
+      body.theme-light:not(.dark):not(.theme-dark) .surface-composer-card {
+        background-color: #f6efe3 !important;
+        border-radius: 10px !important;
+        border: 1px solid rgba(54, 38, 22, 0.14) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 250, 240, 0.72), 0 4px 16px -6px rgba(54, 38, 22, 0.11) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer="1"]:focus-within,
+      body.theme-light:not(.dark):not(.theme-dark) .surface-composer-card:focus-within {
+        border-color: rgba(184, 80, 43, 0.54) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 250, 240, 0.80) !important;
+      }
+      body.theme-dark [data-kuromi-composer="1"],
+      body.dark [data-kuromi-composer="1"],
+      body.theme-dark .surface-composer-card,
+      body.dark .surface-composer-card {
+        background-color: #1b1a18 !important;
+        border-radius: 10px !important;
+        border: 1px solid rgba(245, 240, 230, 0.12) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 20px -8px rgba(0, 0, 0, 0.50) !important;
+      }
+      body.theme-dark [data-kuromi-composer="1"]:focus-within,
+      body.dark [data-kuromi-composer="1"]:focus-within,
+      body.theme-dark .surface-composer-card:focus-within,
+      body.dark .surface-composer-card:focus-within {
+        border-color: rgba(217, 119, 87, 0.56) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+      }
+
+      .agy-user-bubble-frame {
+        border-radius: 11px !important;
+        background-color: transparent !important;
+      }
+      .agy-user-bubble {
+        border-radius: 10px !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .agy-user-bubble {
+        background-color: #e5dccb !important;
+        box-shadow: inset 0 1px 0 rgba(255, 250, 240, 0.45), 0 0 0 1px rgba(54, 38, 22, 0.11) !important;
+      }
+      body.theme-dark .agy-user-bubble,
+      body.dark .agy-user-bubble {
+        background-color: #1e1d1b !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 0 0 1px rgba(245, 240, 230, 0.09) !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) button[data-kuromi-send-btn="1"],
+      body.theme-light:not(.dark):not(.theme-dark) button[data-testid*="send" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]),
+      body.theme-light:not(.dark):not(.theme-dark) button[data-testid*="submit" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]) {
+        background-color: #b8502b !important;
+        background-image: none !important;
+        color: #fdf9f2 !important;
+        border: 1px solid rgba(154, 52, 18, 0.28) !important;
+        box-shadow: 0 1px 3px rgba(54, 38, 22, 0.18) !important;
+        transition: transform 140ms ease, background-color 140ms ease !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) button[data-kuromi-send-btn="1"]:hover:not(:disabled) {
+        background-color: #a14220 !important;
+        transform: scale(1.04);
+      }
+      body.theme-dark button[data-kuromi-send-btn="1"],
+      body.dark button[data-kuromi-send-btn="1"],
+      body.theme-dark button[data-testid*="send" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]),
+      body.dark button[data-testid*="send" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]),
+      body.theme-dark button[data-testid*="submit" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]),
+      body.dark button[data-testid*="submit" i]:not([data-testid*="cancel" i]):not([data-testid*="stop" i]) {
+        background-color: #d97757 !important;
+        background-image: none !important;
+        color: #fdf9f2 !important;
+        border: 1px solid rgba(255, 255, 255, 0.12) !important;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32) !important;
+        transition: transform 140ms ease, background-color 140ms ease !important;
+      }
+      body.theme-dark button[data-kuromi-send-btn="1"]:hover:not(:disabled),
+      body.dark button[data-kuromi-send-btn="1"]:hover:not(:disabled) {
+        background-color: #c25934 !important;
+        transform: scale(1.04);
+      }
+      button[data-kuromi-send-btn="1"]:disabled {
+        opacity: 0.40 !important;
+        box-shadow: none !important;
+      }
+      button[data-kuromi-send-btn="1"] svg {
+        color: #fdf9f2 !important;
+        stroke: #fdf9f2 !important;
+      }
+
+      pre:has(> div),
+      pre:has(.code-block) {
+        background-color: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) pre:not(:has(> div)):not(:has(.code-block)),
+      body.theme-light:not(.dark):not(.theme-dark) div[class*="border"][class*="rounded"]:has(.code-block):not(:has(div[class*="border"][class*="rounded"] .code-block)) {
+        background-color: #e6dece !important;
+        border: 1px solid rgba(54, 38, 22, 0.12) !important;
+        border-radius: 6px !important;
+      }
+      body.theme-dark pre:not(:has(> div)):not(:has(.code-block)),
+      body.dark pre:not(:has(> div)):not(:has(.code-block)),
+      body.theme-dark div[class*="border"][class*="rounded"]:has(.code-block):not(:has(div[class*="border"][class*="rounded"] .code-block)),
+      body.dark div[class*="border"][class*="rounded"]:has(.code-block):not(:has(div[class*="border"][class*="rounded"] .code-block)) {
+        background-color: #100f0e !important;
+        border: 1px solid rgba(245, 240, 230, 0.09) !important;
+        border-radius: 6px !important;
+      }
+
+      body.theme-light:not(.dark):not(.theme-dark) [role="menu"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="listbox"],
+      body.theme-light:not(.dark):not(.theme-dark) [role="dialog"]:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark) [data-radix-popper-content-wrapper] > div {
+        background-color: #f6efe3 !important;
+        border-radius: 8px !important;
+        border-color: rgba(54, 38, 22, 0.14) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        box-shadow: 0 12px 32px -6px rgba(32, 26, 20, 0.15), 0 0 0 1px rgba(54, 38, 22, 0.08) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) .bg-white,
+      body.theme-light:not(.dark):not(.theme-dark) .surface-glass,
+      body.theme-light:not(.dark):not(.theme-dark) .surface-opaque,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-takeover-card,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-scroll-bottom,
+      body.theme-light:not(.dark):not(.theme-dark) .compact-tooltip,
+      body.theme-light:not(.dark):not(.theme-dark) .agy-selection-pill {
+        background-color: #f6efe3 !important;
+        border-color: rgba(54, 38, 22, 0.13) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+      }
+      body.theme-dark [role="menu"],
+      body.dark [role="menu"],
+      body.theme-dark [role="listbox"],
+      body.dark [role="listbox"],
+      body.theme-dark [role="dialog"]:not([data-has-browser-hole="true"]),
+      body.dark [role="dialog"]:not([data-has-browser-hole="true"]),
+      body.theme-dark [data-radix-popper-content-wrapper] > div,
+      body.dark [data-radix-popper-content-wrapper] > div {
+        background-color: #1b1a18 !important;
+        border-radius: 8px !important;
+        border-color: rgba(245, 240, 230, 0.11) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(245, 240, 230, 0.08) !important;
+      }
+      [role="menuitem"],
+      [role="option"] {
+        border-radius: 5px !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) ::selection {
+        background-color: rgba(194, 89, 52, 0.18) !important;
+      }
+      body.theme-dark ::selection,
+      body.dark ::selection {
+        background-color: rgba(217, 119, 87, 0.28) !important;
+      }
+
+      /* 7. 设置模态框与原生设置页面（温暖羊皮纸 / 碳灰底） */
+      body.theme-light:not(.dark):not(.theme-dark) .settings-modal-container,
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-main="1"] {
+        background-color: #eee7da !important;
+        border-color: rgba(54, 38, 22, 0.13) !important;
+        border-radius: 8px !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] {
+        background-color: #e4dbca !important;
+        background-image: none !important;
+        backdrop-filter: none !important;
+        border-right: 1px solid rgba(54, 38, 22, 0.11) !important;
+      }
+      body.theme-dark .settings-modal-container,
+      body.dark .settings-modal-container,
+      body.theme-dark [data-kuromi-settings-main="1"],
+      body.dark [data-kuromi-settings-main="1"] {
+        background-color: #141413 !important;
+        border-color: rgba(245, 240, 230, 0.10) !important;
+        border-radius: 8px !important;
+      }
+      body.theme-dark [data-kuromi-settings-nav="1"],
+      body.dark [data-kuromi-settings-nav="1"] {
+        background-color: #10100f !important;
+        background-image: none !important;
+        border-right: 1px solid rgba(245, 240, 230, 0.08) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [aria-selected="true"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [data-active="true"] {
+        background: #f6efe3 !important;
+        color: #201a14 !important;
+        box-shadow: inset 2px 0 0 0 #b8502b, inset 0 0 0 1px rgba(54, 38, 22, 0.10) !important;
+      }
+      body.theme-dark [data-kuromi-settings-nav="1"] [aria-selected="true"],
+      body.dark [data-kuromi-settings-nav="1"] [aria-selected="true"],
+      body.theme-dark [data-kuromi-settings-nav="1"] [data-active="true"],
+      body.dark [data-kuromi-settings-nav="1"] [data-active="true"] {
+        background: #1e1d1b !important;
+        color: #f2efe9 !important;
+        box-shadow: inset 2px 0 0 0 #d97757, inset 0 0 0 1px rgba(245, 240, 230, 0.08) !important;
+      }
+      [role="switch"][aria-checked="true"],
+      [role="switch"][data-state="checked"],
+      [role="checkbox"][aria-checked="true"],
+      [role="checkbox"][data-state="checked"] {
+        background-color: #b8502b !important;
+        border-color: #b8502b !important;
+        box-shadow: none !important;
+      }
+      body.theme-dark [role="switch"][aria-checked="true"],
+      body.dark [role="switch"][aria-checked="true"],
+      body.theme-dark [role="switch"][data-state="checked"],
+      body.dark [role="switch"][data-state="checked"],
+      body.theme-dark [role="checkbox"][aria-checked="true"],
+      body.dark [role="checkbox"][aria-checked="true"],
+      body.theme-dark [role="checkbox"][data-state="checked"],
+      body.dark [role="checkbox"][data-state="checked"] {
+        background-color: #c25934 !important;
+        border-color: #c25934 !important;
+      }
+
+      /* 8. Claude 运行态动效（纯 GPU 合成层）：暖陶釉橙 + 杏桃金焰色系 */
+      @keyframes kuromi-flame-tongues {
+        0%, 100% {
+          transform: translate3d(-1%, 0, 0) scale3d(0.99, 0.96, 1);
+          opacity: 0.88;
+        }
+        35% {
+          transform: translate3d(1.2%, -0.8%, 0) scale3d(1.01, 1.04, 1);
+          opacity: 1;
+        }
+        70% {
+          transform: translate3d(-0.6%, 0.4%, 0) scale3d(1, 0.98, 1);
+          opacity: 0.92;
+        }
+      }
+      @keyframes kuromi-flame-wisps {
+        0%, 100% {
+          transform: translate3d(0.8%, 0, 0) scale3d(0.99, 0.94, 1);
+          opacity: 0.78;
+        }
+        45% {
+          transform: translate3d(-1%, -1%, 0) scale3d(1.015, 1.04, 1);
+          opacity: 0.98;
+        }
+      }
+
+      [data-kuromi-composer="1"] {
+        position: relative !important;
+        isolation: isolate !important;
+        transition: border-color 280ms ease, box-shadow 320ms ease !important;
+      }
+      [data-kuromi-composer="1"]::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        z-index: -1;
+        opacity: 0;
+        transition: opacity 420ms ease;
+      }
+      [data-kuromi-composer="1"]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        z-index: 2;
+        opacity: 0;
+        transition: opacity 420ms ease;
+      }
+      @property --kuromi-angle {
+        syntax: "<angle>";
+        initial-value: 0deg;
+        inherits: false;
+      }
+      @keyframes kuromi-beam-spin {
+        to { --kuromi-angle: 360deg; }
+      }
+      @keyframes kuromi-veil-breathe {
+        0%, 100% { transform: scaleX(0.96) translateY(6px); }
+        50% { transform: scaleX(1.03) translateY(-4px); }
+      }
+
+      @keyframes kuromi-voice-ring-breathe {
+        0%, 100% { opacity: 0.78; }
+        50% { opacity: 1; }
+      }
+
+      #agy-kuromi-outer-flame-canvas,
+      #agy-kuromi-outer-particle-canvas,
+      #agy-kuromi-voice-glow-canvas {
+        position: fixed !important;
+        left: var(--kuromi-flame-left, 0px) !important;
+        width: var(--kuromi-flame-width, 100vw) !important;
+        bottom: var(--kuromi-flame-bottom, 0px) !important;
+        height: var(--kuromi-flame-height, 300px) !important;
+        border-radius: 0 !important;
+        pointer-events: none !important;
+        z-index: 15 !important;
+        opacity: 0;
+        display: block !important;
+        transition: opacity 420ms ease !important;
+      }
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-outer-flame-canvas,
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-outer-particle-canvas,
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-voice-glow-canvas {
+        opacity: 1 !important;
+      }
+      body.theme-dark #agy-kuromi-outer-flame-canvas,
+      body.dark #agy-kuromi-outer-flame-canvas,
+      body.theme-dark #agy-kuromi-voice-glow-canvas,
+      body.dark #agy-kuromi-voice-glow-canvas {
+        mix-blend-mode: screen !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-outer-flame-canvas,
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-voice-glow-canvas {
+        mix-blend-mode: normal !important;
+      }
+
+      #agy-kuromi-voice-ring {
+        position: fixed !important;
+        left: var(--kuromi-card-left, 0px) !important;
+        top: var(--kuromi-card-top, 0px) !important;
+        width: var(--kuromi-card-width, 0px) !important;
+        height: var(--kuromi-card-height, 0px) !important;
+        border-radius: 11px !important;
+        pointer-events: none !important;
+        z-index: 16 !important;
+        opacity: 0;
+        box-shadow:
+          0 0 0 1px rgba(84, 174, 255, 0.28),
+          0 0 24px -4px rgba(66, 163, 255, 0.22);
+        transition: opacity 420ms ease !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-voice-ring {
+        box-shadow:
+          0 0 0 1px rgba(56, 170, 245, 0.26),
+          0 12px 32px -16px rgba(18, 21, 28, 0.12);
+      }
+      body[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="voice-glow"] #agy-kuromi-voice-ring {
+        opacity: 1 !important;
+        animation: kuromi-voice-ring-breathe 3.6s ease-in-out infinite;
+      }
+
+      body[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="embers"]::after {
+        content: "";
+        position: fixed !important;
+        left: var(--kuromi-flame-left, 0px) !important;
+        width: var(--kuromi-flame-width, 100vw) !important;
+        bottom: var(--kuromi-flame-bottom, 0px) !important;
+        height: calc(var(--kuromi-effect-range, 220px) * 0.74) !important;
+        border-radius: 0 !important;
+        pointer-events: none !important;
+        z-index: 14 !important;
+        filter: blur(28px);
+        opacity: min(1, calc(0.70 * var(--kuromi-effect-intensity, 1)));
+        background:
+          radial-gradient(ellipse 46% 82% at 50% 100%, rgba(217, 119, 87, 0.42) 0%, transparent 74%),
+          radial-gradient(ellipse 68% 76% at 50% 100%, rgba(240, 163, 126, 0.24) 0%, transparent 78%);
+        transition: opacity 420ms ease !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="embers"]::after {
+        opacity: min(1, calc(0.72 * var(--kuromi-effect-intensity, 1)));
+        background:
+          radial-gradient(ellipse 46% 82% at 50% 100%, rgba(194, 89, 52, 0.30) 0%, transparent 74%),
+          radial-gradient(ellipse 68% 76% at 50% 100%, rgba(229, 147, 119, 0.28) 0%, transparent 78%);
+      }
+
+      body[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="apple-glow"]::after {
+        content: "";
+        position: fixed !important;
+        left: var(--kuromi-flame-left, 0px) !important;
+        width: var(--kuromi-flame-width, 100vw) !important;
+        bottom: var(--kuromi-flame-bottom, 0px) !important;
+        height: var(--kuromi-effect-range, 220px) !important;
+        border-radius: 0 !important;
+        pointer-events: none !important;
+        z-index: 14 !important;
+        filter: blur(36px);
+        opacity: min(1, calc(0.66 * var(--kuromi-effect-intensity, 1)));
+        background:
+          radial-gradient(ellipse 36% 78% at 30% 100%, rgba(194, 89, 52, 0.40) 0%, transparent 74%),
+          radial-gradient(ellipse 38% 84% at 52% 100%, rgba(217, 119, 87, 0.36) 0%, transparent 76%),
+          radial-gradient(ellipse 36% 78% at 72% 100%, rgba(245, 198, 158, 0.34) 0%, transparent 74%);
+        animation: kuromi-veil-breathe 4.4s ease-in-out infinite;
+        transition: opacity 420ms ease !important;
+      }
+
+      #agy-kuromi-apple-rim {
+        position: fixed !important;
+        left: var(--kuromi-card-left, 0px) !important;
+        top: var(--kuromi-card-top, 0px) !important;
+        width: var(--kuromi-card-width, 0px) !important;
+        height: var(--kuromi-card-height, 0px) !important;
+        border-radius: 10px !important;
+        pointer-events: none !important;
+        z-index: 16 !important;
+        opacity: 0;
+        transition: opacity 420ms ease !important;
+      }
+      body[data-kuromi-outer-flame="1"][data-kuromi-outer-effect="apple-glow"] #agy-kuromi-apple-rim {
+        opacity: 1 !important;
+      }
+      #agy-kuromi-apple-rim .kuromi-apple-rim-beam,
+      #agy-kuromi-apple-rim .kuromi-apple-rim-bloom {
+        position: absolute;
+        inset: -1.5px;
+        border-radius: 11.5px;
+        pointer-events: none;
+        background: conic-gradient(
+          from var(--kuromi-angle),
+          #c25934 0deg,
+          #d97757 72deg,
+          #fde8d8 135deg,
+          #f0a37e 205deg,
+          #9a3412 270deg,
+          #e59377 325deg,
+          #c25934 360deg
+        );
+        animation: kuromi-beam-spin 4.2s linear infinite;
+      }
+      #agy-kuromi-apple-rim .kuromi-apple-rim-beam {
+        padding: 1.5px;
+        opacity: min(1, calc(0.95 * var(--kuromi-effect-intensity, 1)));
+        -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor;
+        mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        mask-composite: exclude;
+      }
+      #agy-kuromi-apple-rim .kuromi-apple-rim-bloom {
+        inset: -6px;
+        border-radius: 16px;
+        filter: blur(15px);
+        opacity: min(1, calc(0.52 * var(--kuromi-effect-intensity, 1)));
+      }
+
+      body.theme-dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        z-index: 13 !important;
+        border-color: rgba(240, 163, 126, 0.68) !important;
+        box-shadow:
+          inset 0 -19px 30px -9px rgba(217, 119, 87, 0.42),
+          0 9px 28px -7px rgba(217, 119, 87, 0.48),
+          0 0 0 1px rgba(245, 198, 158, 0.28) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        z-index: 13 !important;
+        border-color: rgba(217, 119, 87, 0.58) !important;
+        box-shadow:
+          inset 0 -18px 28px -10px rgba(229, 147, 119, 0.30),
+          0 9px 24px -7px rgba(194, 89, 52, 0.25),
+          0 0 0 1px rgba(217, 119, 87, 0.22) !important;
+      }
+      body.theme-dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before {
+        opacity: 0.94;
+        background-repeat: no-repeat;
+        background-position: 6% 100%, 28% 100%, 50% 100%, 72% 100%, 94% 100%;
+        background-size: 30% 90%, 34% 104%, 38% 114%, 34% 100%, 28% 82%;
+        transform-origin: 50% 100%;
+        will-change: transform, opacity;
+        background-image:
+          radial-gradient(ellipse 68% 92% at 50% 100%, rgba(217, 119, 87, 0.64) 0%, rgba(154, 52, 18, 0.28) 48%, transparent 80%),
+          radial-gradient(ellipse 56% 96% at 50% 100%, rgba(240, 163, 126, 0.54) 0%, rgba(194, 89, 52, 0.24) 48%, transparent 80%),
+          radial-gradient(ellipse 62% 100% at 50% 100%, rgba(245, 198, 158, 0.56) 0%, rgba(217, 119, 87, 0.26) 48%, transparent 82%),
+          radial-gradient(ellipse 54% 94% at 50% 100%, rgba(229, 147, 119, 0.54) 0%, transparent 80%),
+          radial-gradient(ellipse 64% 90% at 50% 100%, rgba(194, 89, 52, 0.56) 0%, transparent 80%);
+        animation: kuromi-flame-tongues 2.1s ease-in-out infinite;
+      }
+      body.theme-dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+        mix-blend-mode: screen;
+        background-repeat: no-repeat;
+        background-position: 16% 100%, 40% 100%, 62% 100%, 84% 100%;
+        background-size: 32% 76%, 40% 96%, 36% 90%, 30% 72%;
+        transform-origin: 50% 100%;
+        will-change: transform, opacity;
+        background-image:
+          radial-gradient(ellipse 62% 76% at 50% 100%, rgba(240, 163, 126, 0.36) 0%, transparent 74%),
+          radial-gradient(ellipse 56% 84% at 50% 100%, rgba(253, 232, 216, 0.32) 0%, rgba(217, 119, 87, 0.20) 36%, transparent 72%),
+          radial-gradient(ellipse 58% 78% at 50% 100%, rgba(229, 147, 119, 0.34) 0%, transparent 74%);
+        animation: kuromi-flame-wisps 3.1s ease-in-out infinite;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before {
+        opacity: 0.84;
+        background-repeat: no-repeat;
+        background-position: 6% 100%, 28% 100%, 50% 100%, 72% 100%, 94% 100%;
+        background-size: 30% 90%, 34% 104%, 38% 114%, 34% 100%, 28% 82%;
+        transform-origin: 50% 100%;
+        will-change: transform, opacity;
+        background-image:
+          radial-gradient(ellipse 68% 92% at 50% 100%, rgba(194, 89, 52, 0.28) 0%, transparent 80%),
+          radial-gradient(ellipse 56% 96% at 50% 100%, rgba(229, 147, 119, 0.26) 0%, transparent 80%),
+          radial-gradient(ellipse 62% 100% at 50% 100%, rgba(217, 119, 87, 0.24) 0%, transparent 82%),
+          radial-gradient(ellipse 54% 94% at 50% 100%, rgba(180, 74, 38, 0.22) 0%, transparent 78%);
+        animation: kuromi-flame-tongues 2.1s ease-in-out infinite;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+        mix-blend-mode: normal;
+        opacity: 0.72;
+        background-repeat: no-repeat;
+        background-position: 16% 100%, 40% 100%, 62% 100%, 84% 100%;
+        background-size: 32% 76%, 40% 96%, 36% 90%, 30% 72%;
+        transform-origin: 50% 100%;
+        will-change: transform, opacity;
+        background-image:
+          radial-gradient(ellipse 62% 76% at 50% 100%, rgba(229, 147, 119, 0.22) 0%, transparent 74%),
+          radial-gradient(ellipse 56% 84% at 50% 100%, rgba(217, 119, 87, 0.22) 0%, transparent 72%);
+        animation: kuromi-flame-wisps 3.1s ease-in-out infinite;
+      }
+
+      body.theme-dark[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(120, 196, 255, 0.42) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(190, 226, 255, 0.14),
+          0 0 0 1px rgba(66, 163, 255, 0.16),
+          0 12px 30px -10px rgba(32, 118, 224, 0.34) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(56, 170, 245, 0.40) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.72),
+          0 0 0 1px rgba(56, 170, 245, 0.16),
+          0 10px 26px -10px rgba(40, 140, 230, 0.18) !important;
+      }
+      body[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before {
+        opacity: 0.72;
+        background-position: 50% 0%;
+        background-size: 100% 100%;
+        background-image:
+          radial-gradient(ellipse 74% 58% at 50% 0%, rgba(92, 182, 255, 0.22) 0%, rgba(40, 120, 230, 0.08) 52%, transparent 82%);
+        animation: kuromi-voice-ring-breathe 3.6s ease-in-out infinite;
+      }
+      body[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+        opacity: 0 !important;
+        animation: none !important;
+      }
+    `;
+  }
+
+  function injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = THEME_PRESET === 'claude' ? buildClaudeStyles() : buildKuromiStyles();
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function start() {
+    document.documentElement?.setAttribute?.('data-kuromi-theme-preset', THEME_PRESET);
+    document.body?.setAttribute?.('data-kuromi-theme-preset', THEME_PRESET);
+    injectStyles();
+    syncTitleBarOverlay(true);
+    syncKuromiSpecialNodes();
+
+    // 防止启动初期宿主前端晚一步覆盖 titleBarOverlay 或背板色，做两次轻量延迟复核
+    syncTimers.push(setTimeout(() => { syncTitleBarOverlay(true); syncKuromiSpecialNodes(); }, 300));
+    syncTimers.push(setTimeout(() => { syncTitleBarOverlay(true); syncKuromiSpecialNodes(); }, 1200));
+
+    if (typeof MutationObserver !== 'undefined') {
+      themeObserver = new MutationObserver((records) => {
+        injectStyles();
+        syncTitleBarOverlay(false);
+        const onlyBodyStyle =
+          Array.isArray(records) &&
+          records.length > 0 &&
+          records.every(
+            (r) => r?.type === 'attributes' && r?.target === document.body && r?.attributeName === 'style'
+          );
+        if (!onlyBodyStyle) {
+          scheduleKuromiDomEnhance();
+        }
+      });
+      if (document.documentElement) {
+        themeObserver.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['class', 'style'],
+        });
+      }
+      if (document.body) {
+        themeObserver.observe(document.body, {
+          attributes: true,
+          attributeFilter: [
+            'class',
+            'style',
+            'data-newux-theme',
+            'data-agy-theme',
+            'data-kuromi-chat-live',
+            'data-agy-kuromi-suite-active',
+          ],
+        });
+        domEnhanceObserver = new MutationObserver((mutations) => {
+          if (Array.isArray(mutations) && mutations.length > 0) {
+            let hasRelevant = false;
+            for (let i = 0; i < mutations.length; i++) {
+              const t = mutations[i]?.target;
+              const el = t && (t.nodeType === 1 ? t : t.parentElement);
+              if (el && el.closest?.('[data-testid="agent-response"]')) continue;
+              hasRelevant = true;
+              break;
+            }
+            if (!hasRelevant) return;
+          }
+          scheduleKuromiDomEnhance();
+        });
+        domEnhanceObserver.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['data-kuromi-live', 'data-selected', 'data-kuromi-chat-live'],
+        });
+      }
+    }
+    syncWindowActivityState();
+    window.addEventListener?.('resize', scheduleKuromiResizeSync, { passive: true });
+    window.addEventListener?.('blur', onWindowBlur);
+    window.addEventListener?.('focus', onWindowFocus);
+    window.addEventListener?.('kurogravity:performance-mode-change', onPerformanceModeChange);
+    document.addEventListener?.('visibilitychange', onOuterFlameVisibilityChange);
+  }
+
+  window.__AGY_CODEX_THEME_CLEANUP__ = (isReload = false) => {
+    window.removeEventListener?.('resize', scheduleKuromiResizeSync);
+    window.removeEventListener?.('blur', onWindowBlur);
+    window.removeEventListener?.('focus', onWindowFocus);
+    window.removeEventListener?.('kurogravity:performance-mode-change', onPerformanceModeChange);
+    document.removeEventListener?.('visibilitychange', onOuterFlameVisibilityChange);
+    if (blurSleepTimer) {
+      clearTimeout(blurSleepTimer);
+      blurSleepTimer = 0;
+    }
+    pendingDomSyncOnWake = false;
+    stopOuterFlameLoop();
+    clearClaudeGlidePill(true);
+    try {
+      claudeGlidePillEl?.remove?.();
+    } catch {}
+    claudeGlidePillEl = null;
+    document.getElementById(CLAUDE_GLIDE_PILL_ID)?.remove?.();
+    try {
+      themeObserver?.disconnect();
+    } catch {}
+    themeObserver = null;
+    try {
+      domEnhanceObserver?.disconnect();
+    } catch {}
+    domEnhanceObserver = null;
+    try {
+      stageResizeObserver?.disconnect();
+    } catch {}
+    stageResizeObserver = null;
+    stageResizeTarget = null;
+    try {
+      composerResizeObserver?.disconnect();
+    } catch {}
+    composerResizeObserver = null;
+    composerResizeTarget = null;
+    lastOuterFlameGeom = '';
+    outerFlameDesired = false;
+    outerFlameFade = 0;
+    outerFlameStartTs = 0;
+    outerFlameLastTs = 0;
+    outerFlameLastDrawTs = 0;
+    outerFlame2dCtx = null;
+    outerParticleCtx = null;
+    outerEmbers = [];
+    outerEmbersTheme = null;
+    outerVoice2dCtx = null;
+    try {
+      outerVoiceGl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+    } catch {}
+    resetOuterFlameGlHandles();
+    resetOuterVoiceGlHandles();
+    try {
+      outerFlameCanvas?.remove?.();
+    } catch {}
+    outerFlameCanvas = null;
+    document.getElementById(OUTER_FLAME_CANVAS_ID)?.remove?.();
+    try {
+      outerParticleCanvas?.remove?.();
+    } catch {}
+    outerParticleCanvas = null;
+    document.getElementById(OUTER_PARTICLE_CANVAS_ID)?.remove?.();
+    try {
+      outerVoiceCanvas?.remove?.();
+    } catch {}
+    outerVoiceCanvas = null;
+    document.getElementById(OUTER_VOICE_CANVAS_ID)?.remove?.();
+    try {
+      appleRimEl?.remove?.();
+    } catch {}
+    appleRimEl = null;
+    document.getElementById(APPLE_RIM_ID)?.remove?.();
+    try {
+      voiceRingEl?.remove?.();
+    } catch {}
+    voiceRingEl = null;
+    document.getElementById(VOICE_RING_ID)?.remove?.();
+    cachedChatStage = null;
+    cachedComposerCard = null;
+    if (resizeSyncRaf) {
+      if (resizeSyncIsRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(resizeSyncRaf);
+      } else {
+        clearTimeout(resizeSyncRaf);
+      }
+      resizeSyncRaf = 0;
+      resizeSyncIsRaf = false;
+    }
+    if (domEnhanceRaf) {
+      clearTimeout(domEnhanceRaf);
+      domEnhanceRaf = 0;
+    }
+    for (const t of syncTimers) {
+      clearTimeout(t);
+    }
+    syncTimers = [];
+    document.documentElement?.removeAttribute?.('data-kuromi-theme-preset');
+    document.body?.removeAttribute('data-kuromi-theme-preset');
+    syncInactivePauseStyle(false);
+    document.body?.removeAttribute('data-kuromi-window-inactive');
+    document.body?.removeAttribute('data-kuromi-chat-live');
+    document.body?.removeAttribute('data-kuromi-outer-flame');
+    document.body?.removeAttribute('data-kuromi-outer-effect');
+    document.body?.style?.removeProperty?.('--kuromi-flame-left');
+    document.body?.style?.removeProperty?.('--kuromi-flame-width');
+    document.body?.style?.removeProperty?.('--kuromi-flame-bottom');
+    document.body?.style?.removeProperty?.('--kuromi-flame-height');
+    document.body?.style?.removeProperty?.('--kuromi-effect-intensity');
+    document.body?.style?.removeProperty?.('--kuromi-effect-range');
+    document.body?.style?.removeProperty?.('--kuromi-card-left');
+    document.body?.style?.removeProperty?.('--kuromi-card-top');
+    document.body?.style?.removeProperty?.('--kuromi-card-width');
+    document.body?.style?.removeProperty?.('--kuromi-card-height');
+    document.body?.style?.removeProperty?.('--kuromi-card-radius');
+    for (const attr of [
+      'data-kuromi-hidden-appearance',
+      'data-kuromi-hidden-usage',
+      'data-kuromi-settings-root',
+      'data-kuromi-settings-nav',
+      'data-kuromi-settings-main',
+      'data-kuromi-settings-ancestor',
+      'data-kuromi-settings-nav-active',
+      'data-kuromi-selected-card',
+      'data-kuromi-slider-thumb',
+      'data-kuromi-send-btn',
+      'data-kuromi-composer',
+      'data-kuromi-composer-running',
+      'data-kuromi-composer-dock',
+      'data-kuromi-composer-dock-running',
+      'data-kuromi-chat-stage',
+      'data-kuromi-chat-stage-running',
+      'data-kuromi-chat-stage-static',
+      'data-kuromi-outer-flame',
+      'data-kuromi-outer-effect',
+    ]) {
+      document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
+    }
+    document.getElementById(STYLE_ID)?.remove();
+    if (!isReload) {
+      if (isLightTheme()) {
+        applyTitleBarOverlay(DEFAULT_LIGHT_OVERLAY);
+        applyBackdropMode('restore-light');
+      } else {
+        applyTitleBarOverlay(DEFAULT_DARK_OVERLAY);
+        applyBackdropMode('dark-opaque');
+      }
+    }
+    lastAppliedMode = null;
+  };
+
+  if (window.__KUROMI_THEME_ENABLED__ === false) {
+    window.__AGY_CODEX_THEME_CLEANUP__(false);
+    window.__AGY_CODEX_THEME_LOCKED__ = false;
+    window.__AGY_CODEX_THEME_INSTALLED__ = false;
+    return;
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
+})();
