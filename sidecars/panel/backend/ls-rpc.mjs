@@ -10,6 +10,7 @@
  * 3. 拉取并按端点隔离缓存 `RetrieveUserQuotaSummary` 官方实时配额摘要与 `GetAvailableModels` 模型目录。
  */
 
+import { queryActiveQuotaSummaryViaAgyCli } from './agy-cli-quota.mjs';
 import { lsRuntimeEndpoint } from './config.mjs';
 import {
   getEndpointQuotaCache,
@@ -440,6 +441,33 @@ export async function getOfficialQuotaSummary(forceRefresh = false, accountName 
     console.error(`RetrieveUserQuotaSummary failed: ${err.message}`);
     qCache.error = err.message;
   }
+
+  // Fallback for local active host: query official `agy usage --json` when LS RPC is unavailable.
+  if (!endpoint?.isRemote) {
+    try {
+      const cliRes = await queryActiveQuotaSummaryViaAgyCli({ expectedEmail: accountName });
+      if (generation !== qCache.accountGeneration) return {};
+      if (cliRes?.ok && cliRes.data) {
+        const normalized =
+          Array.isArray(cliRes.data.groups) || Array.isArray(cliRes.data.buckets)
+            ? cliRes.data
+            : { ...cliRes.data, groups: [] };
+        qCache.ts = Date.now();
+        qCache.data = normalized;
+        qCache.error = null;
+        return {
+          data: normalized,
+          fetchedAtMs: qCache.ts,
+          isStale: false,
+          refreshFailed: false,
+          error: null,
+          fromCache: false,
+          source: 'agy-cli',
+        };
+      }
+    } catch {}
+  }
+
   return {
     data: qCache.data,
     fetchedAtMs: qCache.ts || 0,

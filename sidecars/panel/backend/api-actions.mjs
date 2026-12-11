@@ -7,8 +7,14 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import {
+  evaluatePromptCacheStatus,
+  formatPromptCacheContextSummary,
+  formatPromptCacheCountdown,
+} from '../shared/telemetry-display-rules.mjs';
 import { BRIDGE_API_ROUTE_DEFS, LOCAL_ENDPOINT_ID } from '../shared/window-bridge-protocol.mjs';
 import {
   cancelGoogleOAuthSession,
@@ -19,6 +25,10 @@ import {
   retrieveCredentialQuota,
   startGoogleOAuthSession,
 } from './account-oauth.mjs';
+import {
+  inspectAgyCliStatus,
+  invalidateAgyCliDiscoveryCache,
+} from './agy-cli-quota.mjs';
 import {
   getAccountQuotaHistoryPayload,
   getLatestRecordedHostEmail,
@@ -80,6 +90,7 @@ import {
 import { getCloudStatus } from './pricing-catalog.mjs';
 import { buildTelemetryPayload, clearTelemetryBuilderMemo } from './telemetry-builder.mjs';
 import {
+  detectCurrentHostProduct,
   ensureDesktopLaunchEntriesConfigured,
   triggerDesktopHostRelaunch,
 } from './desktop-launcher-config.mjs';
@@ -186,6 +197,87 @@ function resolveActionEndpoint(data, opts) {
         ? data.endpointId
         : undefined;
   return resolveEndpointContext(rawId);
+}
+
+const notifiedPromptCacheDesktopCycles = new Set();
+
+function sendPromptCacheOsNotification(title, body) {
+  const cleanTitle = String(title || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 140);
+  const cleanBody = String(body || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
+  if (!cleanTitle || lsRuntimeEndpoint.addr === 'test.invalid') return;
+  try {
+    if (process.platform === 'win32') {
+      const psScript = [
+        "$ErrorActionPreference = 'SilentlyContinue'",
+        '$t = [string]$env:AG_PC_TITLE',
+        '$b = [string]$env:AG_PC_BODY',
+        'try {',
+        '  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null',
+        '  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null',
+        '  $xml = New-Object Windows.Data.Xml.Dom.XmlDocument',
+        '  $xml.LoadXml("<toast><visual><binding template=`"ToastText02`"><text id=`"1`"></text><text id=`"2`"></text></binding></visual></toast>")',
+        '  $nodes = $xml.GetElementsByTagName("text")',
+        '  $nodes.Item(0).InnerText = $t',
+        '  $nodes.Item(1).InnerText = $b',
+        '  $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)',
+        '  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("KuroGravity").Show($toast)',
+        '} catch {}',
+      ].join('; ');
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript],
+        {
+          windowsHide: true,
+          timeout: 5000,
+          env: { ...process.env, AG_PC_TITLE: cleanTitle, AG_PC_BODY: cleanBody },
+        },
+        () => {}
+      );
+    } else if (process.platform === 'darwin') {
+      execFile(
+        'osascript',
+        [
+          '-e',
+          'on run argv',
+          '-e',
+          'display notification (item 2 of argv) with title (item 1 of argv)',
+          '-e',
+          'end run',
+          '--',
+          cleanTitle,
+          cleanBody,
+        ],
+        { timeout: 5000 },
+        () => {}
+      );
+    }
+  } catch {}
+}
+
+function maybeNotifyPromptCacheDesktop(payload) {
+  const settings = payload?.settings;
+  if (!settings?.promptCacheAlertEnabled || !settings?.promptCacheDesktopNotify) return;
+  const ev = evaluatePromptCacheStatus(payload?.activeConversation?.promptCache || null, settings);
+  if (!ev.enabled || !ev.shouldAlert || ev.state !== 'expiring' || !ev.cycleKey) return;
+  if (notifiedPromptCacheDesktopCycles.has(ev.cycleKey)) return;
+  notifiedPromptCacheDesktopCycles.add(ev.cycleKey);
+  while (notifiedPromptCacheDesktopCycles.size > 64) {
+    const oldest = notifiedPromptCacheDesktopCycles.values().next().value;
+    if (!oldest) break;
+    notifiedPromptCacheDesktopCycles.delete(oldest);
+  }
+  const lang = String(settings.language || 'auto').toLowerCase();
+  const isZh = lang.startsWith('zh') || lang === 'auto';
+  const remText = formatPromptCacheCountdown(ev.remainingSec);
+  const ctxText = formatPromptCacheContextSummary(ev.contextPct, ev.contextTokens);
+  const modelText = ev.modelLabel || ev.modelFamily || 'Model';
+  const title = isZh
+    ? `主会话缓存即将过期（约剩 ${remText}）`
+    : `Main session cache expiring (~${remText} left)`;
+  const body = isZh
+    ? `${modelText} · 上下文 ${ctxText}，可尽快续聊或执行 /compact`
+    : `${modelText} · Context ${ctxText}. Resume or run /compact while warm.`;
+  sendPromptCacheOsNotification(title, body);
 }
 
 function stripEndpointField(data) {
@@ -348,6 +440,9 @@ export async function executeTelemetryAction(data, opts = {}) {
       pools: payload.quotas?.pools,
     });
   }
+  if (!isRemote) {
+    maybeNotifyPromptCacheDesktop(payload);
+  }
   const isScopedConsumptionPayload =
     payload?.scope === 'consumption' || payload?.scope === 'consumption-presets';
   const payloadWithAutoSwitch =
@@ -467,6 +562,9 @@ export function executeSettingsAction(data) {
     }
   }
   notifyAutoSwitchSettingsChanged(updated);
+  if ((updated.agyCliPath || '') !== (current.agyCliPath || '')) {
+    invalidateAgyCliDiscoveryCache();
+  }
   if ((updated.enableCliStatusLine !== false) !== (current.enableCliStatusLine !== false)) {
     ensureCliStatusLineConfigured({ enabled: updated.enableCliStatusLine !== false });
   }
@@ -688,14 +786,13 @@ function getAccountMetaStore() {
   return accountMetaCache;
 }
 
-function resolveNormalizedTier(...sources) {
-  const items = sources.map((raw) => String(raw || '').trim()).filter(Boolean);
-  for (const text of items) {
+export function resolveNormalizedTier(...sources) {
+  for (const raw of sources) {
+    const text = String(raw || '').trim();
+    if (!text) continue;
     if (/\bultra\b/i.test(text)) return 'ultra';
     if (/\bpro\b/i.test(text)) return 'pro';
     if (/\bplus\b/i.test(text)) return 'plus';
-  }
-  for (const text of items) {
     if (/\bfree\b|\bstarter\b|\bstandard\b|\blegacy\b|\bbasic\b/i.test(text)) return 'free';
   }
   return '';
@@ -742,13 +839,18 @@ function roundQuotaPct(val) {
   return Math.max(0, Math.min(100, Number(num.toFixed(1))));
 }
 
+export function formatPoolDisplayLabel(label, key) {
+  const s = String(label || key || '').trim();
+  return /^claude\s*[&/]\s*gpt$/i.test(s) ? 'Claude' : s;
+}
+
 export function sanitizeQuotaPoolsSnapshot(pools) {
   if (!Array.isArray(pools) || !pools.length) return [];
   const out = [];
   for (const p of pools) {
     if (!p || typeof p !== 'object') continue;
     const poolKey = String(p.poolKey || p.poolLabel || p.family || '').trim();
-    const poolLabel = String(p.poolLabel || p.poolKey || p.family || '').trim();
+    const poolLabel = formatPoolDisplayLabel(p.poolLabel, poolKey || p.family);
     if (!poolKey && !poolLabel) continue;
     const remainingPct = roundQuotaPct(p.remainingPct);
     const weeklyRemainingPct = roundQuotaPct(p.weeklyRemainingPct);
@@ -776,6 +878,7 @@ function recordAccountMetaSnapshot({
   planName,
   tierName,
   pools,
+  forceTouchUpdatedAt = false,
 }) {
   const key = String(email || '').trim().toLowerCase();
   if (!key) return;
@@ -791,8 +894,8 @@ function recordAccountMetaSnapshot({
   const nextTierName = String(tierName || prev.tierName || '').trim();
   const nextTierId = String(tierId || prev.tierId || '').trim();
   const nextTier =
-    resolveNormalizedTier(nextTierName, nextTierId, planName, tier) ||
-    resolveNormalizedTier(prev.tierName, prev.tierId, prev.tier) ||
+    resolveNormalizedTier(nextTierId, nextTierName, tier, planName) ||
+    resolveNormalizedTier(prev.tierId, prev.tierName, prev.tier) ||
     '';
   const g5h = extractGemini5hSnapshot(pools);
   const nextPct = g5h ? g5h.remainingPct : (prev.gemini5hPct ?? null);
@@ -807,6 +910,7 @@ function recordAccountMetaSnapshot({
   const prevPoolsJson = JSON.stringify(Array.isArray(prev.pools) ? prev.pools : []);
   const nextPoolsJson = JSON.stringify(nextPools);
   if (
+    !forceTouchUpdatedAt &&
     (prev.name || '') === nextName &&
     (prev.avatarUrl || '') === rawAvatar &&
     (prev.pictureUrl || '') === nextPictureUrl &&
@@ -837,7 +941,7 @@ function recordAccountMetaSnapshot({
   saveJson(ACCOUNT_META_FILE, store);
 }
 
-async function maybeRecordProfileMeta({ email, name, picture, tier, tierId, tierName, pools } = {}) {
+async function maybeRecordProfileMeta({ email, name, picture, tier, tierId, tierName, pools, forceTouchUpdatedAt = false } = {}) {
   const key = String(email || '').trim().toLowerCase();
   if (!key) return;
   const store = getAccountMetaStore();
@@ -856,6 +960,7 @@ async function maybeRecordProfileMeta({ email, name, picture, tier, tierId, tier
     tierId,
     tierName,
     pools,
+    forceTouchUpdatedAt,
   });
 }
 
@@ -893,7 +998,7 @@ export function buildPublicAccountMeta() {
         }
         return {
           poolKey: p.poolKey || p.poolLabel || '',
-          poolLabel: p.poolLabel || p.poolKey || '',
+          poolLabel: formatPoolDisplayLabel(p.poolLabel, p.poolKey),
           family: p.family || p.poolKey || '',
           remainingPct: rem5h,
           weeklyRemainingPct: remWk,
@@ -902,7 +1007,7 @@ export function buildPublicAccountMeta() {
         };
       })
       .filter(Boolean);
-    const resolvedTier = resolveNormalizedTier(raw.tierName, raw.tierId, raw.tier);
+    const resolvedTier = resolveNormalizedTier(raw.tierId, raw.tierName, raw.tier);
     out[email] = {
       name: raw.name || '',
       avatarUrl: raw.avatarUrl || '',
@@ -1008,7 +1113,10 @@ export async function executeAccountCredentialAction(data, opts = {}) {
         openBrowser: cleanData?.openBrowser !== false,
         onCredentialReady: async (verified) => {
           const saved = await saveVerifiedAccountCredential(verified);
-          const quotaOut = await retrieveCredentialQuota(verified.credential.token.access_token).catch(() => null);
+          const quotaOut = await retrieveCredentialQuota(verified.credential.token.access_token, {
+            email: verified.email,
+            credential: verified.credential,
+          }).catch(() => null);
           const qPools = Array.isArray(quotaOut) ? quotaOut : quotaOut?.pools || [];
           const qTier = quotaOut?.tier || '';
           const qTierId = quotaOut?.tierId || quotaOut?.tierInfo?.tierId || '';
@@ -1091,6 +1199,7 @@ export async function executeAccountCredentialAction(data, opts = {}) {
         tierId: result.tierId,
         tierName: result.tierName,
         pools: result.pools,
+        forceTouchUpdatedAt: true,
       });
     } else if ((action === 'save' || action === 'capture') && result.savedEmail) {
       await maybeRecordProfileMeta({
@@ -1175,12 +1284,23 @@ export async function executeAccountCredentialAction(data, opts = {}) {
   return buildJsonResponse(enrichedResult);
 }
 
-export async function executeBridgeRelaunchAction() {
+export async function executeBridgeRelaunchAction(data = {}) {
+  const payload = data && typeof data === 'object' ? data : {};
+  const rawProduct = String(payload.product || 'auto').trim().toLowerCase();
+  const bridgeSnap = getDefaultWindowBridgeStatus();
+  const snapProduct = String(bridgeSnap?.targetProduct || '').trim().toLowerCase();
+  const preferredProduct =
+    rawProduct === 'ide' || rawProduct === 'desktop'
+      ? rawProduct
+      : snapProduct === 'ide' || snapProduct === 'desktop'
+        ? snapProduct
+        : detectCurrentHostProduct() || 'auto';
   ensureIdeRemoteDebuggingArgv({ enabled: true });
   const launchConfig = await ensureDesktopLaunchEntriesConfigured({ enabled: true }).catch(
     () => null
   );
   const result = await triggerDesktopHostRelaunch({
+    preferredProduct,
     stalePortFiles: resolveDevToolsPortCandidates(),
     readOnlyShortcutPaths: launchConfig?.readOnlyPaths || [],
   });
@@ -1357,6 +1477,22 @@ export function executeRevealFileAction(data, opts = {}) {
   };
 }
 
+export async function executeAgyCliDetectAction(data = {}) {
+  const payload = isPlainObject(data) ? data : {};
+  const hasExplicitPath = Object.prototype.hasOwnProperty.call(payload, 'path');
+  const status = await inspectAgyCliStatus({
+    pathInput: hasExplicitPath ? payload.path : undefined,
+    autoDetectOnly: payload.autoDetectOnly === true,
+    verifyVersion: payload.verifyVersion !== false,
+  });
+  return {
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    body: JSON.stringify({ ok: true, ...status }),
+  };
+}
+
 const BRIDGE_ROUTE_LOOKUP = new Map(
   BRIDGE_API_ROUTE_DEFS.map((r) => [`${r.method}:${r.path}`, r.action])
 );
@@ -1387,6 +1523,9 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
       }
       if (isPlainObject(data) && data.__quotaReservationAction === 'log') {
         return executeQuotaReservationLogAction();
+      }
+      if (isPlainObject(data) && data.__agyCliAction === 'detect') {
+        return executeAgyCliDetectAction(data.payload || data);
       }
       if (isPlainObject(data) && typeof data.__hostI18nAction === 'string') {
         if (data.__hostI18nAction === 'get') {
@@ -1428,6 +1567,8 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
       return executeRevealFileAction(data, opts);
     case 'quota_reservation_log':
       return executeQuotaReservationLogAction();
+    case 'agy_cli_detect':
+      return executeAgyCliDetectAction(data);
     case 'host_i18n_get':
       return executeHostI18nGetAction();
     case 'host_i18n_action':

@@ -13,7 +13,7 @@ import {
   patchKeyedList,
   patchText,
 } from '../../core/domPatch.js';
-import { formatTokens, resolveModelDisplayInfo } from '../../core/formatters.js';
+import { formatPctNumber, formatTokens, resolveModelDisplayInfo } from '../../core/formatters.js';
 import { createSvgIcon } from '../../icons/SvgIcon.js';
 import { getEffectiveLocale, isEnglishLocale, t } from '../../i18n/index.js';
 import {
@@ -23,7 +23,12 @@ import {
   resolveScopedConversation,
 } from '../../store/telemetryStore.js';
 import { uiStore } from '../../store/uiStore.js';
+import {
+  evaluatePromptCacheStatus,
+  formatPromptCacheCountdown,
+} from '../../../shared/telemetry-display-rules.mjs';
 import { ContextSegmentMeter } from '../ui/ContextSegmentMeter.js';
+import { createHoverPopover } from '../ui/HoverPopover.js';
 
 const CTX_PILL_BASE_PAD_PX = 14;
 const CTX_CJK_CHAR_PX = 11;
@@ -175,6 +180,114 @@ export const CTX_CHANNEL_DEFS = [
   },
 ];
 
+function formatCtxDetailScopeTag(item) {
+  if (!item) return '';
+  if (Number(item.toolCount) > 0) {
+    return t('ctx.detail.toolCount', { count: Number(item.toolCount) });
+  }
+  const scope = String(item.scope || '').trim();
+  if (scope === 'builtin') return t('ctx.detail.scopeBuiltin');
+  if (scope === 'global') return t('ctx.detail.scopeGlobal');
+  if (scope === 'workspace') return t('ctx.detail.scopeWorkspace');
+  if (scope === 'plugin') {
+    return item.pluginName
+      ? `${t('ctx.detail.scopePlugin')}:${item.pluginName}`
+      : t('ctx.detail.scopePlugin');
+  }
+  return '';
+}
+
+function buildCtxDetailSig(chKey, val, pct, details, locale) {
+  const list = Array.isArray(details) ? details : [];
+  const head = list[0] ? `${list[0].name}:${list[0].tokens}` : '';
+  const tail =
+    list.length > 1 ? `${list[list.length - 1].name}:${list[list.length - 1].tokens}` : '';
+  return `${locale}|${chKey}|${val}|${Number(pct || 0).toFixed(2)}|${list.length}|${head}|${tail}`;
+}
+
+function buildCtxSegmentHoverContent({ ch, val, pct, details }) {
+  const pctStr = formatPctNumber(pct, { withSymbol: true });
+  const nodes = [
+    h('div', { className: 'ctx-tip-head' }, [
+      h('span', { className: 'ctx-tip-title-wrap' }, [
+        h('span', { className: `swatch ${ch.segClass}`, 'aria-hidden': 'true' }),
+        h('span', { className: 'ctx-tip-title', text: ch.label }),
+      ]),
+      h('span', {
+        className: 'ctx-tip-metric text-mono',
+        text: `${formatTokens(val)} · ${pctStr}`,
+      }),
+    ]),
+  ];
+  if (Array.isArray(details) && details.length > 0) {
+    const previewNames = details
+      .slice(0, 3)
+      .map((item) => item.name)
+      .join(' · ');
+    const moreSuffix = details.length > 3 ? ' …' : '';
+    nodes.push(
+      h('div', {
+        className: 'ctx-tip-summary',
+        text: `${t('ctx.detail.itemCount', { count: details.length })} · ${previewNames}${moreSuffix}`,
+      })
+    );
+  }
+  return nodes;
+}
+
+function buildCtxLegendHoverContent({ ch, val, pct, details }) {
+  const pctStr = formatPctNumber(pct, { withSymbol: true });
+  const hasDetails = Array.isArray(details) && details.length > 0;
+  const titleNodes = [
+    h('span', { className: `swatch ${ch.segClass}`, 'aria-hidden': 'true' }),
+    h('span', { className: 'ctx-tip-title', text: ch.label }),
+  ];
+  if (hasDetails) {
+    titleNodes.push(
+      h('span', { className: 'ctx-tip-count text-mono', text: String(details.length) })
+    );
+  }
+  const nodes = [
+    h('div', { className: 'ctx-tip-head' }, [
+      h('span', { className: 'ctx-tip-title-wrap' }, titleNodes),
+      h('span', {
+        className: 'ctx-tip-metric text-mono',
+        text: `${formatTokens(val)} · ${pctStr}`,
+      }),
+    ]),
+  ];
+  if (!hasDetails) return nodes;
+
+  const listRows = details.map((item) => {
+    const tagText = formatCtxDetailScopeTag(item);
+    const leftNodes = [h('span', { className: 'ctx-detail-name text-mono', text: item.name })];
+    if (tagText) {
+      leftNodes.push(h('span', { className: 'ctx-detail-tag', text: tagText }));
+    }
+    const tokNum = Math.max(0, Math.round(Number(item.tokens || 0)));
+    const tokStr = tokNum > 0 ? `${item.exact ? '' : '~'}${formatTokens(tokNum)}` : '—';
+    const rowChildren = [
+      h('div', { className: 'ctx-detail-row-main' }, [
+        h('span', { className: 'ctx-detail-left' }, leftNodes),
+        h('span', { className: 'ctx-detail-tok text-mono', text: tokStr }),
+      ]),
+    ];
+    if (Array.isArray(item.subItems) && item.subItems.length > 0) {
+      const moreCount = Math.max(
+        0,
+        Number(item.toolCount || item.subItems.length) - item.subItems.length
+      );
+      const subText =
+        moreCount > 0 ? `${item.subItems.join(', ')} +${moreCount}` : item.subItems.join(', ');
+      rowChildren.push(h('div', { className: 'ctx-detail-sub text-mono', text: subText }));
+    }
+    return h('div', { className: 'ctx-detail-row' }, rowChildren);
+  });
+
+  nodes.push(h('div', { className: 'ctx-detail-list' }, listRows));
+  return nodes;
+}
+
 export const ContextWindowWidget = defineComponent({
   name: 'ContextWindowWidget',
   setup({ props, onCleanup }) {
@@ -196,8 +309,70 @@ export const ContextWindowWidget = defineComponent({
       hidden: true,
       text: t('fmt.mainAgent'),
     });
+    const ctxCachePillTextEl = h('span', { className: 'ctx-cache-ttl-text', text: '' });
+    const ctxCachePillEl = h(
+      'span',
+      { className: 'ctx-cache-ttl-pill text-mono', hidden: true },
+      [createSvgIcon('clock', { size: 10 }), ctxCachePillTextEl]
+    );
     const ctxSummaryText = h('span', { className: 'text-mono', text: '0 / 256.0k (0%)' });
-    const ctxSegmentBar = ContextSegmentMeter({ context: {} });
+
+    const channelDefByKey = new Map(CTX_CHANNEL_DEFS.map((ch) => [ch.key, ch]));
+    let latestCtxSnapshot = {};
+    let latestLimitTokens = 256000;
+    let activeLegendEntry = null;
+    let legendOpenTimer = null;
+    let ctxPanel = null;
+
+    const cancelLegendOpenIntent = () => {
+      if (legendOpenTimer) {
+        clearTimeout(legendOpenTimer);
+        legendOpenTimer = null;
+      }
+    };
+
+    const clearActiveLegendHighlight = () => {
+      cancelLegendOpenIntent();
+      if (activeLegendEntry) {
+        patchClasses(activeLegendEntry.labelEl, { 'is-detail-hover': false });
+        activeLegendEntry = null;
+      }
+    };
+
+    const hoverPopover = createHoverPopover({
+      getHostEl: () => ctxPanel,
+      className: 'ctx-hover-popover',
+      maxWidth: 336,
+      onCleanup,
+      onHide: clearActiveLegendHighlight,
+    });
+
+    const getChannelDetails = (chKey) => {
+      const raw = latestCtxSnapshot?.channelDetails?.[chKey];
+      return Array.isArray(raw) && raw.length > 0 ? raw : null;
+    };
+
+    const showSegmentHover = (segMeta, slotEl, ev = null) => {
+      if (!hoverPopover || !segMeta?.isActive) return;
+      const ch = channelDefByKey.get(segMeta.key);
+      if (!ch) return;
+      clearActiveLegendHighlight();
+      const details = getChannelDetails(ch.key);
+      const pointerX = Number.isFinite(Number(ev?.clientX)) ? Number(ev.clientX) : null;
+      const nextSig = `seg|${buildCtxDetailSig(ch.key, segMeta.val, segMeta.pct, details, getEffectiveLocale())}`;
+      hoverPopover.show({
+        anchorEl: slotEl,
+        nodes: buildCtxSegmentHoverContent({ ch, val: segMeta.val, pct: segMeta.pct, details }),
+        sig: nextSig,
+        pointerX,
+      });
+    };
+
+    const ctxSegmentBar = ContextSegmentMeter({
+      context: {},
+      onSegmentHover: showSegmentHover,
+      onSegmentLeave: () => hoverPopover?.scheduleHide(130),
+    });
 
     const ctxPillGroup = h('div', { className: 'ctx-pill-group' });
     const ctxInspectorBar = h(
@@ -208,14 +383,43 @@ export const ContextWindowWidget = defineComponent({
 
     const ctxChannels = CTX_CHANNEL_DEFS.map((ch, idx) => {
       const swatchEl = h('span', { className: `swatch ${ch.segClass}` });
-      const labelEl = h('span', { text: ch.label });
+      const labelEl = h('span', { className: 'ctx-legend-label', text: ch.label });
       const valEl = h('strong', { className: 'text-mono', text: '0' });
       const itemEl = h(
         'div',
         { className: 'legend-item', ...(interactiveInspector ? { title: ch.title } : {}) },
         [h('span', { className: 'legend-left' }, [swatchEl, labelEl]), valEl]
       );
-      return { ch, defaultOrder: idx, swatchEl, labelEl, valEl, itemEl };
+      const entry = { ch, defaultOrder: idx, swatchEl, labelEl, valEl, itemEl, currentCh: ch };
+      const openLegendPopover = (ev) => {
+        const curCh = entry.currentCh || ch;
+        const details = getChannelDetails(curCh.key);
+        if (!details || details.length === 0) return;
+        cancelLegendOpenIntent();
+        const val = curCh.getValue(latestCtxSnapshot);
+        const pct = latestLimitTokens > 0 ? Math.min(100, (val / latestLimitTokens) * 100) : 0;
+        const pointerX = Number.isFinite(Number(ev?.clientX)) ? Number(ev.clientX) : null;
+        legendOpenTimer = setTimeout(() => {
+          legendOpenTimer = null;
+          if (activeLegendEntry && activeLegendEntry !== entry) {
+            patchClasses(activeLegendEntry.labelEl, { 'is-detail-hover': false });
+          }
+          activeLegendEntry = entry;
+          patchClasses(entry.labelEl, { 'is-detail-hover': true });
+          hoverPopover.show({
+            anchorEl: itemEl,
+            nodes: buildCtxLegendHoverContent({ ch: curCh, val, pct, details }),
+            sig: `leg|${buildCtxDetailSig(curCh.key, val, pct, details, getEffectiveLocale())}`,
+            pointerX,
+          });
+        }, 70);
+      };
+      itemEl.addEventListener('mouseenter', openLegendPopover);
+      itemEl.addEventListener('mouseleave', () => {
+        cancelLegendOpenIntent();
+        hoverPopover.scheduleHide(150);
+      });
+      return entry;
     });
 
     const ctxLegendGrid = h(
@@ -232,6 +436,7 @@ export const ContextWindowWidget = defineComponent({
           createSvgIcon('layers', { size: 13 }),
           titleTextEl,
           ctxAgentBadge,
+          ctxCachePillEl,
         ]),
         h('span', { className: 'panel-meta' }, [ctxSummaryText]),
       ]),
@@ -241,14 +446,70 @@ export const ContextWindowWidget = defineComponent({
     }
     children.push(ctxSegmentBar.el, ctxLegendGrid);
 
-    const ctxPanel = h('section', { className: 'panel' }, children);
+    ctxPanel = h('section', { className: 'panel' }, children);
 
     let latestData = null;
     let ctxPillsExpanded = false;
     let isCollapsingCtxPills = false;
     let ctxCollapseTimer = null;
+    let cacheTickTimer = null;
     let lastCascadeId = '';
     let cachedBarWidth = 0;
+
+    function stopCacheTicker() {
+      if (cacheTickTimer) {
+        clearInterval(cacheTickTimer);
+        cacheTickTimer = null;
+      }
+    }
+
+    function syncPromptCachePill(data, { isMainScope = true } = {}) {
+      const promptCache = data?.activeConversation?.promptCache || null;
+      const ev = evaluatePromptCacheStatus(promptCache, data?.settings);
+      const visible =
+        Boolean(isMainScope) &&
+        ev.enabled &&
+        (ev.state === 'warm' || ev.state === 'expiring' || ev.state === 'expired');
+      patchAttr(ctxCachePillEl, 'hidden', !visible);
+      if (!visible) {
+        stopCacheTicker();
+        return false;
+      }
+      const remText = formatPromptCacheCountdown(ev.remainingSec);
+      const pillLabel =
+        ev.state === 'expired'
+          ? t('ctx.cacheExpired')
+          : ev.state === 'expiring'
+            ? t('ctx.cacheExpiring', { time: remText })
+            : t('ctx.cacheWarm', { time: remText });
+      const tipText = t('ctx.cacheTooltip', {
+        model: ev.modelLabel || ev.modelFamily || t('fmt.unknownModel'),
+        ttl: formatPromptCacheCountdown(ev.ttlSec),
+        elapsed: formatPromptCacheCountdown(ev.elapsedSec),
+      });
+      patchText(ctxCachePillTextEl, pillLabel);
+      patchAttr(ctxCachePillEl, 'title', tipText);
+      patchClasses(ctxCachePillEl, {
+        'is-warm': ev.state === 'warm',
+        'is-expiring': ev.state === 'expiring',
+        'is-expired': ev.state === 'expired',
+      });
+      const shouldTick = ev.state === 'warm' || ev.state === 'expiring';
+      if (shouldTick && !cacheTickTimer) {
+        cacheTickTimer = setInterval(() => {
+          if (!latestData) {
+            stopCacheTicker();
+            return;
+          }
+          const curScope = resolveScopedConversation(latestData, 'all', getCtxAgentId());
+          const curMain = !curScope.ctxAgent || Boolean(curScope.ctxAgent.isMain);
+          syncPromptCachePill(latestData, { isMainScope: curMain });
+        }, 1000);
+      } else if (!shouldTick) {
+        stopCacheTicker();
+      }
+      return true;
+    }
 
     function clearCtxExpandAnim() {
       if (ctxCollapseTimer) {
@@ -555,6 +816,20 @@ export const ContextWindowWidget = defineComponent({
 
       const limitTokens = Number(ctx.compactionLimitTokens || ctx.limitTokens || 256000);
       const totalTokens = Number(ctx.totalTokens || 0);
+      latestCtxSnapshot = ctx;
+      latestLimitTokens = limitTokens;
+      const isMainScope = !ctxAgent || Boolean(ctxAgent.isMain);
+      syncPromptCachePill(data, { isMainScope });
+
+      const singleColHover =
+        !interactiveInspector &&
+        (props.singleColumnLegend === true ||
+          (data?.settings?.contextHoverSingleColumn !== false &&
+            Array.isArray(data?.settings?.hoverModules) &&
+            data.settings.hoverModules.length === 1 &&
+            data.settings.hoverModules[0] === 'context'));
+      patchClasses(ctxLegendGrid, { 'is-single-col': singleColHover });
+
       const usedPct =
         limitTokens > 0 ? Math.min(100, +((totalTokens / limitTokens) * 100).toFixed(1)) : 0;
       const ctxToneCls =
@@ -570,11 +845,17 @@ export const ContextWindowWidget = defineComponent({
         const localeChanged = curLocale !== lastLocale;
         lastLocale = curLocale;
         const scored = ctxChannels.map((entry) => {
+          entry.currentCh = entry.ch;
           const val = entry.ch.getValue(ctx);
+          const hasDet = Boolean(getChannelDetails(entry.ch.key));
           if (localeChanged) {
             patchText(entry.labelEl, entry.ch.label);
-            patchAttr(entry.itemEl, 'title', entry.ch.title);
+            patchAttr(entry.itemEl, 'title', hasDet ? null : entry.ch.title);
+          } else if (hasDet) {
+            patchAttr(entry.itemEl, 'title', null);
           }
+          patchClasses(entry.itemEl, { 'is-has-detail': hasDet });
+          patchClasses(entry.labelEl, { 'is-has-detail': hasDet });
           patchText(entry.valEl, formatTokens(val));
           return { entry, val };
         });
@@ -598,9 +879,13 @@ export const ContextWindowWidget = defineComponent({
           const slot = ctxChannels[i];
           const item = scoredChannels[i];
           if (!slot || !item) continue;
+          slot.currentCh = item.ch;
+          const hasDet = Boolean(getChannelDetails(item.ch.key));
           patchAttr(slot.swatchEl, 'class', `swatch ${item.ch.segClass}`);
           patchText(slot.labelEl, item.ch.label);
           patchText(slot.valEl, formatTokens(item.val));
+          patchClasses(slot.itemEl, { 'is-has-detail': hasDet });
+          patchClasses(slot.labelEl, { 'is-has-detail': hasDet });
         }
       }
     }
@@ -622,6 +907,8 @@ export const ContextWindowWidget = defineComponent({
     }
 
     onCleanup(() => {
+      stopCacheTicker();
+      cancelLegendOpenIntent();
       clearCtxExpandAnim();
       if (ro) ro.disconnect();
       ctxSegmentBar.destroy();
@@ -629,7 +916,7 @@ export const ContextWindowWidget = defineComponent({
 
     return {
       el: ctxPanel,
-      refs: { update, ctxSegmentBar },
+      refs: { update, ctxSegmentBar, ctxCachePillEl },
     };
   },
 });

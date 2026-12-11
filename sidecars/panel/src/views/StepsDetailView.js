@@ -1143,6 +1143,8 @@ export const StepsDetailView = defineComponent({
           showStepTurnRail: slice.showStepTurnRail === true,
           showStepAgentBadge: slice.showStepAgentBadge !== false,
           showStepSpeedColor: slice.showStepSpeedColor === true,
+          showStepSafetyBadge: slice.showStepSafetyBadge === true,
+          currencyKey: `${slice.displayCurrency || 'auto'}:${slice.fxRatesUpdatedAtMs || 0}`,
           stepTokenComboFormat: slice.stepTokenComboFormat,
           displaySettings,
           allConversationSteps,
@@ -1747,6 +1749,9 @@ export const StepsDetailView = defineComponent({
         showStepTurnRail: st.telemetry?.settings?.showStepTurnRail === true,
         showStepAgentBadge: st.telemetry?.settings?.showStepAgentBadge !== false,
         showStepSpeedColor: st.telemetry?.settings?.showStepSpeedColor === true,
+        showStepSafetyBadge: st.telemetry?.settings?.showStepSafetyBadge === true,
+        displayCurrency: st.telemetry?.settings?.displayCurrency || 'auto',
+        fxRatesUpdatedAtMs: st.telemetry?.fxRates?.updatedAtMs || 0,
         showStepFilterToolbar: st.telemetry?.settings?.showStepFilterToolbar === true,
         stepTokenComboFormat: normalizeClientStepTokenComboFormat(
           st.telemetry?.settings?.stepTokenComboFormat

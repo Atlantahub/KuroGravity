@@ -207,6 +207,28 @@ function isValidTtftSec(val) {
   return val != null && Number.isFinite(Number(val)) && Number(val) >= 0;
 }
 
+function isValidTpsVal(val) {
+  return val != null && Number.isFinite(Number(val)) && Number(val) > 0;
+}
+
+function findFallbackRecentStepTps(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) return null;
+  const firstIdx = Number(steps[0]?.stepIndex ?? 0);
+  const lastIdx = Number(steps[steps.length - 1]?.stepIndex ?? 0);
+  if (firstIdx >= lastIdx) {
+    for (let i = 0; i < steps.length; i += 1) {
+      const candidate = steps[i]?.tokPerSec;
+      if (isValidTpsVal(candidate)) return Number(candidate);
+    }
+    return null;
+  }
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const candidate = steps[i]?.tokPerSec;
+    if (isValidTpsVal(candidate)) return Number(candidate);
+  }
+  return null;
+}
+
 function findFallbackRecentStepTtft(steps) {
   if (!Array.isArray(steps) || steps.length === 0) return null;
   const firstIdx = Number(steps[0]?.stepIndex ?? 0);
@@ -275,6 +297,29 @@ export function buildCapsuleSlotContext(
       ? Math.max(0, Number(capActive.totalTokens ?? capInTok + capCacheTok + capOutTok))
       : null;
 
+  const rawTps =
+    scopedConv?.latestTokPerSec ?? aggregated?.latestTokPerSec ?? activeConv.latestTokPerSec ?? null;
+  const fallbackTps = isValidTpsVal(rawTps)
+    ? Number(rawTps)
+    : scopedConv?.lastKnownTokPerSec ??
+      findFallbackRecentStepTps(scopedConv?.recentSteps) ??
+      aggregated?.lastKnownTokPerSec ??
+      activeConv.lastKnownTokPerSec ??
+      findFallbackRecentStepTps(activeConv.recentSteps);
+  const resolvedTps = isValidTpsVal(fallbackTps) ? Number(fallbackTps) : null;
+
+  const rawStreamTps =
+    scopedConv?.latestStreamingTokPerSec ??
+    aggregated?.latestStreamingTokPerSec ??
+    activeConv.latestStreamingTokPerSec ??
+    null;
+  const fallbackStreamTps = isValidTpsVal(rawStreamTps)
+    ? Number(rawStreamTps)
+    : scopedConv?.lastKnownStreamingTokPerSec ??
+      activeConv.lastKnownStreamingTokPerSec ??
+      null;
+  const resolvedStreamTps = isValidTpsVal(fallbackStreamTps) ? Number(fallbackStreamTps) : null;
+
   return {
     hasTelemetry: true,
     conversationKey,
@@ -282,7 +327,8 @@ export function buildCapsuleSlotContext(
     usedPct,
     dashOffset,
     isRunning,
-    tps: scopedConv?.latestTokPerSec ?? aggregated?.latestTokPerSec ?? activeConv.latestTokPerSec ?? null,
+    tps: resolvedTps,
+    streamTps: resolvedStreamTps,
     avgTps: scopedConv?.avgTokPerSec ?? aggregated?.avgTokPerSec ?? activeConv.avgTokPerSec ?? null,
     ttft: resolvedTtft,
     stepCost:
@@ -299,6 +345,8 @@ export function buildCapsuleSlotContext(
     latestPromptTokens: capActive.latestPromptTokens ?? null,
     sessionTokens,
     quotas: data.quotas,
+    promptCache: activeConv.promptCache || null,
+    settings: data.settings || null,
   };
 }
 

@@ -9,13 +9,16 @@ import https from 'node:https';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fetchGoogleAccount } from './account-http.mjs';
+import { queryQuotaViaAgyCli } from './agy-cli-quota.mjs';
 import { buildOfficialQuotaPools } from './quota-pools.mjs';
 
 const OAUTH_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const OAUTH_USER_URL = 'https://www.googleapis.com/oauth2/v2/userinfo';
 const OAUTH_SCOPES = [
+  'openid',
   'https://www.googleapis.com/auth/cloud-platform',
+  'https://www.googleapis.com/auth/aicode',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
   'https://www.googleapis.com/auth/cclog',
@@ -190,15 +193,28 @@ async function proxyAwareFetch(urlStr, options = {}) {
   });
 }
 
-const PE_ID_LEN_OP = Buffer.from([0x48, 0xc7, 0x40, 0x08]);
-const PE_LEA_RIP_OP = Buffer.from([0x48, 0x8d, 0x0d]);
-const PE_BETWEEN_OP = Buffer.from([0x48, 0x89, 0x08, 0x48, 0xc7, 0x40, 0x18]);
+const RDATA_ID_SUFFIX = Buffer.from('.apps.googleusercontent.com', 'ascii');
+const RDATA_SECRET_PREFIX = Buffer.from('GOCSPX-', 'ascii');
+const RDATA_SCAN_CHUNK_BYTES = 4 * 1024 * 1024;
+const RDATA_SCAN_OVERLAP_BYTES = 160;
 
 let nativeOAuthClientsPromise = null;
 const discoveredAllowedClientIds = new Set();
 
 function sha256Hex(value) {
   return createHash('sha256').update(String(value || ''), 'utf8').digest('hex');
+}
+
+function isOfficialOAuthClientId(clientId) {
+  return Boolean(clientId) && OFFICIAL_OAUTH_CLIENT_ID_HASHES.has(sha256Hex(clientId));
+}
+
+function sortNativeOAuthClients(clients) {
+  return [...clients].sort((a, b) => {
+    const aOfficial = isOfficialOAuthClientId(a?.id) ? 1 : 0;
+    const bOfficial = isOfficialOAuthClientId(b?.id) ? 1 : 0;
+    return bOfficial - aOfficial;
+  });
 }
 
 function parsePeTextAndRdata(headerBuf) {
@@ -228,39 +244,415 @@ function parsePeTextAndRdata(headerBuf) {
   return text && rodata ? { text, rodata } : null;
 }
 
-// Go's x64 OAuth config initializer stores ClientID and ClientSecret as two consecutive pointer/length pairs.
+// Parse `mov qword ptr [baseReg + disp8], imm32` for any x64 GP base register (RAX..R15).
+function parseMovMemDisp8Imm32(buf, pos) {
+  if (pos < 0 || pos + 8 > buf.length) return null;
+  const rex = buf[pos];
+  if ((rex !== 0x48 && rex !== 0x49) || buf[pos + 1] !== 0xc7) return null;
+  const modrm = buf[pos + 2];
+  if (modrm < 0x40 || modrm > 0x47) return null;
+  const baseHigh = rex & 1;
+  const rm = modrm & 7;
+  if (rm === 4) {
+    if (pos + 9 > buf.length || buf[pos + 3] !== 0x24) return null;
+    return {
+      baseReg: (baseHigh << 3) | 4,
+      disp8: buf[pos + 4],
+      imm32: buf.readUInt32LE(pos + 5),
+      length: 9,
+    };
+  }
+  return {
+    baseReg: (baseHigh << 3) | rm,
+    disp8: buf[pos + 3],
+    imm32: buf.readUInt32LE(pos + 4),
+    length: 8,
+  };
+}
+
+// Parse `lea reg64, [rip + disp32]` for any x64 GP destination register (RAX..R15).
+function parseLeaRipRel(buf, pos, textRva) {
+  if (pos < 0 || pos + 7 > buf.length) return null;
+  const rex = buf[pos];
+  if ((rex !== 0x48 && rex !== 0x4c) || buf[pos + 1] !== 0x8d) return null;
+  const modrm = buf[pos + 2];
+  if ((modrm & 0xc7) !== 0x05) return null;
+  const disp32 = buf.readInt32LE(pos + 3);
+  const regHigh = (rex & 0x04) ? 1 : 0;
+  return {
+    reg: (regHigh << 3) | ((modrm >> 3) & 7),
+    targetRva: textRva + pos + 7 + disp32,
+    length: 7,
+  };
+}
+
+// Match `mov [baseReg], srcReg` (used right after loading the ClientID pointer).
+function matchMovBaseZeroReg(buf, pos, baseReg, srcReg) {
+  if (pos < 0 || pos + 3 > buf.length) return 0;
+  const baseLow = baseReg & 7;
+  const baseHigh = (baseReg >> 3) & 1;
+  const srcLow = srcReg & 7;
+  const srcHigh = (srcReg >> 3) & 1;
+  const expectedRex = 0x48 | (srcHigh << 2) | baseHigh;
+  if (buf[pos] !== expectedRex || buf[pos + 1] !== 0x89) return 0;
+  if (baseLow === 4) {
+    if (pos + 4 <= buf.length && buf[pos + 2] === ((srcLow << 3) | 4) && buf[pos + 3] === 0x24) {
+      return 4;
+    }
+    return 0;
+  }
+  if (baseLow === 5) {
+    if (pos + 4 <= buf.length && buf[pos + 2] === (0x40 | (srcLow << 3) | 5) && buf[pos + 3] === 0x00) {
+      return 4;
+    }
+    return 0;
+  }
+  return buf[pos + 2] === ((srcLow << 3) | baseLow) ? 3 : 0;
+}
+
+// Go's x64 OAuth config initializer stores ClientID and ClientSecret as two consecutive pointer/length pairs
+// regardless of which GP registers the Go compiler allocates (e.g., RCX in <=2.38, RDX/R8 in 2.39+).
 function scanGoOAuthInitializerMatches(machineCode, textRva, rodata) {
   const matches = [];
   for (
-    let i = machineCode.indexOf(PE_ID_LEN_OP);
-    i >= 0 && i + 33 <= machineCode.length;
-    i = machineCode.indexOf(PE_ID_LEN_OP, i + 1)
+    let opPos = machineCode.indexOf(0xc7, 1);
+    opPos >= 1 && opPos + 28 <= machineCode.length;
+    opPos = machineCode.indexOf(0xc7, opPos + 1)
   ) {
-    if (
-      !machineCode.subarray(i + 8, i + 11).equals(PE_LEA_RIP_OP) ||
-      !machineCode.subarray(i + 15, i + 22).equals(PE_BETWEEN_OP) ||
-      !machineCode.subarray(i + 26, i + 29).equals(PE_LEA_RIP_OP)
-    ) {
+    const i = opPos - 1;
+    const movId = parseMovMemDisp8Imm32(machineCode, i);
+    if (!movId || movId.disp8 !== 0x08 || movId.imm32 < 30 || movId.imm32 > 120) {
       continue;
     }
-    const idLen = machineCode.readUInt32LE(i + 4);
-    const secretLen = machineCode.readUInt32LE(i + 22);
-    if (idLen <= 0 || idLen > 100 || secretLen <= 0 || secretLen > 100) continue;
-    const idRva = textRva + (i + 11) + 4 + machineCode.readInt32LE(i + 11);
-    const secretRva = textRva + (i + 29) + 4 + machineCode.readInt32LE(i + 29);
-    const idOffset = idRva - rodata.rva;
-    const secretOffset = secretRva - rodata.rva;
-    if (
-      idOffset < 0 ||
-      idOffset + idLen > rodata.size ||
-      secretOffset < 0 ||
-      secretOffset + secretLen > rodata.size
-    ) {
-      continue;
+    const leaId = parseLeaRipRel(machineCode, i + movId.length, textRva);
+    if (!leaId) continue;
+    const idLen = movId.imm32;
+    const idOffset = leaId.targetRva - rodata.rva;
+    if (idOffset < 0 || idOffset + idLen > rodata.size) continue;
+
+    const afterLeaId = i + movId.length + leaId.length;
+    const movPtrLen = matchMovBaseZeroReg(machineCode, afterLeaId, movId.baseReg, leaId.reg);
+    let movSec = null;
+    let movSecPos = -1;
+    if (movPtrLen > 0) {
+      const candidate = parseMovMemDisp8Imm32(machineCode, afterLeaId + movPtrLen);
+      if (candidate && candidate.baseReg === movId.baseReg && candidate.disp8 === 0x18) {
+        movSec = candidate;
+        movSecPos = afterLeaId + movPtrLen;
+      }
     }
+    if (!movSec) {
+      const searchEnd = Math.min(machineCode.length - 15, afterLeaId + 24);
+      for (let p = afterLeaId + 2; p <= searchEnd; p += 1) {
+        const candidate = parseMovMemDisp8Imm32(machineCode, p);
+        if (candidate && candidate.baseReg === movId.baseReg && candidate.disp8 === 0x18) {
+          movSec = candidate;
+          movSecPos = p;
+          break;
+        }
+      }
+    }
+    if (!movSec || movSec.imm32 < 16 || movSec.imm32 > 100) continue;
+
+    const leaSec = parseLeaRipRel(machineCode, movSecPos + movSec.length, textRva);
+    if (!leaSec) continue;
+    const secretLen = movSec.imm32;
+    const secretOffset = leaSec.targetRva - rodata.rva;
+    if (secretOffset < 0 || secretOffset + secretLen > rodata.size) continue;
+
     matches.push({ idOffset, idLen, secretOffset, secretLen });
   }
   return matches;
+}
+
+function isAsciiOAuthChar(byte) {
+  return (
+    (byte >= 0x30 && byte <= 0x39) ||
+    (byte >= 0x41 && byte <= 0x5a) ||
+    (byte >= 0x61 && byte <= 0x7a) ||
+    byte === 0x2d ||
+    byte === 0x5f
+  );
+}
+
+// Inspect immediate string-length stores/moves near a `lea reg, [rip+disp32]` xref to recover Go string length.
+function inferNearbyGoStringLen(textBuf, leaPos, minLen = 20, maxLen = 64) {
+  const start = Math.max(0, leaPos - 28);
+  const end = Math.min(textBuf.length, leaPos + 28);
+  let bestLen = 0;
+  let bestDist = Infinity;
+  const record = (pos, val) => {
+    if (val < minLen || val > maxLen) return;
+    const dist = Math.abs(pos - leaPos);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestLen = val;
+    }
+  };
+  for (let p = start; p < end; p += 1) {
+    if (p >= leaPos && p < leaPos + 7) continue;
+    const b0 = textBuf[p];
+    if (b0 === 0x48 || b0 === 0x49) {
+      if (p + 7 <= end && textBuf[p + 1] === 0xc7) {
+        const modrm = textBuf[p + 2];
+        const mod = (modrm >> 6) & 3;
+        const reg = (modrm >> 3) & 7;
+        const rm = modrm & 7;
+        if (reg === 0) {
+          const sib = rm === 4 ? 1 : 0;
+          if (mod === 0 && rm !== 5 && p + 7 + sib <= end) {
+            record(p, textBuf.readUInt32LE(p + 3 + sib));
+          } else if (mod === 1 && p + 8 + sib <= end) {
+            record(p, textBuf.readUInt32LE(p + 4 + sib));
+          } else if (mod === 2 && p + 11 + sib <= end) {
+            record(p, textBuf.readUInt32LE(p + 7 + sib));
+          }
+        }
+      }
+    } else if (b0 >= 0xb8 && b0 <= 0xbf && p + 5 <= end) {
+      record(p, textBuf.readUInt32LE(p + 1));
+    } else if (b0 === 0x41 && p + 6 <= end && textBuf[p + 1] >= 0xb8 && textBuf[p + 1] <= 0xbf) {
+      record(p, textBuf.readUInt32LE(p + 2));
+    }
+  }
+  return bestLen;
+}
+
+function findEnclosingIdRegion(idRegions, rdataOffset) {
+  let lo = 0;
+  let hi = idRegions.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const region = idRegions[mid];
+    if (rdataOffset < region.minStart) {
+      hi = mid - 1;
+    } else if (rdataOffset >= region.suffixStart) {
+      lo = mid + 1;
+    } else {
+      return region;
+    }
+  }
+  return null;
+}
+
+// Compiler-agnostic fallback: locate `.apps.googleusercontent.com` & `GOCSPX-` anchors in `.rdata`,
+// resolve exact Go string starts via RIP-relative `lea` xrefs in `.text`, and pair nearby xrefs.
+async function scanGoOAuthClientsByXref(textBuf, textRva, rodata, readRdataChunk) {
+  const idRegions = [];
+  const secretByRva = new Map();
+  const seenSuffixOffsets = new Set();
+  const seenSecretOffsets = new Set();
+
+  for (let pos = 0; pos < rodata.size; pos += RDATA_SCAN_CHUNK_BYTES) {
+    const winStart = Math.max(0, pos - RDATA_SCAN_OVERLAP_BYTES);
+    const winEnd = Math.min(rodata.size, pos + RDATA_SCAN_CHUNK_BYTES + RDATA_SCAN_OVERLAP_BYTES);
+    const chunk = await readRdataChunk(winStart, winEnd - winStart);
+    if (!chunk || !chunk.length) continue;
+
+    for (
+      let hit = chunk.indexOf(RDATA_ID_SUFFIX, 0);
+      hit >= 0;
+      hit = chunk.indexOf(RDATA_ID_SUFFIX, hit + 1)
+    ) {
+      const suffixStart = winStart + hit;
+      if (seenSuffixOffsets.has(suffixStart)) continue;
+      seenSuffixOffsets.add(suffixStart);
+      idRegions.push({
+        minStart: Math.max(0, suffixStart - 96),
+        suffixStart,
+        suffixEnd: suffixStart + RDATA_ID_SUFFIX.length,
+      });
+    }
+
+    for (
+      let hit = chunk.indexOf(RDATA_SECRET_PREFIX, 0);
+      hit >= 0;
+      hit = chunk.indexOf(RDATA_SECRET_PREFIX, hit + 1)
+    ) {
+      const secStart = winStart + hit;
+      if (seenSecretOffsets.has(secStart)) continue;
+      seenSecretOffsets.add(secStart);
+      let scanEnd = hit + RDATA_SECRET_PREFIX.length;
+      const limit = Math.min(chunk.length, hit + 96);
+      while (scanEnd < limit && isAsciiOAuthChar(chunk[scanEnd])) {
+        scanEnd += 1;
+      }
+      const rawMax = chunk.toString('ascii', hit, scanEnd);
+      if (rawMax.length >= 20) {
+        secretByRva.set(rodata.rva + secStart, { offset: secStart, rawMax });
+      }
+    }
+  }
+
+  if (!idRegions.length || !secretByRva.size) return [];
+  idRegions.sort((a, b) => a.suffixStart - b.suffixStart);
+
+  const idXrefs = [];
+  const secXrefs = [];
+  for (
+    let opPos = textBuf.indexOf(0x8d, 1);
+    opPos >= 1 && opPos + 6 <= textBuf.length;
+    opPos = textBuf.indexOf(0x8d, opPos + 1)
+  ) {
+    const lea = parseLeaRipRel(textBuf, opPos - 1, textRva);
+    if (!lea) continue;
+    const rdataOff = lea.targetRva - rodata.rva;
+    if (rdataOff < 0 || rdataOff >= rodata.size) continue;
+
+    const secEntry = secretByRva.get(lea.targetRva);
+    if (secEntry) {
+      secXrefs.push({
+        textPos: opPos - 1,
+        entry: secEntry,
+        guessedLen: inferNearbyGoStringLen(textBuf, opPos - 1, 20, Math.min(64, secEntry.rawMax.length)),
+      });
+      continue;
+    }
+
+    const region = findEnclosingIdRegion(idRegions, rdataOff);
+    if (region) {
+      idXrefs.push({
+        textPos: opPos - 1,
+        offset: rdataOff,
+        endOffset: region.suffixEnd,
+      });
+    }
+  }
+
+  if (!idXrefs.length || !secXrefs.length) return [];
+
+  const resolvedIds = new Map();
+  for (const x of idXrefs) {
+    const key = `${x.offset}:${x.endOffset}`;
+    if (resolvedIds.has(key)) continue;
+    const len = x.endOffset - x.offset;
+    if (len < 30 || len > 120) {
+      resolvedIds.set(key, '');
+      continue;
+    }
+    const slice = await readRdataChunk(x.offset, len);
+    const id = slice ? slice.toString('ascii') : '';
+    resolvedIds.set(key, OAUTH_CLIENT_ID_RE.test(id) ? id : '');
+  }
+
+  const clients = new Map();
+  for (const ix of idXrefs) {
+    const id = resolvedIds.get(`${ix.offset}:${ix.endOffset}`);
+    if (!id) continue;
+    let bestSec = null;
+    let bestDist = 1025;
+    for (const sx of secXrefs) {
+      const dist = Math.abs(sx.textPos - ix.textPos);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestSec = sx;
+      }
+    }
+    if (!bestSec) continue;
+    const rawMax = bestSec.entry.rawMax;
+    const secLen =
+      bestSec.guessedLen >= 20 && bestSec.guessedLen <= rawMax.length
+        ? bestSec.guessedLen
+        : rawMax.length <= 48
+          ? rawMax.length
+          : 35;
+    const secret = rawMax.slice(0, secLen);
+    if (OAUTH_CLIENT_SECRET_RE.test(secret)) {
+      clients.set(id, { id, secret });
+    }
+  }
+  return Array.from(clients.values());
+}
+
+function scanGoOAuthClientsByXrefSync(binary, textBuf, textRva, rodata) {
+  const rdataSlice = binary.subarray(rodata.start, rodata.start + rodata.size);
+  const idRegions = [];
+  const secretByRva = new Map();
+
+  for (
+    let hit = rdataSlice.indexOf(RDATA_ID_SUFFIX, 0);
+    hit >= 0;
+    hit = rdataSlice.indexOf(RDATA_ID_SUFFIX, hit + 1)
+  ) {
+    idRegions.push({
+      minStart: Math.max(0, hit - 96),
+      suffixStart: hit,
+      suffixEnd: hit + RDATA_ID_SUFFIX.length,
+    });
+  }
+  for (
+    let hit = rdataSlice.indexOf(RDATA_SECRET_PREFIX, 0);
+    hit >= 0;
+    hit = rdataSlice.indexOf(RDATA_SECRET_PREFIX, hit + 1)
+  ) {
+    let scanEnd = hit + RDATA_SECRET_PREFIX.length;
+    const limit = Math.min(rdataSlice.length, hit + 96);
+    while (scanEnd < limit && isAsciiOAuthChar(rdataSlice[scanEnd])) {
+      scanEnd += 1;
+    }
+    const rawMax = rdataSlice.toString('ascii', hit, scanEnd);
+    if (rawMax.length >= 20) {
+      secretByRva.set(rodata.rva + hit, { offset: hit, rawMax });
+    }
+  }
+  if (!idRegions.length || !secretByRva.size) return [];
+
+  const idXrefs = [];
+  const secXrefs = [];
+  for (
+    let opPos = textBuf.indexOf(0x8d, 1);
+    opPos >= 1 && opPos + 6 <= textBuf.length;
+    opPos = textBuf.indexOf(0x8d, opPos + 1)
+  ) {
+    const lea = parseLeaRipRel(textBuf, opPos - 1, textRva);
+    if (!lea) continue;
+    const rdataOff = lea.targetRva - rodata.rva;
+    if (rdataOff < 0 || rdataOff >= rodata.size) continue;
+    const secEntry = secretByRva.get(lea.targetRva);
+    if (secEntry) {
+      secXrefs.push({
+        textPos: opPos - 1,
+        entry: secEntry,
+        guessedLen: inferNearbyGoStringLen(textBuf, opPos - 1, 20, Math.min(64, secEntry.rawMax.length)),
+      });
+      continue;
+    }
+    const region = findEnclosingIdRegion(idRegions, rdataOff);
+    if (region) {
+      idXrefs.push({ textPos: opPos - 1, offset: rdataOff, endOffset: region.suffixEnd });
+    }
+  }
+  if (!idXrefs.length || !secXrefs.length) return [];
+
+  const clients = new Map();
+  for (const ix of idXrefs) {
+    const len = ix.endOffset - ix.offset;
+    if (len < 30 || len > 120) continue;
+    const id = rdataSlice.toString('ascii', ix.offset, ix.endOffset);
+    if (!OAUTH_CLIENT_ID_RE.test(id)) continue;
+    let bestSec = null;
+    let bestDist = 1025;
+    for (const sx of secXrefs) {
+      const dist = Math.abs(sx.textPos - ix.textPos);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestSec = sx;
+      }
+    }
+    if (!bestSec) continue;
+    const rawMax = bestSec.entry.rawMax;
+    const secLen =
+      bestSec.guessedLen >= 20 && bestSec.guessedLen <= rawMax.length
+        ? bestSec.guessedLen
+        : rawMax.length <= 48
+          ? rawMax.length
+          : 35;
+    const secret = rawMax.slice(0, secLen);
+    if (OAUTH_CLIENT_SECRET_RE.test(secret)) {
+      clients.set(id, { id, secret });
+    }
+  }
+  return Array.from(clients.values());
 }
 
 export function extractNativeOAuthClients(binary) {
@@ -279,7 +671,13 @@ export function extractNativeOAuthClients(binary) {
       clients.set(id, { id, secret });
     }
   }
-  return Array.from(clients.values()).reverse();
+  const hasOfficial = Array.from(clients.keys()).some(isOfficialOAuthClientId);
+  if (clients.size === 0 || !hasOfficial) {
+    for (const c of scanGoOAuthClientsByXrefSync(binary, machineCode, text.rva, rodata)) {
+      if (!clients.has(c.id)) clients.set(c.id, c);
+    }
+  }
+  return sortNativeOAuthClients(Array.from(clients.values()).reverse());
 }
 
 async function extractNativeOAuthClientsFromFile(filePath) {
@@ -300,7 +698,7 @@ async function extractNativeOAuthClientsFromFile(filePath) {
     if (text.start + text.size > st.size || rodata.start + rodata.size > st.size) {
       return [];
     }
-    // Read only .text into memory and fetch matching <=100B literals directly from .rdata on demand.
+    // Read only .text into memory and fetch matching <=120B literals directly from .rdata on demand.
     const textBuf = Buffer.allocUnsafe(text.size);
     let offset = 0;
     while (offset < text.size) {
@@ -324,7 +722,28 @@ async function extractNativeOAuthClientsFromFile(filePath) {
         clients.set(id, { id, secret });
       }
     }
-    return Array.from(clients.values()).reverse();
+    const hasOfficial = Array.from(clients.keys()).some(isOfficialOAuthClientId);
+    if (clients.size === 0 || !hasOfficial) {
+      const fallbackClients = await scanGoOAuthClientsByXref(
+        textBuf,
+        text.rva,
+        rodata,
+        async (rdataOff, len) => {
+          const buf = Buffer.allocUnsafe(len);
+          let got = 0;
+          while (got < len) {
+            const { bytesRead } = await handle.read(buf, got, len - got, rodata.start + rdataOff + got);
+            if (bytesRead <= 0) break;
+            got += bytesRead;
+          }
+          return got === len ? buf : buf.subarray(0, got);
+        }
+      );
+      for (const c of fallbackClients) {
+        if (!clients.has(c.id)) clients.set(c.id, c);
+      }
+    }
+    return sortNativeOAuthClients(Array.from(clients.values()).reverse());
   } catch {
     return [];
   } finally {
@@ -387,6 +806,7 @@ export function collectNativeOAuthBinaryCandidates({
   addFromInstallRoot(join(localAppData, 'Programs', 'Antigravity IDE'));
   addFromInstallRoot(join(programFiles, 'Antigravity'));
   addFromInstallRoot(join(programFiles, 'Antigravity IDE'));
+  add(join(localAppData, 'agy', 'bin', 'agy.exe'));
   add(join(geminiBase, 'bin', 'agy.exe'));
 
   if (typeof existsFn !== 'function') return candidates;
@@ -686,16 +1106,102 @@ export function resolveSetupTierInfo(setup) {
   return { tierId, tierName: tierName || 'Google AI', tierMultiplier };
 }
 
-export async function retrieveCredentialQuota(accessToken, fetchFn = fetchGoogleAccount) {
+function attachQuotaPoolMetadata(pools, { setup = null, summary = null, refreshedCredential = null, source = '' } = {}) {
+  const tierInfo = resolveSetupTierInfo(setup);
+  const tierId =
+    tierInfo?.tierId ||
+    setup?.paidTier?.id ||
+    setup?.userTier?.id ||
+    setup?.planStatus?.planInfo?.tierId ||
+    setup?.currentTier?.id ||
+    '';
+  const tierSources = [
+    tierInfo?.tierId,
+    tierInfo?.tierName,
+    setup?.paidTier?.id,
+    setup?.paidTier?.name,
+    setup?.currentTier?.id,
+    setup?.currentTier?.name,
+    setup?.userTier?.id,
+    setup?.userTier?.name,
+    summary?.userTier?.id,
+    summary?.userTier?.name,
+    setup?.planStatus?.planInfo?.tierId,
+    setup?.planStatus?.planInfo?.planName,
+    summary?.planInfo?.planName,
+  ];
+  let tier = '';
+  for (const rawField of tierSources) {
+    const text = String(rawField || '').trim();
+    if (!text) continue;
+    if (/\bultra\b/i.test(text)) {
+      tier = 'ultra';
+      break;
+    }
+    if (/\bpro\b/i.test(text)) {
+      tier = 'pro';
+      break;
+    }
+    if (/\bplus\b/i.test(text)) {
+      tier = 'plus';
+      break;
+    }
+    if (/\bfree\b|\bstarter\b|\bstandard\b|\blegacy\b|\bbasic\b/i.test(text)) {
+      tier = 'free';
+      break;
+    }
+  }
+  const tierName =
+    tierInfo?.tierName ||
+    setup?.paidTier?.name ||
+    setup?.userTier?.name ||
+    setup?.planStatus?.planInfo?.planName ||
+    setup?.currentTier?.name ||
+    setup?.paidTier?.id ||
+    setup?.currentTier?.id ||
+    '';
+  const normalizedTierInfo =
+    tierInfo || (tierId || tierName ? { tierId, tierName: tierName || 'Google AI', tierMultiplier: '' } : null);
+  if (normalizedTierInfo) {
+    Object.defineProperty(pools, 'tierInfo', { value: normalizedTierInfo, enumerable: false });
+  }
+  if (tierName) Object.defineProperty(pools, 'tierName', { value: tierName, enumerable: false });
+  if (tierId) Object.defineProperty(pools, 'tierId', { value: tierId, enumerable: false });
+  if (tier) Object.defineProperty(pools, 'tier', { value: tier, enumerable: false });
+  if (refreshedCredential) {
+    Object.defineProperty(pools, 'refreshedCredential', { value: refreshedCredential, enumerable: false });
+  }
+  if (source) {
+    Object.defineProperty(pools, 'source', { value: source, enumerable: false });
+  }
+  return pools;
+}
+
+export async function retrieveCredentialQuota(accessToken, fetchOrOptions = fetchGoogleAccount) {
+  const opts =
+    typeof fetchOrOptions === 'function'
+      ? { fetchFn: fetchOrOptions }
+      : fetchOrOptions && typeof fetchOrOptions === 'object'
+        ? fetchOrOptions
+        : {};
+  const fetchFn = typeof opts.fetchFn === 'function' ? opts.fetchFn : fetchGoogleAccount;
+  const email = typeof opts.email === 'string' ? opts.email.trim().toLowerCase() : '';
+  const credential = opts.credential && typeof opts.credential === 'object' ? opts.credential : null;
+  const preferAgyCli = opts.preferAgyCli !== false;
+  const queryAgyCliFn = typeof opts.queryAgyCliFn === 'function' ? opts.queryAgyCliFn : queryQuotaViaAgyCli;
+
+  let activeAccessToken = String(accessToken || credential?.token?.access_token || '').trim();
   let preferredHost = '';
-  async function post(method, data, retryWithoutProject = true) {
+  async function post(method, data, retryWithoutProject = true, tokenOverride = '') {
+    const bearer = String(tokenOverride || activeAccessToken || '').trim();
+    if (!bearer) return null;
     const hosts = preferredHost
       ? [preferredHost, ...CLOUD_CODE_HOSTS.filter((h) => h !== preferredHost)]
       : CLOUD_CODE_HOSTS;
     for (const host of hosts) {
       const response = await fetchFn(`https://${host}/v1internal:${method}`, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(4500),
-        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', 'User-Agent': ACCOUNT_USER_AGENT },
+        headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', 'User-Agent': ACCOUNT_USER_AGENT },
         body: JSON.stringify(data),
       }).catch(() => null);
       if (response?.ok) {
@@ -710,17 +1216,59 @@ export async function retrieveCredentialQuota(accessToken, fetchFn = fetchGoogle
         }
       }
       if (response?.status === 401) throw new Error('credentialRejected');
-      if (response?.status === 403 && data.project && retryWithoutProject) return post(method, {}, false);
+      if (response?.status === 403 && data.project && retryWithoutProject) return post(method, {}, false, bearer);
     }
     return null;
   }
 
-  const setup = await post('loadCodeAssist', {
-    metadata: { ideType: 'ANTIGRAVITY', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI' },
-  });
+  let preloadedSetup = null;
+  if (preferAgyCli && credential) {
+    const setupPromise = activeAccessToken
+      ? post('loadCodeAssist', {
+          metadata: { ideType: 'ANTIGRAVITY', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI' },
+        }).catch(() => null)
+      : Promise.resolve(null);
+    const [cliRes, setupFromCloudCode] = await Promise.all([
+      queryAgyCliFn({ email, credential }).catch(() => null),
+      setupPromise,
+    ]);
+    preloadedSetup = setupFromCloudCode;
+    if (cliRes?.refreshedCredential?.token?.access_token) {
+      activeAccessToken = cliRes.refreshedCredential.token.access_token;
+    }
+    if (cliRes?.ok && Array.isArray(cliRes.pools) && cliRes.pools.length > 0) {
+      let tierSetup = preloadedSetup;
+      if (!tierSetup && activeAccessToken) {
+        tierSetup = await post(
+          'loadCodeAssist',
+          { metadata: { ideType: 'ANTIGRAVITY', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI' } },
+          true,
+          activeAccessToken
+        ).catch(() => null);
+      }
+      return attachQuotaPoolMetadata(cliRes.pools, {
+        setup: tierSetup,
+        summary: null,
+        refreshedCredential: cliRes.refreshedCredential || null,
+        source: 'agy-cli',
+      });
+    }
+    if (cliRes?.reason === 'credentialRejected' && !activeAccessToken) {
+      throw new Error('credentialRejected');
+    }
+  }
+
+  if (!activeAccessToken) {
+    throw new Error('quotaUnavailable');
+  }
+
+  const setup =
+    preloadedSetup ||
+    (await post('loadCodeAssist', {
+      metadata: { ideType: 'ANTIGRAVITY', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI' },
+    }));
   const project = setup?.cloudaicompanionProject?.id || setup?.cloudaicompanionProject;
   if (!setup) throw new Error('quotaUnavailable');
-  const tierInfo = resolveSetupTierInfo(setup);
   const request = typeof project === 'string' && project ? { project } : {};
   const clientConfigs = setup.cascadeModelConfigData?.clientModelConfigs;
   const [summary, available] = await Promise.all([
@@ -753,53 +1301,7 @@ export async function retrieveCredentialQuota(accessToken, fetchFn = fetchGoogle
     resetTime: pool.resetTime,
     weeklyResetTime: pool.weeklyResetTime,
   }));
-  const tierId =
-    tierInfo?.tierId ||
-    setup?.paidTier?.id ||
-    setup?.userTier?.id ||
-    setup?.planStatus?.planInfo?.tierId ||
-    setup?.currentTier?.id ||
-    '';
-  const tierFields = [
-    setup?.paidTier?.id,
-    setup?.paidTier?.name,
-    setup?.userTier?.id,
-    setup?.userTier?.name,
-    setup?.planStatus?.planInfo?.planName,
-    summary?.planInfo?.planName,
-    summary?.userTier?.name,
-    setup?.currentTier?.id,
-    setup?.currentTier?.name,
-  ]
-    .map((v) => String(v || '').trim())
-    .filter(Boolean);
-  const tierJoined = tierFields.join(' ');
-  const tier = /\bultra\b/i.test(tierJoined)
-    ? 'ultra'
-    : /\bpro\b/i.test(tierJoined)
-      ? 'pro'
-      : /\bplus\b/i.test(tierJoined)
-        ? 'plus'
-        : /\bfree\b|\bstandard\b|\blegacy\b/i.test(tierJoined)
-          ? 'free'
-          : '';
-  const tierName =
-    tierInfo?.tierName ||
-    setup?.paidTier?.name ||
-    setup?.userTier?.name ||
-    setup?.planStatus?.planInfo?.planName ||
-    setup?.currentTier?.name ||
-    setup?.paidTier?.id ||
-    setup?.currentTier?.id ||
-    '';
-  const normalizedTierInfo = tierInfo || (tierId || tierName ? { tierId, tierName: tierName || 'Google AI', tierMultiplier: '' } : null);
-  if (normalizedTierInfo) {
-    Object.defineProperty(pools, 'tierInfo', { value: normalizedTierInfo, enumerable: false });
-  }
-  if (tierName) Object.defineProperty(pools, 'tierName', { value: tierName, enumerable: false });
-  if (tierId) Object.defineProperty(pools, 'tierId', { value: tierId, enumerable: false });
-  if (tier) Object.defineProperty(pools, 'tier', { value: tier, enumerable: false });
-  return pools;
+  return attachQuotaPoolMetadata(pools, { setup, summary, source: 'cloudcode' });
 }
 
 // ---------------------------------------------------------------------------
@@ -855,7 +1357,7 @@ async function exchangeGoogleAuthCode({
   redirectUri,
   codeVerifier,
   client,
-  fetchFn = proxyAwareFetch,
+  fetchFn = fetchGoogleAccount,
 }) {
   const params = new URLSearchParams({
     client_id: client.id,
@@ -1108,7 +1610,7 @@ export async function startGoogleOAuthSession({
   openBrowser = true,
   onCredentialReady = null,
   getClients = loadNativeOAuthClients,
-  fetchFn = proxyAwareFetch,
+  fetchFn = fetchGoogleAccount,
 } = {}) {
   const clients = await getClients();
   if (!Array.isArray(clients) || !clients.length) {

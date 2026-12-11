@@ -305,7 +305,7 @@ export function createAccountQuotaHistoryTracker({
       for (const [pk, pVal] of acc.pools.entries()) {
         if (!pVal.points.length) continue;
         poolsObj[pk] = {
-          label: pVal.label,
+          label: /^claude\s*[&/]\s*gpt$/i.test(String(pVal.label || pk).trim()) ? 'Claude' : pVal.label,
           ...(pVal.reset5hMs > 0 ? { reset5hMs: pVal.reset5hMs } : {}),
           ...(pVal.resetWeeklyMs > 0 ? { resetWeeklyMs: pVal.resetWeeklyMs } : {}),
           points: pVal.points,
@@ -351,17 +351,19 @@ export function createAccountQuotaHistoryTracker({
       if (r5h === null && rWk === null) continue;
 
       let poolEntry = acc.pools.get(pk);
+      const rawPoolLabel = String(p?.poolLabel || pk).trim();
+      const normPoolLabel = /^claude\s*[&/]\s*gpt$/i.test(rawPoolLabel) ? 'Claude' : rawPoolLabel;
       if (!poolEntry) {
         if (acc.pools.size >= AQH_MAX_POOLS_PER_ACCOUNT) continue;
         poolEntry = {
-          label: String(p?.poolLabel || pk),
+          label: normPoolLabel,
           reset5hMs: 0,
           resetWeeklyMs: 0,
           points: [],
         };
         acc.pools.set(pk, poolEntry);
       }
-      if (p?.poolLabel) poolEntry.label = String(p.poolLabel);
+      if (p?.poolLabel) poolEntry.label = normPoolLabel;
       const nextReset5h = parseIsoMs(p?.resetTime || p?.reset5h);
       const nextResetWk = parseIsoMs(p?.weeklyResetTime || p?.resetWeekly);
       if (nextReset5h > 0 && nextReset5h !== poolEntry.reset5hMs) {
@@ -405,7 +407,7 @@ export function createAccountQuotaHistoryTracker({
       for (const [pk, pVal] of acc.pools.entries()) {
         if (!pVal.points.length) continue;
         poolsObj[pk] = {
-          label: pVal.label,
+          label: /^claude\s*[&/]\s*gpt$/i.test(String(pVal.label || pk).trim()) ? 'Claude' : pVal.label,
           ...(pVal.reset5hMs > 0 ? { reset5hMs: pVal.reset5hMs } : {}),
           ...(pVal.resetWeeklyMs > 0 ? { resetWeeklyMs: pVal.resetWeeklyMs } : {}),
           points: pVal.points,

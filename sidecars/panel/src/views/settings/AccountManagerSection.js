@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_QUOTA_REFRESH_MINUTES,
   AUTO_SWITCH_PRIORITY_SKIP,
   DEFAULT_AUTO_SWITCH_PROMPT_TEXT,
   DEFAULT_AUTO_SWITCH_THRESHOLD_PCT,
@@ -7,6 +8,8 @@ import {
   MAX_AUTO_SWITCH_THRESHOLD_PCT,
   MIN_AUTO_SWITCH_PRIORITY,
   MIN_AUTO_SWITCH_THRESHOLD_PCT,
+  normalizeAccountQuotaRefreshMinutes,
+  normalizeAgyCliPath,
   normalizeAutoSwitchAccountPriorities,
   normalizeAutoSwitchEnabled,
   normalizeAutoSwitchPromptText,
@@ -33,13 +36,12 @@ import {
  */
 
 function normalizeAccTier(...sources) {
-  const items = sources.map((raw) => String(raw || '').trim()).filter(Boolean);
-  for (const text of items) {
+  for (const raw of sources) {
+    const text = String(raw || '').trim();
+    if (!text) continue;
     if (/\bultra\b/i.test(text)) return 'ultra';
     if (/\bpro\b/i.test(text)) return 'pro';
     if (/\bplus\b/i.test(text)) return 'plus';
-  }
-  for (const text of items) {
     if (/\bfree\b|\bstarter\b|\bstandard\b|\blegacy\b|\bbasic\b/i.test(text)) return 'free';
   }
   return '';
@@ -244,6 +246,37 @@ export const AccountManagerSection = defineComponent({
       [createSvgIcon('refresh', { size: 12 }), refreshAllLabel]
     );
 
+    const getAutoRefreshOptions = () =>
+      ACCOUNT_QUOTA_REFRESH_MINUTES.map((mins) => ({
+        value: String(mins),
+        label:
+          mins === 0
+            ? t('settings.account.autoRefreshOff')
+            : mins < 60
+              ? t('settings.account.autoRefreshMins', { m: mins })
+              : t('settings.account.autoRefreshHours', { h: Math.round(mins / 60) }),
+      }));
+
+    let draftAutoRefreshMinutes = normalizeAccountQuotaRefreshMinutes(
+      telemetryStore.getState().telemetry?.settings?.accountQuotaRefreshMinutes
+    );
+    const autoRefreshSelect = CustomSelect({
+      className: 'acc-refresh-select',
+      ariaLabel: t('settings.account.autoRefreshLabel'),
+      modelValue: String(draftAutoRefreshMinutes),
+      options: getAutoRefreshOptions(),
+      onUpdateModelValue: async (val) => {
+        draftAutoRefreshMinutes = normalizeAccountQuotaRefreshMinutes(Number(val));
+        autoRefreshSelect.setProps({ modelValue: String(draftAutoRefreshMinutes) });
+        try {
+          await saveSettingsPatch({ accountQuotaRefreshMinutes: draftAutoRefreshMinutes });
+          showFeedback(t('settings.saved'), { tone: 'ok', autoClearMs: 1500 });
+        } catch {
+          showFeedback(t('settings.saveFailed'), { tone: 'error', autoClearMs: 2500 });
+        }
+      },
+    });
+
     const captureLabel = h('span', { text: t('settings.account.captureShort') });
     const captureBtn = h(
       'button',
@@ -275,6 +308,7 @@ export const AccountManagerSection = defineComponent({
       h('div', { className: 'acc-toolbar-actions' }, [
         addToggleBtn,
         refreshAllBtn,
+        autoRefreshSelect.el,
         captureBtn,
         relaunchBtn,
       ]),
@@ -635,6 +669,288 @@ export const AccountManagerSection = defineComponent({
         'is-warn': footTone === 'warn',
         'is-error': footTone === 'error',
       });
+    }
+
+    // --- Official agy CLI Path Config & Detection Card ---
+    let draftAgyCliPath = normalizeAgyCliPath(
+      telemetryStore.getState().telemetry?.settings?.agyCliPath
+    );
+    let agyCliDetecting = false;
+    let agyCliSaving = false;
+    let agyCliDetectedOnce = false;
+    let agyCliProbeStatus = null;
+
+    const agyCliTitleEl = h('span', {
+      className: 'acc-autoswitch-title',
+      text: t('settings.account.agyCli.title'),
+    });
+    const agyCliModeBadgeEl = h('span', {
+      className: 'acc-autoswitch-rule',
+      text: t('settings.account.agyCli.modeAuto'),
+    });
+    const agyCliStatusPillEl = h('span', {
+      className: 'acc-autoswitch-status',
+      text: t('settings.account.agyCli.checking'),
+    });
+    const agyCliHintEl = h('div', {
+      className: 'acc-cli-foot',
+      text: '',
+    });
+
+    const agyCliInputEl = h('input', {
+      type: 'text',
+      className: 'acc-cli-input',
+      value: draftAgyCliPath,
+      spellcheck: false,
+      autocomplete: 'off',
+      placeholder: t('settings.account.agyCli.placeholder'),
+      onKeydown: (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          void handleSaveAgyCliPath();
+        }
+      },
+    });
+
+    const agyCliDetectLabelEl = h('span', { text: t('settings.account.agyCli.detectBtn') });
+    const agyCliDetectBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'acc-btn',
+        onClick: () => void handleDetectAgyCli({ interactive: true }),
+      },
+      [createSvgIcon('search', { size: 12 }), agyCliDetectLabelEl]
+    );
+
+    const agyCliSaveLabelEl = h('span', { text: t('settings.account.agyCli.saveBtn') });
+    const agyCliSaveBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'acc-btn acc-btn-primary',
+        onClick: () => void handleSaveAgyCliPath(),
+      },
+      [createSvgIcon('check', { size: 12 }), agyCliSaveLabelEl]
+    );
+
+    const agyCliResetLabelEl = h('span', { text: t('settings.account.agyCli.resetBtn') });
+    const agyCliResetBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'acc-btn',
+        onClick: () => void handleResetAgyCliPath(),
+      },
+      [agyCliResetLabelEl]
+    );
+
+    const agyCliCardEl = h('div', { className: 'acc-cli-card' }, [
+      h('div', { className: 'acc-cli-head' }, [
+        h('div', { className: 'acc-cli-head-left' }, [
+          createSvgIcon('folder', { size: 13 }),
+          agyCliTitleEl,
+          agyCliModeBadgeEl,
+          agyCliStatusPillEl,
+        ]),
+      ]),
+      h('div', { className: 'acc-cli-row' }, [
+        agyCliInputEl,
+        h('div', { className: 'acc-cli-actions' }, [
+          agyCliDetectBtn,
+          agyCliSaveBtn,
+          agyCliResetBtn,
+        ]),
+      ]),
+      agyCliHintEl,
+    ]);
+
+    function formatAgyCliSourceLabel(source) {
+      if (source === 'manual') return t('settings.account.agyCli.sourceManual');
+      if (source === 'env') return t('settings.account.agyCli.sourceEnv');
+      if (source === 'path') return t('settings.account.agyCli.sourcePath');
+      return t('settings.account.agyCli.sourceAuto');
+    }
+
+    function syncAgyCliCard(tel) {
+      const settingsPath = normalizeAgyCliPath(
+        tel?.settings?.agyCliPath !== undefined ? tel.settings.agyCliPath : draftAgyCliPath
+      );
+      const docActive = typeof document !== 'undefined' ? document.activeElement : null;
+      if (settingsPath !== draftAgyCliPath) {
+        draftAgyCliPath = settingsPath;
+        if (docActive !== agyCliInputEl) {
+          agyCliInputEl.value = draftAgyCliPath;
+        }
+      } else if (docActive !== agyCliInputEl && !agyCliSaving && !agyCliDetecting && !agyCliInputEl.value && draftAgyCliPath) {
+        agyCliInputEl.value = draftAgyCliPath;
+      }
+
+      const st = agyCliProbeStatus;
+      const isManualMode = Boolean(draftAgyCliPath || st?.mode === 'manual');
+      patchText(
+        agyCliModeBadgeEl,
+        isManualMode
+          ? t('settings.account.agyCli.modeManual')
+          : t('settings.account.agyCli.modeAuto')
+      );
+      patchAttr(
+        agyCliInputEl,
+        'placeholder',
+        st?.autoDetectedPath || t('settings.account.agyCli.placeholder')
+      );
+
+      let pillText = t('settings.account.agyCli.checking');
+      let pillTone = 'neutral';
+      let hintText = t('settings.account.agyCli.hintFallback');
+      let hintTone = 'neutral';
+
+      if (agyCliDetecting || agyCliSaving) {
+        pillText = t('settings.account.agyCli.checking');
+        pillTone = 'active';
+      } else if (st) {
+        if (st.manualInvalid && st.available && st.resolvedPath) {
+          pillText = t('settings.account.agyCli.manualFallbackAuto');
+          pillTone = 'warn';
+          hintText = t('settings.account.agyCli.hintManualInvalidAuto', { path: st.resolvedPath });
+          hintTone = 'warn';
+        } else if (st.manualInvalid && !st.available) {
+          pillText = t('settings.account.agyCli.manualInvalid');
+          pillTone = 'error';
+          hintText = t('settings.account.agyCli.hintManualInvalid');
+          hintTone = 'error';
+        } else if (st.available && st.resolvedPath) {
+          pillText = st.version
+            ? t('settings.account.agyCli.readyVersion', { ver: st.version })
+            : t('settings.account.agyCli.ready');
+          pillTone = 'ok';
+          hintText = t('settings.account.agyCli.hintActive', {
+            path: st.resolvedPath,
+            source: formatAgyCliSourceLabel(st.source),
+          });
+          hintTone = 'ok';
+        } else {
+          pillText = t('settings.account.agyCli.fallback');
+          pillTone = 'warn';
+          hintText = t('settings.account.agyCli.hintFallback');
+          hintTone = 'warn';
+        }
+      }
+
+      patchText(agyCliStatusPillEl, pillText);
+      patchClasses(agyCliStatusPillEl, {
+        'is-ok': pillTone === 'ok',
+        'is-active': pillTone === 'active',
+        'is-warn': pillTone === 'warn',
+        'is-error': pillTone === 'error',
+      });
+      patchText(agyCliHintEl, hintText);
+      patchClasses(agyCliHintEl, {
+        'is-ok': hintTone === 'ok',
+        'is-warn': hintTone === 'warn',
+        'is-error': hintTone === 'error',
+      });
+      patchAttr(agyCliHintEl, 'title', hintText || null);
+
+      const busy = agyCliDetecting || agyCliSaving;
+      agyCliDetectBtn.disabled = busy;
+      agyCliSaveBtn.disabled = busy;
+      agyCliResetBtn.disabled = busy || (!draftAgyCliPath && !normalizeAgyCliPath(agyCliInputEl.value));
+    }
+
+    async function runAgyCliProbe({ pathOverride = undefined, autoDetectOnly = false } = {}) {
+      const payload = {
+        verifyVersion: true,
+        ...(autoDetectOnly ? { autoDetectOnly: true } : {}),
+        ...(pathOverride !== undefined ? { path: pathOverride } : {}),
+      };
+      return callSidecarApi('/api/settings', {
+        method: 'POST',
+        body: { __agyCliAction: 'detect', payload },
+        cdpTimeoutMs: 10000,
+      });
+    }
+
+    async function handleDetectAgyCli({ interactive = false } = {}) {
+      if (agyCliDetecting) return;
+      agyCliDetecting = true;
+      agyCliDetectedOnce = true;
+      syncAgyCliCard(telemetryStore.getState().telemetry);
+      try {
+        const typedPath = normalizeAgyCliPath(agyCliInputEl.value);
+        const res = await runAgyCliProbe({
+          pathOverride: interactive ? typedPath : undefined,
+        });
+        if (destroyed) return;
+        if (res && typeof res === 'object') {
+          agyCliProbeStatus = res;
+          if (interactive) {
+            if (res.available && res.resolvedPath) {
+              if (res.manualInvalid && res.autoDetectedPath) {
+                agyCliInputEl.value = res.autoDetectedPath;
+              }
+              showFeedback(
+                t('settings.account.agyCli.detectedToast', { path: res.resolvedPath }),
+                { tone: res.manualInvalid ? 'warn' : 'ok', autoClearMs: 3200 }
+              );
+            } else {
+              showFeedback(t('settings.account.agyCli.notFoundToast'), {
+                tone: 'warn',
+                autoClearMs: 3500,
+              });
+            }
+          }
+        }
+      } catch {
+        if (!destroyed && interactive) {
+          showFeedback(t('settings.account.agyCli.notFoundToast'), {
+            tone: 'warn',
+            autoClearMs: 3500,
+          });
+        }
+      } finally {
+        if (!destroyed) {
+          agyCliDetecting = false;
+          syncAgyCliCard(telemetryStore.getState().telemetry);
+        }
+      }
+    }
+
+    async function handleSaveAgyCliPath() {
+      if (agyCliSaving) return;
+      const nextPath = normalizeAgyCliPath(agyCliInputEl.value);
+      agyCliInputEl.value = nextPath;
+      agyCliSaving = true;
+      syncAgyCliCard(telemetryStore.getState().telemetry);
+      try {
+        await saveSettingsPatch({ agyCliPath: nextPath });
+        if (destroyed) return;
+        draftAgyCliPath = nextPath;
+        const probeRes = await runAgyCliProbe({ pathOverride: nextPath }).catch(() => null);
+        if (destroyed) return;
+        if (probeRes && typeof probeRes === 'object') {
+          agyCliProbeStatus = probeRes;
+        }
+        showFeedback(t('settings.saved'), {
+          tone: probeRes?.manualInvalid ? 'warn' : 'ok',
+          autoClearMs: 2200,
+        });
+      } catch {
+        if (!destroyed) {
+          showFeedback(t('settings.saveFailed'), { tone: 'error', autoClearMs: 2800 });
+        }
+      } finally {
+        if (!destroyed) {
+          agyCliSaving = false;
+          syncAgyCliCard(telemetryStore.getState().telemetry);
+        }
+      }
+    }
+
+    async function handleResetAgyCliPath() {
+      if (agyCliSaving) return;
+      agyCliInputEl.value = '';
+      await handleSaveAgyCliPath();
     }
 
     function showFeedback(text, { tone = 'neutral', autoClearMs = 3000 } = {}) {
@@ -1259,11 +1575,13 @@ export const AccountManagerSection = defineComponent({
       loadingQuotaEmails.add(email);
       renderAccountList();
       try {
-        const res = await dispatchAccountApiUpdate({ action: 'quota', email }, 18000);
+        const res = await dispatchAccountApiUpdate({ action: 'quota', email }, 26000);
         if (destroyed) return;
         if (res?.error) {
+          const errText = formatAccError(res);
           const prev = accountMetaMap.get(email) || {};
-          accountMetaMap.set(email, { ...prev, error: formatAccError(res) });
+          accountMetaMap.set(email, { ...prev, error: errText });
+          showFeedback(errText, { tone: 'error', autoClearMs: 4500 });
         } else {
           if (res?.accountMeta) {
             mergeAccountMeta(res.accountMeta);
@@ -1272,6 +1590,7 @@ export const AccountManagerSection = defineComponent({
             accountMetaMap.set(email, {
               ...prev,
               tier: res?.tier || prev.tier || '',
+              tierId: res?.tierId || prev.tierId || '',
               tierName: res?.tierName || prev.tierName || '',
               pools: Array.isArray(res?.pools) ? res.pools : (prev.pools || []),
               updatedAt: Date.now(),
@@ -1282,8 +1601,10 @@ export const AccountManagerSection = defineComponent({
         }
       } catch (err) {
         if (!destroyed) {
+          const errText = formatAccError(err);
           const prev = accountMetaMap.get(email) || {};
-          accountMetaMap.set(email, { ...prev, error: formatAccError(err) });
+          accountMetaMap.set(email, { ...prev, error: errText });
+          showFeedback(errText, { tone: 'error', autoClearMs: 4500 });
         }
       } finally {
         loadingQuotaEmails.delete(email);
@@ -1311,25 +1632,20 @@ export const AccountManagerSection = defineComponent({
       refreshingAll = true;
       syncAddWorkbench();
       try {
-        const telBefore = telemetryStore.getState().telemetry;
-        const activeEmail = String(
-          telBefore?.account?.email || telBefore?.user?.email || accountSelectedEmail || ''
-        )
-          .trim()
-          .toLowerCase();
-        const nonActive = accountList.filter((em) => em !== activeEmail);
-        await Promise.all([
-          fetchTelemetry({ force: true }).catch(() => null),
-          fetchAccountsQuotaBatch(nonActive, { concurrency: 2 }),
-        ]);
+        await fetchTelemetry({ force: true }).catch(() => null);
         if (destroyed) return;
-        const telAfter = telemetryStore.getState().telemetry;
-        const hasLivePools =
-          Array.isArray(telAfter?.quotas?.pools) &&
-          telAfter.quotas.pools.some((p) => p.remainingPct != null || p.weeklyRemainingPct != null);
-        if (activeEmail && accountList.includes(activeEmail) && !hasLivePools) {
-          await fetchSingleAccountQuota(activeEmail);
-        }
+        const tel = telemetryStore.getState().telemetry;
+        const hostEmail = String(tel?.account?.email || tel?.user?.email || '').trim().toLowerCase();
+        const hasLivePools = Array.isArray(tel?.quotas?.pools) && tel.quotas.pools.length > 0;
+        const batchTargets = accountList.filter((em) => {
+          const clean = String(em || '').trim().toLowerCase();
+          if (!clean) return false;
+          // Active host account already refreshed via fast local LS RPC telemetry above.
+          if (hostEmail && clean === hostEmail && hasLivePools) return false;
+          return true;
+        });
+        await fetchAccountsQuotaBatch(batchTargets, { concurrency: 1 });
+        if (destroyed) return;
         emitAccountsChanged();
       } finally {
         if (!destroyed) {
@@ -1431,8 +1747,9 @@ export const AccountManagerSection = defineComponent({
       const usedPct = Math.max(0, Math.min(100, 100 - remPct));
       const usedStr = Number.isInteger(usedPct) ? String(usedPct) : usedPct.toFixed(1);
       const toneClass = remPct <= 15 ? ' is-danger' : remPct <= 30 ? ' is-warn' : '';
-      const shortReset = formatCompactReset(resetIso);
-      const fullReset = formatCountdown(resetIso);
+      const isIdleReset = !resetIso && remPct >= 99.95;
+      const shortReset = isIdleReset ? t('fmt.resetIdleShort') : formatCompactReset(resetIso);
+      const fullReset = isIdleReset ? t('fmt.resetIdle') : formatCountdown(resetIso);
       const tipText = t('settings.account.quotaHoverTip', {
         used: usedStr,
         rem: remStr,
@@ -1463,7 +1780,7 @@ export const AccountManagerSection = defineComponent({
 
       let pools = Array.isArray(cached.pools) ? cached.pools : [];
       let tierName = cached.tierName || '';
-      let tier = normalizeAccTier(tierName, cached.tierId, cached.tier);
+      let tier = normalizeAccTier(cached.tierId, tierName, cached.tier);
       let updatedAt = cached.updatedAt || 0;
 
       if (isActive && tel) {
@@ -1472,12 +1789,13 @@ export const AccountManagerSection = defineComponent({
           : [];
         if (livePools.length) {
           pools = livePools;
-          updatedAt = updatedAt || Date.now();
+          const liveTs = Number(tel?.timestamp || 0);
+          updatedAt = liveTs > updatedAt ? liveTs : (updatedAt || Date.now());
         }
         const liveTierName = tel.account?.tierName || '';
         const liveTierId = tel.account?.tierId || '';
         const livePlan = tel.account?.planName || '';
-        const liveTier = normalizeAccTier(liveTierName, liveTierId, livePlan);
+        const liveTier = normalizeAccTier(liveTierId, liveTierName, livePlan);
         if (liveTier) tier = liveTier;
         if (liveTierName) tierName = liveTierName;
       }
@@ -1661,7 +1979,10 @@ export const AccountManagerSection = defineComponent({
           if (idx > 0) {
             quotasEl.appendChild(h('div', { className: 'acc-pool-divider' }));
           }
-          const poolLabel = pool.poolLabel || pool.poolKey || 'Quota';
+          const rawPoolLabel = pool.poolLabel || pool.poolKey || 'Quota';
+          const poolLabel = /^claude\s*[&/]\s*gpt$/i.test(String(rawPoolLabel).trim())
+            ? 'Claude'
+            : rawPoolLabel;
           if (pool.remainingPct !== null && pool.remainingPct !== undefined) {
             quotasEl.appendChild(
               buildQuotaBarNode({
@@ -1718,6 +2039,7 @@ export const AccountManagerSection = defineComponent({
       patchClasses(currentBadgeEl, { 'is-signed-out': !activeEmail });
       patchText(countBadgeEl, t('settings.account.count', { count: accountList.length }));
       syncAutoSwitchCard(tel);
+      syncAgyCliCard(tel);
 
       const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
       const isEditingPrio =
@@ -1843,23 +2165,30 @@ export const AccountManagerSection = defineComponent({
           if (autoFetchMissing && !autoQuotaTriggered && accountList.length) {
             autoQuotaTriggered = true;
             const tel = telemetryStore.getState().telemetry;
-            const activeEmail = String(
-              tel?.account?.email || tel?.user?.email || accountSelectedEmail || ''
-            )
-              .trim()
-              .toLowerCase();
-            const now = Date.now();
-            const stale = accountList.filter((em) => {
-              if (em === activeEmail && Array.isArray(tel?.quotas?.pools) && tel.quotas.pools.length) {
-                return false;
+            const refreshMins = normalizeAccountQuotaRefreshMinutes(
+              tel?.settings?.accountQuotaRefreshMinutes
+            );
+            // Honor 0 (Auto-Refresh Off): skip automatic quota fetch while keeping manual refresh active
+            if (refreshMins > 0) {
+              const activeEmail = String(
+                tel?.account?.email || tel?.user?.email || accountSelectedEmail || ''
+              )
+                .trim()
+                .toLowerCase();
+              const now = Date.now();
+              const staleThresholdMs = Math.max(5 * 60_000, refreshMins * 60_000);
+              const stale = accountList.filter((em) => {
+                if (em === activeEmail && Array.isArray(tel?.quotas?.pools) && tel.quotas.pools.length) {
+                  return false;
+                }
+                const meta = accountMetaMap.get(em);
+                const hasPools = Array.isArray(meta?.pools) && meta.pools.length > 0;
+                const ageMs = now - Number(meta?.updatedAt || 0);
+                return !hasPools || ageMs > staleThresholdMs;
+              });
+              if (stale.length) {
+                void fetchAccountsQuotaBatch(stale, { concurrency: 1 });
               }
-              const meta = accountMetaMap.get(em);
-              const hasPools = Array.isArray(meta?.pools) && meta.pools.length > 0;
-              const ageMs = now - Number(meta?.updatedAt || 0);
-              return !hasPools || ageMs > 5 * 60_000;
-            });
-            if (stale.length) {
-              void fetchAccountsQuotaBatch(stale, { concurrency: 2 });
             }
           }
         }
@@ -1877,12 +2206,16 @@ export const AccountManagerSection = defineComponent({
     const rootEl = h('div', { className: 'acc-root' }, [
       toolbarEl,
       autoSwitchCardEl,
+      agyCliCardEl,
       addPanelEl,
       gridEl,
       quotaTrendCard.el,
     ]);
 
     function onShow() {
+      if (!agyCliDetectedOnce) {
+        void handleDetectAgyCli({ interactive: false });
+      }
       if (!accountLoaded) {
         renderAccountList();
         void loadAccounts({ autoFetchMissing: true });
@@ -1895,6 +2228,11 @@ export const AccountManagerSection = defineComponent({
       patchText(addBtnLabel, t('settings.account.addBtn'));
       patchText(captureLabel, t('settings.account.captureShort'));
       patchText(relaunchLabel, t('settings.account.relaunchBtn'));
+      autoRefreshSelect.setProps({
+        ariaLabel: t('settings.account.autoRefreshLabel'),
+        modelValue: String(draftAutoRefreshMinutes),
+        options: getAutoRefreshOptions(),
+      });
       patchText(autoSwitchTitleEl, t('settings.account.autoSwitch.title'));
       patchAttr(autoSwitchToggleBtn, 'aria-label', t('settings.account.autoSwitch.toggleAria'));
       patchText(autoSwitchThresholdLabelEl, t('settings.account.autoSwitch.thresholdLabel'));
@@ -1908,6 +2246,11 @@ export const AccountManagerSection = defineComponent({
       TIER_POLICY_OPTIONS.forEach((key, idx) => {
         patchText(tierPolicyBtns[idx], t(`settings.account.autoSwitch.tierPolicy.${key}`));
       });
+      patchText(agyCliTitleEl, t('settings.account.agyCli.title'));
+      patchText(agyCliDetectLabelEl, t('settings.account.agyCli.detectBtn'));
+      patchText(agyCliSaveLabelEl, t('settings.account.agyCli.saveBtn'));
+      patchText(agyCliResetLabelEl, t('settings.account.agyCli.resetBtn'));
+      syncAgyCliCard(telemetryStore.getState().telemetry);
       patchText(tabOAuthLabel, t('settings.account.tabOAuth'));
       patchText(tabJsonLabel, t('settings.account.tabJson'));
       patchText(oauthNoticeTextEl, t('settings.account.oauthNotice'));
@@ -1935,8 +2278,16 @@ export const AccountManagerSection = defineComponent({
         settings: st.telemetry?.settings,
         autoSwitch: st.telemetry?.autoSwitch,
       }),
-      () => {
-        if (!destroyed) renderAccountList({ preserveGridIfBusy: true });
+      (slice) => {
+        if (destroyed) return;
+        const nextRefreshMins = normalizeAccountQuotaRefreshMinutes(
+          slice?.settings?.accountQuotaRefreshMinutes
+        );
+        if (nextRefreshMins !== draftAutoRefreshMinutes) {
+          draftAutoRefreshMinutes = nextRefreshMins;
+          autoRefreshSelect.setProps({ modelValue: String(draftAutoRefreshMinutes) });
+        }
+        renderAccountList({ preserveGridIfBusy: true });
       }
     );
 
@@ -1951,6 +2302,7 @@ export const AccountManagerSection = defineComponent({
       if (feedbackTimer) clearTimeout(feedbackTimer);
       if (copyFlashTimer) clearTimeout(copyFlashTimer);
       unsubTelemetry();
+      autoRefreshSelect.destroy();
       quotaTrendCard.destroy();
       if (oauthState.sessionId && oauthState.status === 'pending') {
         void dispatchAccountApiUpdate({ action: 'oauthCancel', sessionId: oauthState.sessionId }, 3000).catch(() => {});
@@ -1961,7 +2313,10 @@ export const AccountManagerSection = defineComponent({
       el: rootEl,
       refs: {
         onShow,
-        load: () => loadAccounts({ autoFetchMissing: true }),
+        load: () => {
+          if (!agyCliDetectedOnce) void handleDetectAgyCli({ interactive: false });
+          return loadAccounts({ autoFetchMissing: true });
+        },
         preload: () => (accountLoaded ? Promise.resolve() : loadAccounts({ autoFetchMissing: false })),
         renderAccount: () => renderAccountList({ preserveGridIfBusy: true }),
         loadAccounts,

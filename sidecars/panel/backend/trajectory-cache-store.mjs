@@ -590,6 +590,11 @@ export function createTrajectoryCacheStore({
       ensureLoaded();
       const lower = String(cascadeId || '').toLowerCase();
       const prevCanon = lower ? byLower.get(lower) : undefined;
+      const prevEntry =
+        (prevCanon && Object.prototype.hasOwnProperty.call(cacheObj, prevCanon)
+          ? cacheObj[prevCanon]
+          : null) ||
+        (Object.prototype.hasOwnProperty.call(cacheObj, cascadeId) ? cacheObj[cascadeId] : null);
       if (
         prevCanon &&
         prevCanon !== cascadeId &&
@@ -600,7 +605,12 @@ export function createTrajectoryCacheStore({
       if (entry && typeof entry === 'object') {
         const isStillCold = Boolean(entry.steps?._isColdSlimSteps === true);
         tcsDefineHiddenProp(entry, '_coldSteps', isStillCold);
-        tcsAttachEntryStepFlags(entry, entry._stepFlags || null);
+        const preservedFlags =
+          entry._stepFlags ||
+          (isStillCold && prevEntry && prevEntry.steps === entry.steps
+            ? prevEntry._stepFlags || null
+            : null);
+        tcsAttachEntryStepFlags(entry, preservedFlags);
         if (useSqlite && lower) {
           dirtyRemovals.delete(lower);
           dirtyUpserts.add(lower);

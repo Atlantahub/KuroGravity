@@ -1513,3 +1513,36 @@
   font-size: var(--fs-md);
   color: var(--text-secondary);
 }
+
+/* Phase 3: Safety Audit Summary Matrix Card */
+.cons-safety-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 8px;
+}
+
+.cons-safety-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: color-mix(in srgb, var(--surface-elevated) 70%, transparent);
+  min-width: 0;
+}
+
+.cons-safety-k {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  line-height: 1.25;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.cons-safety-v {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--text-primary);
+}

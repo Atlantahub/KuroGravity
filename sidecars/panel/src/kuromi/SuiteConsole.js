@@ -28,6 +28,21 @@ import { uiStore } from '../store/uiStore.js';
 import { AccountManagerSection } from '../views/settings/AccountManagerSection.js';
 import { SettingsOtherTab } from '../views/settings/SettingsOtherTab.js';
 import { SettingsStructureTab } from '../views/settings/SettingsStructureTab.js';
+import {
+  CURRENCY_META,
+  DISPLAY_CURRENCIES,
+  normalizeDisplayCurrency,
+} from '../../shared/settings-normalization.mjs';
+
+function getKsDisplayCurrencyOptions() {
+  return [
+    { value: 'auto', label: t('settings.gen.currencyAuto') },
+    ...DISPLAY_CURRENCIES.filter((code) => code !== 'auto' && CURRENCY_META[code]).map((code) => {
+      const m = CURRENCY_META[code];
+      return { value: code, label: `${m.code} (${m.symbol})` };
+    }),
+  ];
+}
 function formatKsSyncTime(tsMs, updatedAt) {
   if (Number(tsMs) > 0) {
     const d = new Date(Number(tsMs));
@@ -355,6 +370,8 @@ const KuromiSuiteGeneralView = defineComponent({
     );
     let draftInnerFlameEnabled =
       typeof window !== 'undefined' ? window.__KUROMI_INNER_FLAME_ENABLED__ !== false : true;
+    let draftComposerSnowEnabled =
+      typeof window !== 'undefined' ? window.__KUROMI_COMPOSER_SNOW_ENABLED__ === true : false;
     let draftI18nEnabled =
       typeof window !== 'undefined' ? window.__KUROMI_I18N_ENABLED__ !== false : true;
     const initEffortCfg =
@@ -388,6 +405,7 @@ const KuromiSuiteGeneralView = defineComponent({
           patch.runningEffectIntensity !== undefined ||
           patch.runningEffectRange !== undefined ||
           patch.innerFlameEnabled !== undefined ||
+          patch.composerSnowEnabled !== undefined ||
           patch.i18nEnabled !== undefined ||
           patch.performanceMode !== undefined ||
           patch.effortSliderEnabled !== undefined ||
@@ -504,6 +522,19 @@ const KuromiSuiteGeneralView = defineComponent({
         void submitSuiteConfigPatch({ innerFlameEnabled: next }, () => {
           draftInnerFlameEnabled = prev;
           innerFlameSwitch.setChecked(prev);
+        });
+      },
+    });
+
+    const composerSnowSwitch = createToggleSwitch({
+      checked: draftComposerSnowEnabled,
+      ariaLabel: t('settings.suite.composerSnowLabel'),
+      onToggle: (next) => {
+        const prev = !next;
+        draftComposerSnowEnabled = next;
+        void submitSuiteConfigPatch({ composerSnowEnabled: next }, () => {
+          draftComposerSnowEnabled = prev;
+          composerSnowSwitch.setChecked(prev);
         });
       },
     });
@@ -632,6 +663,11 @@ const KuromiSuiteGeneralView = defineComponent({
       desc: t('settings.suite.innerFlameDesc'),
       controlEl: innerFlameSwitch.el,
     });
+    const rowComposerSnow = createSettingRow({
+      title: t('settings.suite.composerSnowLabel'),
+      desc: t('settings.suite.composerSnowDesc'),
+      controlEl: composerSnowSwitch.el,
+    });
     const rowI18n = createSettingRow({
       title: t('settings.suite.i18nLabel'),
       desc: t('settings.suite.i18nDesc'),
@@ -652,6 +688,7 @@ const KuromiSuiteGeneralView = defineComponent({
         rowRunningEffectIntensity.el,
         rowRunningEffectRange.el,
         rowInnerFlame.el,
+        rowComposerSnow.el,
         rowI18n.el,
         rowPerformanceMode.el,
       ]),
@@ -1295,6 +1332,7 @@ const KuromiSuiteGeneralView = defineComponent({
       patchAttr(rowRunningEffectIntensity.el, 'hidden', !showEffectParams);
       patchAttr(rowRunningEffectRange.el, 'hidden', !showEffectParams);
       patchAttr(rowInnerFlame.el, 'hidden', !draftThemeEnabled);
+      patchAttr(rowComposerSnow.el, 'hidden', !draftThemeEnabled);
       patchAttr(rowModelSelectorPos.el, 'hidden', !draftEffortEnabled);
       patchAttr(rowEffortStyle.el, 'hidden', !draftEffortEnabled);
       patchAttr(rowEffortInkFade.el, 'hidden', !draftEffortEnabled);
@@ -1332,6 +1370,32 @@ const KuromiSuiteGeneralView = defineComponent({
       [syncBtnText]
     );
 
+    let draftDisplayCurrency = 'auto';
+    let latestFxRates = null;
+
+    const currencySelect = CustomSelect({
+      ariaLabel: t('settings.gen.currencyLabel'),
+      modelValue: draftDisplayCurrency,
+      options: getKsDisplayCurrencyOptions(),
+      onUpdateModelValue: async (val) => {
+        draftDisplayCurrency = normalizeDisplayCurrency(val);
+        currencySelect.setProps({ modelValue: draftDisplayCurrency });
+        notifyFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch({ displayCurrency: draftDisplayCurrency });
+          notifyFeedback(t('settings.saved'), 1500);
+        } catch {
+          notifyFeedback(t('settings.saveFailed'), 2500);
+        }
+      },
+    });
+
+    const rowCurrency = createSettingRow({
+      title: t('settings.gen.currencyLabel'),
+      desc: t('settings.gen.fxFallback'),
+      controlEl: currencySelect.el,
+    });
+
     const rowPricing = createSettingRow({
       title: t('settings.gen.pricingLabel'),
       desc: t('quota.loading'),
@@ -1344,7 +1408,7 @@ const KuromiSuiteGeneralView = defineComponent({
     });
     const pricingSection = h('section', { className: 'ks-section' }, [
       secPricingTitle,
-      h('div', { className: 'ks-group' }, [rowPricing.el]),
+      h('div', { className: 'ks-group' }, [rowCurrency.el, rowPricing.el]),
     ]);
 
     const rootEl = h('div', { className: 'ks-stack' }, [
@@ -1391,6 +1455,7 @@ const KuromiSuiteGeneralView = defineComponent({
       draftRunningEffectIntensity = normalizeRunningEffectIntensityClient(cfg.runningEffectIntensity);
       draftRunningEffectRange = normalizeRunningEffectRangeClient(cfg.runningEffectRange);
       draftInnerFlameEnabled = cfg.innerFlameEnabled !== false;
+      draftComposerSnowEnabled = cfg.composerSnowEnabled === true;
       draftI18nEnabled = cfg.i18nEnabled !== false;
       draftEffortEnabled = cfg.effortSliderEnabled !== false;
       draftEffortStyle = normalizeEffortSliderStyleClient(cfg.effortSliderStyle);
@@ -1406,6 +1471,7 @@ const KuromiSuiteGeneralView = defineComponent({
         window.__KUROMI_RUNNING_EFFECT_INTENSITY__ = draftRunningEffectIntensity;
         window.__KUROMI_RUNNING_EFFECT_RANGE__ = draftRunningEffectRange;
         window.__KUROMI_INNER_FLAME_ENABLED__ = draftInnerFlameEnabled;
+        window.__KUROMI_COMPOSER_SNOW_ENABLED__ = draftComposerSnowEnabled;
         window.__KUROMI_I18N_ENABLED__ = draftI18nEnabled;
         window.__KUROMI_PERFORMANCE_MODE__ = draftPerformanceMode;
         window.__KUROMI_EFFORT_ENABLED__ = draftEffortEnabled;
@@ -1438,6 +1504,7 @@ const KuromiSuiteGeneralView = defineComponent({
       intensitySliderCtrl.setValue(draftRunningEffectIntensity);
       rangeSliderCtrl.setValue(draftRunningEffectRange);
       innerFlameSwitch.setChecked(draftInnerFlameEnabled);
+      composerSnowSwitch.setChecked(draftComposerSnowEnabled);
       renderI18nButtons();
       renderPerfModeButtons();
       effortEnabledSwitch.setChecked(draftEffortEnabled);
@@ -1470,12 +1537,33 @@ const KuromiSuiteGeneralView = defineComponent({
       draftComposerQuotaBarStyle = normalizeClientComposerQuotaBarStyle(
         settings.composerQuotaBarStyle
       );
+      draftDisplayCurrency = normalizeDisplayCurrency(settings.displayCurrency);
+      currencySelect.setProps({
+        ariaLabel: t('settings.gen.currencyLabel'),
+        modelValue: draftDisplayCurrency,
+        options: getKsDisplayCurrencyOptions(),
+      });
       renderComposerQuotaButtons();
       if (!suiteLoadedOnce) {
         suiteLoadedOnce = true;
         void loadSuiteStatus();
       }
       syncNativeAppearance();
+    }
+
+    function renderFxStatus(fxRates) {
+      if (fxRates && typeof fxRates === 'object') {
+        latestFxRates = fxRates;
+      }
+      const fx = latestFxRates;
+      if (fx && fx.source === 'live' && Number(fx.updatedAtMs) > 0) {
+        const d = new Date(Number(fx.updatedAtMs));
+        const pad = (n) => String(n).padStart(2, '0');
+        const ts = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        rowCurrency.setDesc(t('settings.gen.fxLive', { time: ts }));
+      } else {
+        rowCurrency.setDesc(t('settings.gen.fxFallback'));
+      }
     }
 
     function renderCloudStatus(cs) {
@@ -1512,6 +1600,9 @@ const KuromiSuiteGeneralView = defineComponent({
       rowInnerFlame.setTitle(t('settings.suite.innerFlameLabel'));
       rowInnerFlame.setDesc(t('settings.suite.innerFlameDesc'));
       innerFlameSwitch.setAriaLabel(t('settings.suite.innerFlameLabel'));
+      rowComposerSnow.setTitle(t('settings.suite.composerSnowLabel'));
+      rowComposerSnow.setDesc(t('settings.suite.composerSnowDesc'));
+      composerSnowSwitch.setAriaLabel(t('settings.suite.composerSnowLabel'));
       rowI18n.setTitle(t('settings.suite.i18nLabel'));
       rowI18n.setDesc(t('settings.suite.i18nDesc'));
       patchAttr(i18nSegEl, 'aria-label', t('settings.suite.i18nLabel'));
@@ -1614,6 +1705,13 @@ const KuromiSuiteGeneralView = defineComponent({
       }
       renderComposerQuotaButtons();
       patchText(secPricingTitle, t('settings.gen.updateTitle'));
+      rowCurrency.setTitle(t('settings.gen.currencyLabel'));
+      currencySelect.setProps({
+        ariaLabel: t('settings.gen.currencyLabel'),
+        modelValue: draftDisplayCurrency,
+        options: getKsDisplayCurrencyOptions(),
+      });
+      renderFxStatus(latestFxRates);
       if (!syncBtn.hasAttribute('disabled')) patchText(syncBtnText, t('settings.gen.syncBtn'));
       if (latestCloudStatus) {
         renderCloudStatus(latestCloudStatus);
@@ -1689,6 +1787,7 @@ const KuromiSuiteGeneralView = defineComponent({
       effortStyleSelect.destroy();
       fontSelect.destroy();
       fontSizeSelect.destroy();
+      currencySelect.destroy();
       if (bridgeUnsub) {
         bridgeUnsub();
         bridgeUnsub = null;
@@ -1700,6 +1799,7 @@ const KuromiSuiteGeneralView = defineComponent({
       refs: {
         pricingSection,
         renderSettings,
+        renderFxStatus,
         renderCloudStatus,
         applySuiteStatus,
         loadSuiteStatus,
@@ -2170,6 +2270,7 @@ export const KuromiSuiteConsole = defineComponent({
         if (settings) generalView.refs.renderSettings(settings);
       } else if (activeTab === 'structure') {
         if (settings) {
+          generalView.refs.renderSettings(settings);
           structureTab.refs.renderSettings(
             settings,
             telemetry?.windowBridge,
@@ -2186,6 +2287,7 @@ export const KuromiSuiteConsole = defineComponent({
           );
         }
         if (telemetry?.cloudStatus) generalView.refs.renderCloudStatus(telemetry.cloudStatus);
+        if (telemetry?.fxRates) generalView.refs.renderFxStatus?.(telemetry.fxRates);
       } else if (activeTab === 'account') {
         accountTab.refs.onShow?.();
       }

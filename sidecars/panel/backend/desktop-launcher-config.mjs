@@ -398,12 +398,57 @@ export function buildSanitizedDesktopRelaunchEnv(baseEnv = process.env) {
  * }} [options]
  * @returns {{ found: boolean, kind: 'desktop'|'ide'|'', executablePath: string, appBundlePath: string }}
  */
+function extractLauncherPathLeaf(rawPath) {
+  const clean = String(rawPath || '')
+    .trim()
+    .replace(/[\\/]+$/, '');
+  if (!clean) return '';
+  const parts = clean.split(/[\\/]/);
+  return parts[parts.length - 1] || '';
+}
+
+function classifyHostProductFromHintPath(rawPath, platform) {
+  const clean = String(rawPath || '').trim();
+  if (!clean) return '';
+  const norm = clean.replace(/\\/g, '/');
+  if (/(?:^|\/)antigravity[\s_-]*ide(?:\.exe|\.appimage|\.app)?(?:\/|$)/i.test(norm)) {
+    return 'ide';
+  }
+  if (platform === 'win32') {
+    const leaf = extractLauncherPathLeaf(norm).toLowerCase();
+    if (leaf === 'antigravity ide.exe') return 'ide';
+    if (leaf === 'antigravity.exe') return 'desktop';
+  }
+  if (/(?:^|\/)antigravity(?:[\s_-]+desktop)?(?:\.exe|\.app)?(?:\/|$)/i.test(norm)) {
+    return 'desktop';
+  }
+  return '';
+}
+
+function classifyHostProductFromDataDir(rawDir) {
+  const clean = String(rawDir || '').trim();
+  if (!clean) return '';
+  const norm = clean.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!norm) return '';
+  if (/(?:^|\/)(?:antigravity[\s_-]*ide|\.antigravity-ide)(?:\/|$)/i.test(norm)) {
+    return 'ide';
+  }
+  if (/(?:^|\/)antigravity(?:[\s_-]+desktop)?(?:\/|$)/i.test(norm)) {
+    return 'desktop';
+  }
+  return '';
+}
+
 export function resolveDesktopHostExecutable({
   env = process.env,
   platform = process.platform,
   homeDir = homedir(),
   existsFn = existsSync,
+  preferredProduct = 'auto',
+  envHintsOnly = false,
 } = {}) {
+  const pref = String(preferredProduct || 'auto').trim().toLowerCase();
+  const allowsKind = (kind) => pref === 'auto' || pref === kind;
   const safeExists = (p) => {
     try {
       return Boolean(p && existsFn(p));
@@ -416,16 +461,18 @@ export function resolveDesktopHostExecutable({
     const appImagePath = String(env?.APPIMAGE || '').trim();
     if (appImagePath && safeExists(appImagePath)) {
       const leaf = basename(appImagePath);
-      if (isLinuxAntigravityDesktopLeaf(leaf)) {
+      if (isLinuxAntigravityDesktopLeaf(leaf) && allowsKind('desktop')) {
         return { found: true, kind: 'desktop', executablePath: appImagePath, appBundlePath: '' };
       }
     }
   }
 
+  const procExecPath = env === process.env && typeof process !== 'undefined' ? String(process.execPath || '').trim() : '';
   const hintPaths = [
     String(env?.USAGE_MONITOR_HOST_EXE || '').trim(),
     String(env?.ANTIGRAVITY_AGENTAPI_EXE || '').trim(),
     String(env?.CHROME_DEVTOOLS_MCP_JS || '').trim(),
+    ...(procExecPath && /antigravity/i.test(procExecPath) ? [procExecPath] : []),
   ].filter(Boolean);
 
   for (const rawHint of hintPaths) {
@@ -438,31 +485,37 @@ export function resolveDesktopHostExecutable({
             ? rawHint
             : '';
       if (bundleCand && safeExists(bundleCand)) {
-        const isIde = /antigravity\s*ide\.app$/i.test(bundleCand);
-        const macBin = join(
-          bundleCand,
-          'Contents',
-          'MacOS',
-          isIde ? 'Antigravity IDE' : 'Antigravity'
-        );
-        return {
-          found: true,
-          kind: isIde ? 'ide' : 'desktop',
-          executablePath: safeExists(macBin) ? macBin : bundleCand,
-          appBundlePath: bundleCand,
-        };
+        const isIde = /antigravity[\s_-]*ide\.app$/i.test(bundleCand);
+        const kind = isIde ? 'ide' : 'desktop';
+        if (allowsKind(kind)) {
+          const macBin = join(
+            bundleCand,
+            'Contents',
+            'MacOS',
+            isIde ? 'Antigravity IDE' : 'Antigravity'
+          );
+          return {
+            found: true,
+            kind,
+            executablePath: safeExists(macBin) ? macBin : bundleCand,
+            appBundlePath: bundleCand,
+          };
+        }
       }
     }
 
     if (platform === 'win32' && /\.exe$/i.test(rawHint) && !/language_server/i.test(rawHint)) {
       if (safeExists(rawHint)) {
-        const isIde = /antigravity\s*ide\.exe$/i.test(rawHint);
-        return {
-          found: true,
-          kind: isIde ? 'ide' : 'desktop',
-          executablePath: rawHint,
-          appBundlePath: '',
-        };
+        const isIde = /antigravity[\s_-]*ide\.exe$/i.test(rawHint);
+        const kind = isIde ? 'ide' : 'desktop';
+        if (allowsKind(kind)) {
+          return {
+            found: true,
+            kind,
+            executablePath: rawHint,
+            appBundlePath: '',
+          };
+        }
       }
     }
 
@@ -473,17 +526,17 @@ export function resolveDesktopHostExecutable({
         const installRoot = dirname(cur);
         if (platform === 'win32') {
           const desktopExe = join(installRoot, 'Antigravity.exe');
-          if (safeExists(desktopExe)) {
+          if (allowsKind('desktop') && safeExists(desktopExe)) {
             return { found: true, kind: 'desktop', executablePath: desktopExe, appBundlePath: '' };
           }
           const ideExe = join(installRoot, 'Antigravity IDE.exe');
-          if (safeExists(ideExe)) {
+          if (allowsKind('ide') && safeExists(ideExe)) {
             return { found: true, kind: 'ide', executablePath: ideExe, appBundlePath: '' };
           }
         } else if (platform === 'linux') {
           for (const binName of ['antigravity', 'Antigravity']) {
             const linuxExe = join(installRoot, binName);
-            if (safeExists(linuxExe) && !installRoot.startsWith('/tmp/.mount_')) {
+            if (allowsKind('desktop') && safeExists(linuxExe) && !installRoot.startsWith('/tmp/.mount_')) {
               return { found: true, kind: 'desktop', executablePath: linuxExe, appBundlePath: '' };
             }
           }
@@ -493,35 +546,70 @@ export function resolveDesktopHostExecutable({
     }
   }
 
+  if (envHintsOnly) {
+    return { found: false, kind: '', executablePath: '', appBundlePath: '' };
+  }
+
   if (platform === 'win32') {
     const localAppData = env?.LOCALAPPDATA || join(homeDir, 'AppData', 'Local');
     const programFiles = env?.ProgramFiles || 'C:\\Program Files';
     const programFilesX86 = String(env?.['ProgramFiles(x86)'] || '').trim();
-    const winCandidates = [
+    const winDesktopCandidates = [
       join(localAppData, 'Programs', 'Antigravity', 'Antigravity.exe'),
       join(programFiles, 'Antigravity', 'Antigravity.exe'),
       ...(programFilesX86 ? [join(programFilesX86, 'Antigravity', 'Antigravity.exe')] : []),
       join(localAppData, 'Antigravity', 'Antigravity.exe'),
     ];
-    for (const cand of winCandidates) {
-      if (safeExists(cand)) {
-        return { found: true, kind: 'desktop', executablePath: cand, appBundlePath: '' };
+    const winIdeCandidates = [
+      join(localAppData, 'Programs', 'Antigravity IDE', 'Antigravity IDE.exe'),
+      join(programFiles, 'Antigravity IDE', 'Antigravity IDE.exe'),
+      ...(programFilesX86 ? [join(programFilesX86, 'Antigravity IDE', 'Antigravity IDE.exe')] : []),
+    ];
+    const groups =
+      pref === 'ide'
+        ? [{ kind: 'ide', list: winIdeCandidates }]
+        : pref === 'desktop'
+          ? [{ kind: 'desktop', list: winDesktopCandidates }]
+          : [
+              { kind: 'desktop', list: winDesktopCandidates },
+              { kind: 'ide', list: winIdeCandidates },
+            ];
+    for (const grp of groups) {
+      for (const cand of grp.list) {
+        if (safeExists(cand)) {
+          return { found: true, kind: grp.kind, executablePath: cand, appBundlePath: '' };
+        }
       }
     }
   } else if (platform === 'darwin') {
-    const macBundles = [
+    const macDesktopBundles = [
       join(homeDir, 'Applications', 'Antigravity.app'),
       '/Applications/Antigravity.app',
     ];
-    for (const bundlePath of macBundles) {
-      if (safeExists(bundlePath)) {
-        const macBin = join(bundlePath, 'Contents', 'MacOS', 'Antigravity');
-        return {
-          found: true,
-          kind: 'desktop',
-          executablePath: safeExists(macBin) ? macBin : bundlePath,
-          appBundlePath: bundlePath,
-        };
+    const macIdeBundles = [
+      join(homeDir, 'Applications', 'Antigravity IDE.app'),
+      '/Applications/Antigravity IDE.app',
+    ];
+    const groups =
+      pref === 'ide'
+        ? [{ kind: 'ide', bin: 'Antigravity IDE', list: macIdeBundles }]
+        : pref === 'desktop'
+          ? [{ kind: 'desktop', bin: 'Antigravity', list: macDesktopBundles }]
+          : [
+              { kind: 'desktop', bin: 'Antigravity', list: macDesktopBundles },
+              { kind: 'ide', bin: 'Antigravity IDE', list: macIdeBundles },
+            ];
+    for (const grp of groups) {
+      for (const bundlePath of grp.list) {
+        if (safeExists(bundlePath)) {
+          const macBin = join(bundlePath, 'Contents', 'MacOS', grp.bin);
+          return {
+            found: true,
+            kind: grp.kind,
+            executablePath: safeExists(macBin) ? macBin : bundlePath,
+            appBundlePath: bundlePath,
+          };
+        }
       }
     }
   } else {
@@ -535,14 +623,58 @@ export function resolveDesktopHostExecutable({
       '/usr/local/bin/antigravity',
       join(homeDir, '.local', 'bin', 'antigravity'),
     ];
-    for (const cand of linuxCandidates) {
-      if (safeExists(cand)) {
-        return { found: true, kind: 'desktop', executablePath: cand, appBundlePath: '' };
+    if (allowsKind('desktop')) {
+      for (const cand of linuxCandidates) {
+        if (safeExists(cand)) {
+          return { found: true, kind: 'desktop', executablePath: cand, appBundlePath: '' };
+        }
       }
     }
   }
 
   return { found: false, kind: '', executablePath: '', appBundlePath: '' };
+}
+
+export function detectCurrentHostProduct({
+  env = process.env,
+  platform = process.platform,
+  homeDir = homedir(),
+  existsFn = existsSync,
+} = {}) {
+  const execHint = resolveDesktopHostExecutable({
+    env,
+    platform,
+    homeDir,
+    existsFn,
+    preferredProduct: 'auto',
+    envHintsOnly: true,
+  });
+  if (execHint?.found && (execHint.kind === 'desktop' || execHint.kind === 'ide')) {
+    return execHint.kind;
+  }
+  const procExecHint =
+    env === process.env && typeof process !== 'undefined' ? String(process.execPath || '').trim() : '';
+  const pathHints = [
+    ...(platform === 'linux' ? [String(env?.APPIMAGE || '').trim()] : []),
+    String(env?.USAGE_MONITOR_HOST_EXE || '').trim(),
+    String(env?.ANTIGRAVITY_AGENTAPI_EXE || '').trim(),
+    String(env?.CHROME_DEVTOOLS_MCP_JS || '').trim(),
+    procExecHint,
+  ].filter(Boolean);
+  for (const hint of pathHints) {
+    const kind = classifyHostProductFromHintPath(hint, platform);
+    if (kind) return kind;
+  }
+  const dataDirHints = [
+    String(env?.ANTIGRAVITY_EXECUTABLE_DATA_DIR || '').trim(),
+    String(env?.ANTIGRAVITY_USER_DATA_DIR || '').trim(),
+    String(env?.ANTIGRAVITY_APP_DATA_DIR || '').trim(),
+  ].filter(Boolean);
+  for (const dirHint of dataDirHints) {
+    const kind = classifyHostProductFromDataDir(dirHint);
+    if (kind) return kind;
+  }
+  return '';
 }
 
 async function runLauncherExecFile(file, args, options = {}) {
@@ -1582,6 +1714,7 @@ export async function triggerDesktopHostRelaunch({
   env = process.env,
   platform = process.platform,
   homeDir = homedir(),
+  preferredProduct = 'auto',
   stalePortFiles = [],
   readOnlyShortcutPaths = [],
   execFileFn = null,
@@ -1595,7 +1728,22 @@ export async function triggerDesktopHostRelaunch({
     return { ok: false, status: 403, error: 'Disabled in test sandbox' };
   }
 
-  let hostInfo = resolveDesktopHostExecutable({ env, platform, homeDir, existsFn });
+  const rawPref = String(preferredProduct || 'auto').trim().toLowerCase();
+  const normPref =
+    rawPref === 'ide' || rawPref === 'desktop'
+      ? rawPref
+      : detectCurrentHostProduct({ env, platform, homeDir, existsFn }) || 'auto';
+
+  let hostInfo = resolveDesktopHostExecutable({
+    env,
+    platform,
+    homeDir,
+    existsFn,
+    preferredProduct: normPref,
+  });
+  if (!hostInfo.found && normPref !== 'auto') {
+    hostInfo = resolveDesktopHostExecutable({ env, platform, homeDir, existsFn, preferredProduct: 'auto' });
+  }
   if (!hostInfo.found) {
     hostInfo = await discoverRunningHostExecutable({ platform, env, execFileFn });
   }

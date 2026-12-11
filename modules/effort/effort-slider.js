@@ -997,18 +997,6 @@
     return out.join('\n');
   }
 
-  function svgUri(svg) {
-    return 'url("data:image/svg+xml;utf8,' + encodeURIComponent(svg) + '")';
-  }
-
-  var BRAND_ICONS = {
-    gemini: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3b82f6"/><stop offset="52%" stop-color="#8b5cf6"/><stop offset="100%" stop-color="#ec4899"/></linearGradient></defs><path fill="url(#g)" d="M12 1.5C12 7.8 16.2 12 22.5 12C16.2 12 12 16.2 12 22.5C12 16.2 7.8 12 1.5 12C7.8 12 12 7.8 12 1.5Z"/></svg>'),
-    orchestrator: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="o" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#7c3aed"/><stop offset="55%" stop-color="#c084fc"/><stop offset="100%" stop-color="#f472b6"/></linearGradient></defs><path fill="url(#o)" d="M10.2 4.2C10.2 9.1 13.5 12.4 18.4 12.4C13.5 12.4 10.2 15.7 10.2 20.6C10.2 15.7 6.9 12.4 2 12.4C6.9 12.4 10.2 9.1 10.2 4.2Z"/><path fill="#f472b6" d="M18.8 2C18.8 4.4 20.4 6 22.8 6C20.4 6 18.8 7.6 18.8 10C18.8 7.6 17.2 6 14.8 6C17.2 6 18.8 4.4 18.8 2Z"/></svg>'),
-    claude: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#d97757" d="M14.6 12a2.6 2.6 0 1 0 -5.2 0a2.6 2.6 0 1 0 5.2 0ZM12.99 10.47L15.19 2.11A1.06 1.06 0 0 0 13.11 1.67L11.72 10.2ZM13.58 11.15L18.46 6.45A0.94 0.94 0 0 0 17.08 5.17L12.74 10.36ZM13.82 12.05L21.85 9.71A1.04 1.04 0 0 0 21.17 7.74L13.4 10.84ZM13.55 12.93L21.23 14.81A1 1 0 0 0 21.61 12.85L13.79 11.72ZM12.86 13.61L19.05 19.52A1.05 1.05 0 0 0 20.42 17.93L13.71 12.62ZM12.01 13.8L13.8 20.12A0.94 0.94 0 0 0 15.58 19.5L13.1 13.42ZM11.01 13.53L8.81 21.89A1.06 1.06 0 0 0 10.89 22.33L12.28 13.8ZM10.42 12.85L5.47 17.62A0.94 0.94 0 0 0 6.85 18.9L11.26 13.64ZM10.18 11.95L2.24 14.26A1.04 1.04 0 0 0 2.92 16.23L10.6 13.16ZM10.45 11.07L2.77 9.19A1 1 0 0 0 2.39 11.15L10.21 12.28ZM11.14 10.39L5.03 4.55A1.05 1.05 0 0 0 3.65 6.13L10.29 11.38ZM11.99 10.2L10.17 3.79A0.94 0.94 0 0 0 8.39 4.4L10.9 10.58Z"/></svg>'),
-    openai: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#10a37f" d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>'),
-    other: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2" stroke-linejoin="round"><path d="M12 3l7.5 4.3v9.4L12 21l-7.5-4.3V7.3z"/><path d="M12 12l7.5-4.7M12 12v9M12 12L4.5 7.3"/></svg>'),
-  };
-
   var CSS = [
     '@keyframes kes-rise { 0%{transform:translateY(32%) scale(0.95);opacity:0} 70%{transform:translateY(-5%) scale(1.02);opacity:1} 100%{transform:translateY(0) scale(1);opacity:1} }',
     '@keyframes kes-shake { 0%{translate:0 0} 20%{translate:2.5px 0} 40%{translate:-2px 0} 60%{translate:1.5px 0} 80%{translate:-0.8px 0} 100%{translate:0 0} }',
@@ -1024,12 +1012,6 @@
     '.agy-composer-footer[data-kes-footer-swap="1"] [data-kes-footer-model="1"] { order: 3 !important; margin-left: auto !important; margin-right: 2px !important; flex-shrink: 1 !important; min-width: 0 !important; }',
     '.agy-composer-footer[data-kes-footer-swap="1"] [data-kes-footer-perm-hidden="1"] { display: none !important; }',
     '.agy-composer-footer[data-kes-footer-swap="1"] [data-kes-footer-actions="1"] { order: 4 !important; flex-shrink: 0 !important; }',
-    '.kes-panel-enhanced [role="menuitem"][data-kes-brand] > span:first-child::before { content:""; display:inline-block; width:16px; height:16px; flex-shrink:0; background-repeat:no-repeat; background-position:center; background-size:contain; }',
-    '.kes-panel-enhanced [role="menuitem"][data-kes-brand="gemini"] > span:first-child::before { background-image:' + BRAND_ICONS.gemini + '; }',
-    '.kes-panel-enhanced [role="menuitem"][data-kes-brand="orchestrator"] > span:first-child::before { background-image:' + BRAND_ICONS.orchestrator + '; }',
-    '.kes-panel-enhanced [role="menuitem"][data-kes-brand="claude"] > span:first-child::before { background-image:' + BRAND_ICONS.claude + '; }',
-    '.kes-panel-enhanced [role="menuitem"][data-kes-brand="openai"] > span:first-child::before { background-image:' + BRAND_ICONS.openai + '; }',
-    '.kes-panel-enhanced [role="menuitem"][data-kes-brand="other"] > span:first-child::before { background-image:' + BRAND_ICONS.other + '; }',
     '.kes-section, .kes-section *, .kes-perm-section, .kes-perm-section *, .kes-settings-panel, .kes-settings-panel * { box-sizing:border-box; user-select:none !important; -webkit-user-select:none !important; outline:none !important; }',
     '.kes-section { position:relative; display:flex; flex-direction:column; flex-shrink:0; width:100%; padding:3px 2px 3px; }',
     '.kes-section.kes-has-divider { border-top:1px solid var(--kes-divider, rgba(168,85,247,0.14)); margin-top:2px; padding-top:5px; }',
@@ -1373,10 +1355,119 @@
     return found;
   }
 
+  function isModelIconNode(el) {
+    if (!el || typeof el !== 'object') return false;
+    var tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+    if (tag === 'IMG' || tag === 'SVG') return true;
+    if (typeof el.hasAttribute === 'function' && el.hasAttribute('data-icon')) return true;
+    if (typeof el.getAttribute === 'function') {
+      var dataIcon = el.getAttribute('data-icon');
+      if (dataIcon !== null && dataIcon !== undefined) return true;
+      if (el.getAttribute('data-testid') === 'model-selector-icon') return true;
+      if (el.getAttribute('aria-hidden') === 'true' && !(el.textContent || '').trim()) return true;
+    }
+    return false;
+  }
+
+  function hasClassToken(el, token) {
+    if (!el || !token) return false;
+    if (el.classList && typeof el.classList.contains === 'function') {
+      return el.classList.contains(token);
+    }
+    var cls = typeof el.className === 'string' ? el.className : '';
+    if (!cls) return false;
+    return (' ' + cls + ' ').indexOf(' ' + token + ' ') !== -1;
+  }
+
+  function findOrchestratorPickerEffortSpan(row, modelBase) {
+    if (!row) return null;
+    var base = (typeof modelBase === 'string' && modelBase)
+      ? modelBase.trim()
+      : (row.getAttribute ? (row.getAttribute('data-model-base') || '').trim() : '');
+
+    var leftWrap = row.firstElementChild;
+    var scope = (
+      leftWrap &&
+      leftWrap.tagName === 'SPAN' &&
+      !isModelIconNode(leftWrap) &&
+      leftWrap.children &&
+      leftWrap.children.length > 0
+    )
+      ? leftWrap
+      : row;
+
+    function markAndReturn(el) {
+      if (
+        el &&
+        typeof el.setAttribute === 'function' &&
+        (!el.getAttribute || el.getAttribute('data-kes-part') !== 'orch-picker-effort')
+      ) {
+        el.setAttribute('data-kes-part', 'orch-picker-effort');
+      }
+      return el;
+    }
+
+    if (typeof scope.querySelector === 'function') {
+      var tagged = scope.querySelector('[data-kes-part="orch-picker-effort"]');
+      if (tagged && tagged.tagName === 'SPAN' && !isModelIconNode(tagged)) {
+        return tagged;
+      }
+    }
+
+    var textSpans = [];
+    var children = scope.children || [];
+    for (var i = 0; i < children.length; i += 1) {
+      var child = children[i];
+      if (!child || child.tagName !== 'SPAN') continue;
+      if (isModelIconNode(child)) continue;
+      textSpans.push(child);
+    }
+
+    for (var j = 0; j < textSpans.length; j += 1) {
+      var sp = textSpans[j];
+      if (!hasClassToken(sp, 'opacity-70')) continue;
+      var spText = (sp.textContent || '').trim();
+      if (base && spText === base) continue;
+      return markAndReturn(sp);
+    }
+
+    if (typeof scope.querySelector === 'function') {
+      var opSpan = scope.querySelector('.opacity-70');
+      if (opSpan && opSpan.tagName === 'SPAN' && !isModelIconNode(opSpan)) {
+        var opText = (opSpan.textContent || '').trim();
+        if (!base || opText !== base) {
+          return markAndReturn(opSpan);
+        }
+      }
+    }
+
+    if (textSpans.length >= 2) {
+      var nameIdx = -1;
+      if (base) {
+        for (var k = 0; k < textSpans.length; k += 1) {
+          if ((textSpans[k].textContent || '').trim() === base) {
+            nameIdx = k;
+            break;
+          }
+        }
+      }
+      if (nameIdx === -1) nameIdx = 0;
+      var nextCandidate = textSpans[nameIdx + 1];
+      if (nextCandidate) {
+        var nextText = (nextCandidate.textContent || '').trim();
+        if (!base || nextText !== base) {
+          return markAndReturn(nextCandidate);
+        }
+      }
+    }
+    return null;
+  }
+
   function resolvePlannerObj(ctx) {
     var list = ctx.orchestratorPlanners || [];
     var pickModel = ctx.orchestratorPick && ctx.orchestratorPick.model;
-    if (pickModel !== undefined && pickModel !== null) {
+    var isServerDefault = pickModel === 'default' || pickModel === 0;
+    if (!isServerDefault && pickModel !== undefined && pickModel !== null) {
       if (typeof pickModel === 'object') return pickModel;
       for (var i = 0; i < list.length; i++) {
         var o = list[i];
@@ -1549,7 +1640,13 @@
     for (var i = 0; i < triggers.length; i++) {
       var tr = triggers[i];
       var spans = tr.querySelectorAll('span');
-      var target = spans.length > 0 ? spans[spans.length - 1] : tr;
+      var target = tr;
+      for (var si = spans.length - 1; si >= 0; si--) {
+        if (!isModelIconNode(spans[si]) && (spans[si].textContent || '').trim()) {
+          target = spans[si];
+          break;
+        }
+      }
       if (!settings.tintTrigger) {
         clearTriggerTint(target);
         continue;
@@ -1776,42 +1873,6 @@
         if (panel.isConnected) mountIntoPanel(panel);
       }, 20);
     }, true);
-  }
-
-  function detectModelBrand(itemEl) {
-    if (!itemEl || (itemEl.closest && itemEl.closest('[data-kes-root="1"]'))) return '';
-    if (!itemEl.firstElementChild) return '';
-    var txt = (itemEl.textContent || '').trim();
-    if (!txt) return '';
-    if (/view usage|查看用量|manage models|管理模型/i.test(txt) && !itemEl.querySelector('[data-testid="model-selector-effort-group"]')) {
-      return '';
-    }
-    if (itemEl.querySelector('[data-testid="model-selector-orchestrator"]') || /^\s*orchestrator\b/i.test(txt)) {
-      return 'orchestrator';
-    }
-    if (/\bclaude\b/i.test(txt)) return 'claude';
-    if (/\b(gpt|openai|codex|o[134])\b/i.test(txt)) return 'openai';
-    if (/\bgemini\b/i.test(txt)) return 'gemini';
-    if (itemEl.querySelector('[data-testid="model-selector-effort-group"], [data-testid*="model-selector"]')) {
-      return 'other';
-    }
-    return '';
-  }
-
-  function syncRowBrandLogos(panel) {
-    if (!panel) return;
-    var items = panel.querySelectorAll('[role="menuitem"]');
-    for (var i = 0; i < items.length; i++) {
-      var item = items[i];
-      var brand = detectModelBrand(item);
-      if (brand) {
-        if (item.getAttribute('data-kes-brand') !== brand) {
-          item.setAttribute('data-kes-brand', brand);
-        }
-      } else if (item.hasAttribute('data-kes-brand')) {
-        item.removeAttribute('data-kes-brand');
-      }
-    }
   }
 
   function isUsageMenuItem(el) {
@@ -2267,7 +2328,7 @@
 
     panel.classList.add('kes-panel-enhanced');
     bindPanelRowClicks(panel);
-    syncRowBrandLogos(panel);
+    panel.querySelectorAll('[data-kes-brand]').forEach(function (el) { el.removeAttribute('data-kes-brand'); });
     var existing = panel.querySelector('.kes-section');
 
     if (existing && activeState && activeState.section === existing) {
@@ -2837,10 +2898,7 @@
     syncComposerFooterSwap();
     updateTriggerTint();
     var panel = document.querySelector('[data-testid="model-selector-panel"]');
-    var hasAnyPopupMenu = Boolean(
-      (panel && panel.isConnected) ||
-        document.querySelector('[role="menu"], [data-testid="model-selector-effort-option"], [data-testid="orchestrator-picker-effort"]')
-    );
+    var hasAnyPopupMenu = Boolean(panel && panel.isConnected);
     syncMenuStyleActive(hasAnyPopupMenu);
     if (panel && panel.isConnected) {
       syncHiddenUsageRow(panel);
@@ -3299,6 +3357,9 @@
     version: VERSION,
     getSettings: function () { return Object.assign({}, settings); },
     applyConfig: applyExternalConfig,
+    isModelIconNode: isModelIconNode,
+    findOrchestratorPickerEffortSpan: findOrchestratorPickerEffortSpan,
+    resolvePlannerObj: resolvePlannerObj,
     openSettings: function () {
       var panel = document.querySelector('[data-testid="model-selector-panel"]');
       openSettingsPanel(panel ? panel.getBoundingClientRect() : null, null, false);

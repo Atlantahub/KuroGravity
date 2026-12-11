@@ -6,6 +6,7 @@
 import { defineComponent } from '../../core/component.js';
 import { h, isEventInside, patchAttr, patchClasses, patchText } from '../../core/domPatch.js';
 import { createSvgIcon } from '../../icons/SvgIcon.js';
+import { CustomScrollbar, getLastScrollbarDragEndMs } from './CustomScrollbar.js';
 
 export const ActionMenu = defineComponent({
   name: 'ActionMenu',
@@ -35,11 +36,20 @@ export const ActionMenu = defineComponent({
       [createSvgIcon('more-vertical', { size: 13 })]
     );
 
-    const menuEl = h('div', {
-      className: `action-menu-popover${align === 'left' ? ' align-left' : ' align-right'}`,
-      role: 'menu',
-      hidden: true,
+    const menuListEl = h('div', { className: 'action-menu-list' });
+    const menuScrollbar = CustomScrollbar({
+      contentEl: menuListEl,
+      className: 'action-menu-scroll',
     });
+    const menuEl = h(
+      'div',
+      {
+        className: `action-menu-popover${align === 'left' ? ' align-left' : ' align-right'}`,
+        role: 'menu',
+        hidden: true,
+      },
+      [menuScrollbar.el]
+    );
 
     const rootEl = h(
       'div',
@@ -53,7 +63,7 @@ export const ActionMenu = defineComponent({
 
     function rebuildItems(items) {
       currentItems = Array.isArray(items) ? items.slice() : [];
-      menuEl.textContent = '';
+      menuListEl.textContent = '';
       itemBtns = currentItems.map((item) => {
         const iconNode = item.icon ? createSvgIcon(item.icon, { size: 12 }) : null;
         const labelNode = h('span', { className: 'action-menu-item-label', text: item.label || '' });
@@ -76,9 +86,10 @@ export const ActionMenu = defineComponent({
           },
           iconNode ? [iconNode, labelNode] : [labelNode]
         );
-        menuEl.appendChild(btn);
+        menuListEl.appendChild(btn);
         return { key: item.key, btn, labelNode };
       });
+      menuScrollbar.refresh?.();
     }
 
     function open() {
@@ -87,6 +98,7 @@ export const ActionMenu = defineComponent({
       patchClasses(rootEl, { 'is-open': true });
       patchAttr(triggerBtn, 'aria-expanded', 'true');
       patchAttr(menuEl, 'hidden', false);
+      menuScrollbar.refresh?.();
     }
 
     function close() {
@@ -99,6 +111,7 @@ export const ActionMenu = defineComponent({
 
     function onDocPointerDown(e) {
       if (!isOpen) return;
+      if (Date.now() - getLastScrollbarDragEndMs() < 160) return;
       if (isEventInside(e, rootEl)) return;
       close();
     }
@@ -121,6 +134,7 @@ export const ActionMenu = defineComponent({
     }
 
     onCleanup(() => {
+      menuScrollbar.destroy();
       if (typeof document !== 'undefined') {
         document.removeEventListener?.('pointerdown', onDocPointerDown, true);
         document.removeEventListener?.('click', onDocPointerDown, true);

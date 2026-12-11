@@ -1077,6 +1077,8 @@ export const StepTableWidget = defineComponent({
         cellCtx,
         railActive,
         showAgentBadge,
+        showStepSafetyBadge,
+        currencyKey,
         showStepTurnRail,
         useRootTurn,
         isVirtualized,
@@ -1242,8 +1244,9 @@ export const StepTableWidget = defineComponent({
             : '';
           const stripeSig = isVirtualized ? (item.isStripeEven ? 'E' : 'O') : 'N';
           const anomalySig = st.anomalySig || '';
+          const safetySig = showStepSafetyBadge && (st.safetyReview || st.anomaly?.primaryKind === 'safety') ? 'S' : '';
           const compactSig = isCompactionStepItem(st) ? 'C' : '';
-          return `${locale}:${colOrderSig}:${stripeSig}:${badgeSig}:${anomalySig}:${compactSig}:${railActive}:${item.hasTurn}:${item.hasUp}:${item.hasDown}:${item.isStart}:${item.isLatest}:${item.prompt}:${parts}`;
+          return `${locale}:${currencyKey}:${colOrderSig}:${stripeSig}:${badgeSig}:${anomalySig}:${safetySig}:${compactSig}:${railActive}:${item.hasTurn}:${item.hasUp}:${item.hasDown}:${item.isStart}:${item.isLatest}:${item.prompt}:${parts}`;
         },
         createRow: (item) => {
           if (item.isSizer) {
@@ -1489,6 +1492,38 @@ export const StepTableWidget = defineComponent({
             refs.agentBadgeEl.onclick = null;
           }
 
+          const hasSafetyStep = Boolean(
+            showStepSafetyBadge &&
+              firstTd &&
+              (st?.safetyReview || st?.anomaly?.primaryKind === 'safety')
+          );
+          if (hasSafetyStep && !refs.safetyBadgeEl) {
+            refs.safetyBadgeEl = h('span', {
+              className: 'step-safety-badge',
+              text: t('steps.safetyBadge'),
+            });
+          }
+          if (firstTd && refs.safetyBadgeEl) {
+            const afterAgent =
+              refs.agentBadgeEl && refs.agentBadgeEl.parentNode === firstTd
+                ? refs.agentBadgeEl.nextSibling
+                : refs.railEl && refs.railEl.parentNode === firstTd
+                  ? refs.railEl.nextSibling
+                  : firstTd.firstChild;
+            if (refs.safetyBadgeEl.parentNode !== firstTd || afterAgent !== refs.safetyBadgeEl) {
+              firstTd.insertBefore(refs.safetyBadgeEl, afterAgent);
+            }
+            patchAttr(refs.safetyBadgeEl, 'hidden', !hasSafetyStep);
+            if (hasSafetyStep) {
+              patchText(refs.safetyBadgeEl, t('steps.safetyBadge'));
+              const safetyReason =
+                (typeof st.safetyReview === 'object' && st.safetyReview?.reason) ||
+                st.anomaly?.summary ||
+                t('cons.safetyTitle');
+              patchAttr(refs.safetyBadgeEl, 'title', safetyReason);
+            }
+          }
+
           const hasStepAnomaly = Boolean(st?.anomaly && Number(st.anomaly.count) > 0);
           const isAnomalyDanger = Boolean(hasStepAnomaly && st.anomaly.severity === 'danger');
           const isAnomalyWarn = Boolean(hasStepAnomaly && !isAnomalyDanger);
@@ -1673,6 +1708,8 @@ export const StepTableWidget = defineComponent({
         showStepTurnRail = false,
         showStepAgentBadge = true,
         showStepSpeedColor = false,
+        showStepSafetyBadge = false,
+        currencyKey = '',
         stepTokenComboFormat = undefined,
         displaySettings = {},
         allConversationSteps = null,
@@ -1746,8 +1783,8 @@ export const StepTableWidget = defineComponent({
       const isCustomSorted = Boolean(normSortKey && normSortDir);
       const effectiveTurnRail = Boolean(showStepTurnRail && !isCustomSorted);
       const renderOptions = JSON.stringify([
-        cascadeId, locale, colOrderSig, effectiveScopes, hasSubagents, isMergedMultiAgents,
-        effectiveTurnRail, showStepAgentBadge, showStepSpeedColor, normTokenFmt,
+        cascadeId, locale, currencyKey, colOrderSig, effectiveScopes, hasSubagents, isMergedMultiAgents,
+        effectiveTurnRail, showStepAgentBadge, showStepSpeedColor, showStepSafetyBadge, normTokenFmt,
         displaySettings.modelDisplayMode, displaySettings.showUpstreamModel,
         displaySettings.orchestratorIdMode, normSortKey, normSortDir,
       ]);
@@ -1839,6 +1876,8 @@ export const StepTableWidget = defineComponent({
         cellCtx,
         railActive,
         showAgentBadge,
+        showStepSafetyBadge: Boolean(showStepSafetyBadge),
+        currencyKey: String(currencyKey || ''),
         showStepTurnRail: effectiveTurnRail,
         useRootTurn,
         isVirtualized,

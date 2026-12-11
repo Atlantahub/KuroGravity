@@ -48,6 +48,7 @@
     clampRunningNum(window.__KUROMI_RUNNING_EFFECT_RANGE__, 140, 360, 220)
   );
   const INNER_FLAME_ENABLED = window.__KUROMI_INNER_FLAME_ENABLED__ !== false;
+  const COMPOSER_SNOW_ENABLED = window.__KUROMI_COMPOSER_SNOW_ENABLED__ === true;
   const VALID_PERF_MODES = new Set(['off', 'balanced', 'eco']);
   let PERFORMANCE_MODE = VALID_PERF_MODES.has(window.__KUROMI_PERFORMANCE_MODE__)
     ? window.__KUROMI_PERFORMANCE_MODE__
@@ -60,17 +61,25 @@
   const OUTER_FLAME_CANVAS_ID = 'agy-kuromi-outer-flame-canvas';
   const OUTER_PARTICLE_CANVAS_ID = 'agy-kuromi-outer-particle-canvas';
   const OUTER_VOICE_CANVAS_ID = 'agy-kuromi-voice-glow-canvas';
+  const COMPOSER_SNOW_CANVAS_ID = 'agy-kuromi-composer-snow-canvas';
+  const COMPOSER_SNOWCAP_ID = 'agy-kuromi-composer-snowcap';
+  const COMPOSER_FROST_ID = 'agy-kuromi-composer-frost';
   const APPLE_RIM_ID = 'agy-kuromi-apple-rim';
   const VOICE_RING_ID = 'agy-kuromi-voice-ring';
   const CLAUDE_GLIDE_PILL_ID = 'agy-claude-glide-pill';
   const LIGHT_OVERLAY = { color: '#ead9fa', symbolColor: '#581c87' };
   const DARK_OVERLAY = { color: '#13111a', symbolColor: '#e6e1f2' };
+  const LIGHT_HEADER_OVERLAY = { color: '#f6f0fd', symbolColor: '#581c87' };
+  const DARK_HEADER_OVERLAY = { color: '#15121d', symbolColor: '#e6e1f2' };
   const CLAUDE_LIGHT_OVERLAY = { color: '#e4dbca', symbolColor: '#201a14' };
   const CLAUDE_DARK_OVERLAY = { color: '#10100f', symbolColor: '#f2efe9' };
+  const CLAUDE_LIGHT_HEADER_OVERLAY = { color: '#eee7da', symbolColor: '#201a14' };
+  const CLAUDE_DARK_HEADER_OVERLAY = { color: '#141413', symbolColor: '#f2efe9' };
   const DEFAULT_LIGHT_OVERLAY = { color: '#f4f4f6', symbolColor: '#383A42' };
   const DEFAULT_DARK_OVERLAY = { color: '#131313', symbolColor: '#FAFAFA' };
 
   let lastAppliedMode = null;
+  let lastAppliedBackdropKey = null;
   let themeObserver = null;
   let domEnhanceObserver = null;
   let domEnhanceRaf = 0;
@@ -129,6 +138,33 @@
     cardHy: 0,
     cardRadius: 18,
   };
+  const COMPOSER_SNOWCAP_HEIGHT = 20;
+  let composerSnowCanvas = null;
+  let composerSnowCtx = null;
+  let composerSnowcapEl = null;
+  let composerSnowcapCanvas = null;
+  let composerSnowcapCtx = null;
+  let composerSnowMelting = false;
+  let composerSnowLevel = 0.92;
+  let lastDrawnSnowCapKey = '';
+  let composerSnowFlakes = [];
+  let composerSnowRaf = 0;
+  let composerSnowLastTs = 0;
+  let composerSnowLastDrawTs = 0;
+  let composerSnowDesired = false;
+  let lastComposerSnowGeom = '';
+  let composerSnowGeom = {
+    left: 0,
+    top: 0,
+    width: 720,
+    height: 210,
+    capLeft: 0,
+    capTop: 0,
+    capWidth: 720,
+    capRadius: 12,
+    quotaStartU: -1,
+    quotaEndU: -1,
+  };
 
   function isLightTheme() {
     try {
@@ -150,12 +186,49 @@
     }
   }
 
-  function applyTitleBarOverlay(options) {
+  function resolveTopRightTitleBarInfo() {
+    try {
+      const vw = window.innerWidth || document.documentElement?.clientWidth || 1200;
+      // 优先检测贴顶的右侧主画布顶栏 / 侧栏顶条（Antigravity 2.38+ 单行一体化顶栏布局，即使存在底层 title-menu-bar 也以顶层画布顶栏为准）
+      let best = null;
+      const headerCandidates = document.querySelectorAll(
+        '[data-side-panel-strip], [data-main-content-header]'
+      );
+      for (const el of headerCandidates) {
+        if (!el || el.getAttribute?.('data-has-browser-hole') === 'true') continue;
+        const r = el.getBoundingClientRect?.();
+        if (!r || r.width < 40 || r.height < 24 || r.height > 64 || r.top > 8) continue;
+        if (r.right < vw - 220) continue;
+        if (!best || r.right > best.right || (r.right === best.right && r.height > best.height)) {
+          best = { kind: 'content-header', el, height: Math.round(r.height), right: r.right };
+        }
+      }
+      if (best) {
+        return { kind: best.kind, el: best.el, height: best.height };
+      }
+      const menuBar = document.querySelector('[data-testid="title-menu-bar"]');
+      if (menuBar && menuBar.getAttribute?.('data-has-browser-hole') !== 'true') {
+        const mr = menuBar.getBoundingClientRect?.();
+        if (mr && mr.width > 0 && mr.height >= 24 && mr.height <= 64 && mr.top <= 8 && mr.right >= vw - 48) {
+          return { kind: 'menu-bar', el: menuBar, height: Math.round(mr.height) };
+        }
+      }
+      const fallbackTb = document.querySelector('[class*="@container/titlebar"]');
+      if (fallbackTb && fallbackTb.getAttribute?.('data-has-browser-hole') !== 'true') {
+        const fr = fallbackTb.getBoundingClientRect?.();
+        if (fr && fr.width >= 40 && fr.height >= 24 && fr.height <= 64 && fr.top <= 8 && fr.right >= vw - 220) {
+          return { kind: 'content-header', el: fallbackTb, height: Math.round(fr.height) };
+        }
+      }
+    } catch {}
+    return { kind: 'menu-bar', el: null, height: 0 };
+  }
+
+  function applyTitleBarOverlay(options, rawHeightOverride = 0) {
     try {
       const api = window.electronNative;
       if (api && typeof api.setTitleBarOverlay === 'function') {
-        const bar = document.querySelector('[data-testid="title-menu-bar"]');
-        const rawH = bar ? Math.round(bar.getBoundingClientRect().height) : 0;
+        const rawH = rawHeightOverride > 0 ? rawHeightOverride : resolveTopRightTitleBarInfo().height;
         const height = rawH >= 29 && rawH <= 64 ? rawH - 1 : rawH >= 24 && rawH <= 64 ? rawH : undefined;
         void api.setTitleBarOverlay(height ? { ...options, height } : { ...options });
       }
@@ -173,43 +246,54 @@
 
   function syncTitleBarOverlay(force = false) {
     const light = isLightTheme();
-    const mode = `${THEME_PRESET}:${light ? 'light' : 'dark'}`;
+    const barInfo = resolveTopRightTitleBarInfo();
+    const isContentHeader = barInfo.kind === 'content-header';
+    const mode = `${THEME_PRESET}:${light ? 'light' : 'dark'}:${barInfo.kind}:${barInfo.height}`;
     if (!force && lastAppliedMode === mode) {
       return;
     }
     lastAppliedMode = mode;
+    const backdropKey = `${THEME_PRESET}:${light ? 'light' : 'dark'}`;
+    const needBackdropSync = force || lastAppliedBackdropKey !== backdropKey;
+    lastAppliedBackdropKey = backdropKey;
+
     if (THEME_PRESET === 'claude') {
-      if (light) {
+      const overlayOpts = light
+        ? isContentHeader
+          ? CLAUDE_LIGHT_HEADER_OVERLAY
+          : CLAUDE_LIGHT_OVERLAY
+        : isContentHeader
+          ? CLAUDE_DARK_HEADER_OVERLAY
+          : CLAUDE_DARK_OVERLAY;
+      if (needBackdropSync) {
         void (async () => {
-          await applyBackdropMode('restore-light');
-          if (isLightTheme()) {
-            applyTitleBarOverlay(CLAUDE_LIGHT_OVERLAY);
+          await applyBackdropMode(light ? 'restore-light' : 'dark-opaque');
+          if (isLightTheme() === light) {
+            applyTitleBarOverlay(overlayOpts, barInfo.height);
           }
         })();
       } else {
-        void (async () => {
-          await applyBackdropMode('dark-opaque');
-          if (!isLightTheme()) {
-            applyTitleBarOverlay(CLAUDE_DARK_OVERLAY);
-          }
-        })();
+        applyTitleBarOverlay(overlayOpts, barInfo.height);
       }
       return;
     }
-    if (light) {
+
+    const overlayOpts = light
+      ? isContentHeader
+        ? LIGHT_HEADER_OVERLAY
+        : LIGHT_OVERLAY
+      : isContentHeader
+        ? DARK_HEADER_OVERLAY
+        : DARK_OVERLAY;
+    if (needBackdropSync) {
       void (async () => {
-        await applyBackdropMode('light-translucent');
-        if (isLightTheme()) {
-          applyTitleBarOverlay(LIGHT_OVERLAY);
+        await applyBackdropMode(light ? 'light-translucent' : 'dark-translucent');
+        if (isLightTheme() === light) {
+          applyTitleBarOverlay(overlayOpts, barInfo.height);
         }
       })();
     } else {
-      void (async () => {
-        await applyBackdropMode('dark-translucent');
-        if (!isLightTheme()) {
-          applyTitleBarOverlay(DARK_OVERLAY);
-        }
-      })();
+      applyTitleBarOverlay(overlayOpts, barInfo.height);
     }
   }
 
@@ -808,6 +892,475 @@
     return rim;
   }
 
+  function isReducedMotionPreferred() {
+    try {
+      return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function getSnowEndTaper(u) {
+    const endMargin = 0.048;
+    if (u < endMargin) {
+      return Math.pow(Math.max(0, Math.sin((u / endMargin) * Math.PI * 0.5)), 0.78);
+    }
+    if (u > 1 - endMargin) {
+      return Math.pow(Math.max(0, Math.sin(((1 - u) / endMargin) * Math.PI * 0.5)), 0.78);
+    }
+    return 1;
+  }
+
+  function sampleSnowDriftHeight(u, phaseOffset) {
+    // Wind-sculpted asymmetric snow drifts: lower left under quota bar, taller wind-blown crest on open right
+    const t = u + phaseOffset;
+    const wave =
+      0.54 +
+      0.16 * Math.sin(t * Math.PI * 3.1 + 0.4) +
+      0.14 * Math.sin(t * Math.PI * 6.7 + 1.9) +
+      0.11 * Math.cos(t * Math.PI * 11.4 + 0.7) +
+      0.07 * Math.sin(t * Math.PI * 18.8 + 2.6) +
+      0.04 * Math.cos(t * Math.PI * 29.3 + 1.1);
+    const x = Math.max(0, Math.min(1, (u - 0.38) / 0.52));
+    const slope = 0.76 + 0.44 * (x * x * (3 - 2 * x));
+    return Math.max(0.28, Math.min(1.08, wave * slope)) * getSnowEndTaper(u);
+  }
+
+  function renderComposerSnowcap(level, widthCss, isLight, melting) {
+    if (!composerSnowcapCanvas || !composerSnowcapCtx) return;
+    const w = Math.max(80, Math.round(widthCss || composerSnowGeom.capWidth || 720));
+    const h = COMPOSER_SNOWCAP_HEIGHT;
+    const dpr = Math.min(2, typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (composerSnowcapCanvas.width !== targetW || composerSnowcapCanvas.height !== targetH) {
+      composerSnowcapCanvas.width = targetW;
+      composerSnowcapCanvas.height = targetH;
+    }
+
+    const ctx = composerSnowcapCtx;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const clamped = Math.max(0, Math.min(1, level));
+    if (composerSnowcapEl) {
+      composerSnowcapEl.dataset.snowLevel = clamped.toFixed(2);
+    }
+    if (clamped <= 0.004) {
+      ctx.restore();
+      return;
+    }
+
+    const baseY = h - 0.8;
+    const qStart = typeof composerSnowGeom.quotaStartU === 'number' ? composerSnowGeom.quotaStartU : -1;
+    const qEnd = typeof composerSnowGeom.quotaEndU === 'number' ? composerSnowGeom.quotaEndU : -1;
+    const smoothstep01 = (v) => {
+      const t = Math.max(0, Math.min(1, v));
+      return t * t * (3 - 2 * t);
+    };
+
+    const steps = Math.max(110, Math.min(240, Math.round(w / 4)));
+    const frontPts = [];
+    const backPts = [];
+    const maxH = 13.8;
+    const backMaxH = 15.2;
+
+    for (let i = 0; i <= steps; i += 1) {
+      const u = i / steps;
+      const x = u * w;
+      const edgeFactor = Math.abs(u * 2 - 1);
+      // Thermal melt: center melts earlier under composer activity; edges linger slightly longer
+      const localLevel = Math.max(
+        0,
+        Math.min(1, clamped * 1.28 - (1 - edgeFactor) * 0.28 * (1 - clamped))
+      );
+      const localScale = Math.pow(localLevel, 0.86);
+
+      let upFactor = 1;
+      if (qStart >= 0 && qEnd > qStart) {
+        const fadeW = 0.05;
+        const inLeft = u >= qStart ? 1 : smoothstep01((u - (qStart - fadeW)) / fadeW);
+        const inRight = u <= qEnd ? 1 : smoothstep01((qEnd + fadeW - u) / fadeW);
+        const blend = Math.min(inLeft, inRight);
+        // Keep upward crest tucked below top quota bar text, while open areas rise richly
+        upFactor = 1 - 0.62 * blend;
+      }
+
+      const frontAmp = sampleSnowDriftHeight(u, 0) * maxH * upFactor * localScale;
+      const backAmp = sampleSnowDriftHeight(u, 0.085) * backMaxH * upFactor * localScale;
+
+      frontPts.push({ x, y: baseY - frontAmp });
+      backPts.push({ x, y: baseY - backAmp });
+    }
+
+    const traceTopToFlatBase = (pts) => {
+      ctx.beginPath();
+      ctx.moveTo(0, baseY);
+      ctx.lineTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) {
+        const prev = pts[i - 1];
+        const curr = pts[i];
+        ctx.quadraticCurveTo(prev.x, prev.y, (prev.x + curr.x) * 0.5, (prev.y + curr.y) * 0.5);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last.x, last.y);
+      ctx.lineTo(w, baseY);
+      ctx.closePath();
+    };
+
+    // 1. Subtle atmospheric snow mist halo along wind-sculpted crest
+    ctx.save();
+    ctx.filter = 'blur(2.6px)';
+    traceTopToFlatBase(backPts);
+    ctx.fillStyle = isLight
+      ? `rgba(180, 206, 236, ${(0.22 * Math.min(1, clamped * 1.3)).toFixed(3)})`
+      : `rgba(218, 236, 255, ${(0.24 * Math.min(1, clamped * 1.3)).toFixed(3)})`;
+    ctx.fill();
+    ctx.restore();
+
+    // 2. Soft cool-blue powder bank behind main ridge for volumetric depth
+    ctx.save();
+    ctx.filter = 'blur(0.75px)';
+    const backGrad = ctx.createLinearGradient(0, baseY - backMaxH, 0, baseY);
+    if (isLight) {
+      backGrad.addColorStop(0, `rgba(235, 244, 254, ${(0.82 * Math.min(1, clamped * 1.3)).toFixed(3)})`);
+      backGrad.addColorStop(0.7, `rgba(186, 208, 232, ${(0.60 * Math.min(1, clamped * 1.3)).toFixed(3)})`);
+      backGrad.addColorStop(1, `rgba(142, 170, 204, ${(0.44 * Math.min(1, clamped * 1.3)).toFixed(3)})`);
+    } else {
+      backGrad.addColorStop(0, `rgba(232, 242, 252, ${(0.76 * Math.min(1, clamped * 1.3)).toFixed(3)})`);
+      backGrad.addColorStop(0.7, `rgba(192, 212, 234, ${(0.56 * Math.min(1, clamped * 1.3)).toFixed(3)})`);
+      backGrad.addColorStop(1, `rgba(152, 178, 208, ${(0.38 * Math.min(1, clamped * 1.3)).toFixed(3)})`);
+    }
+    traceTopToFlatBase(backPts);
+    ctx.fillStyle = backGrad;
+    ctx.fill();
+    ctx.restore();
+
+    // 3. Main official-style snow ridge sitting cleanly flush along outer border
+    ctx.save();
+    ctx.filter = 'blur(0.45px)';
+    ctx.shadowColor = isLight ? 'rgba(71, 108, 158, 0.34)' : 'rgba(10, 18, 36, 0.42)';
+    ctx.shadowBlur = 3;
+    ctx.shadowOffsetY = 1;
+
+    const frontGrad = ctx.createLinearGradient(0, baseY - maxH, 0, baseY);
+    if (isLight) {
+      frontGrad.addColorStop(0, 'rgba(255, 255, 255, 0.99)');
+      frontGrad.addColorStop(0.44, 'rgba(235, 242, 251, 0.95)');
+      frontGrad.addColorStop(0.80, 'rgba(188, 208, 230, 0.88)');
+      frontGrad.addColorStop(1, 'rgba(138, 166, 198, 0.78)');
+    } else {
+      frontGrad.addColorStop(0, 'rgba(255, 255, 255, 0.97)');
+      frontGrad.addColorStop(0.44, 'rgba(235, 242, 251, 0.92)');
+      frontGrad.addColorStop(0.80, 'rgba(196, 212, 230, 0.84)');
+      frontGrad.addColorStop(1, 'rgba(152, 174, 200, 0.66)');
+    }
+    traceTopToFlatBase(frontPts);
+    ctx.fillStyle = frontGrad;
+    ctx.fill();
+    ctx.restore();
+
+    // 4. Crisp top snow ridge highlight (fades smoothly during melt)
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 0.95;
+    ctx.strokeStyle = isLight
+      ? `rgba(255, 255, 255, ${(0.95 * Math.min(1, clamped * 1.35)).toFixed(3)})`
+      : `rgba(255, 255, 255, ${(0.88 * Math.min(1, clamped * 1.35)).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(frontPts[0].x, frontPts[0].y);
+    for (let i = 1; i < frontPts.length; i += 1) {
+      const prev = frontPts[i - 1];
+      const curr = frontPts[i];
+      ctx.quadraticCurveTo(prev.x, prev.y, (prev.x + curr.x) * 0.5, (prev.y + curr.y) * 0.5);
+    }
+    ctx.stroke();
+
+    // 5. Subtle icy meltwater sheen along outer border seam while melting mid-way
+    if (melting && clamped > 0.08 && clamped < 0.92) {
+      const meltAlpha = 0.24 * Math.sin(((clamped - 0.08) / 0.84) * Math.PI);
+      const sheenGrad = ctx.createLinearGradient(0, 0, w, 0);
+      sheenGrad.addColorStop(0, 'rgba(205, 236, 255, 0)');
+      sheenGrad.addColorStop(0.5, `rgba(225, 245, 255, ${meltAlpha.toFixed(3)})`);
+      sheenGrad.addColorStop(1, 'rgba(205, 236, 255, 0)');
+      ctx.strokeStyle = sheenGrad;
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(10, baseY - 0.2);
+      ctx.lineTo(w - 10, baseY - 0.2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function ensureComposerSnowcap() {
+    const body = document.body;
+    if (!body) return null;
+    let cap = composerSnowcapEl || document.getElementById(COMPOSER_SNOWCAP_ID);
+    if (!cap) {
+      cap = document.createElement('div');
+      cap.id = COMPOSER_SNOWCAP_ID;
+      cap.setAttribute('aria-hidden', 'true');
+    }
+    let canvas = cap.querySelector?.('canvas.kuromi-snowcap-canvas');
+    if (!canvas) {
+      cap.innerHTML = '';
+      canvas = document.createElement('canvas');
+      canvas.className = 'kuromi-snowcap-canvas';
+      cap.appendChild(canvas);
+    }
+    if (!cap.parentElement) {
+      body.appendChild(cap);
+    }
+    composerSnowcapEl = cap;
+    composerSnowcapCanvas = canvas;
+    if (!composerSnowcapCtx) {
+      try {
+        composerSnowcapCtx = canvas.getContext?.('2d') || null;
+      } catch {
+        composerSnowcapCtx = null;
+      }
+    }
+    return cap;
+  }
+
+  function ensureComposerSnowCanvas() {
+    const body = document.body;
+    if (!body) return null;
+    let canvas = composerSnowCanvas || document.getElementById(COMPOSER_SNOW_CANVAS_ID);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.id = COMPOSER_SNOW_CANVAS_ID;
+      canvas.setAttribute('aria-hidden', 'true');
+    }
+    if (!canvas.parentElement) {
+      body.appendChild(canvas);
+    }
+    composerSnowCanvas = canvas;
+    if (!composerSnowCtx) {
+      try {
+        composerSnowCtx = canvas.getContext?.('2d') || null;
+      } catch {
+        composerSnowCtx = null;
+      }
+    }
+    return canvas;
+  }
+
+  function spawnComposerSnowFlake(w, h, randomY) {
+    const isCrystal = Math.random() < 0.16;
+    const radius = isCrystal ? 1.4 + Math.random() * 0.8 : 0.65 + Math.random() * 0.8;
+    const speedY = isCrystal ? 15 + Math.random() * 12 : 12 + Math.random() * 14;
+    return {
+      x: Math.random() * w,
+      y: randomY ? Math.random() * h : -8 - Math.random() * 24,
+      vy: speedY,
+      vx: (Math.random() - 0.5) * 3.5,
+      radius,
+      isCrystal,
+      swayAmp: 4 + Math.random() * 8,
+      swayFreq: 0.6 + Math.random() * 1.0,
+      phase: Math.random() * Math.PI * 2,
+      spin: Math.random() * Math.PI * 2,
+      spinSpeed: (Math.random() - 0.5) * 0.7,
+      opacity: 0.24 + Math.random() * 0.28,
+    };
+  }
+
+  function seedComposerSnowFlakes() {
+    composerSnowFlakes.length = 0;
+    const w = composerSnowCanvas?.width || composerSnowGeom.width || 720;
+    const h = composerSnowCanvas?.height || composerSnowGeom.height || 210;
+    const count = 16;
+    for (let i = 0; i < count; i += 1) {
+      composerSnowFlakes.push(spawnComposerSnowFlake(w, h, true));
+    }
+  }
+
+  function resizeComposerSnowCanvas() {
+    if (!composerSnowCanvas) return;
+    const w = Math.max(220, Math.round(composerSnowGeom.width));
+    const h = Math.max(80, Math.round(composerSnowGeom.height));
+    if (composerSnowCanvas.width !== w || composerSnowCanvas.height !== h) {
+      composerSnowCanvas.width = w;
+      composerSnowCanvas.height = h;
+      seedComposerSnowFlakes();
+    }
+  }
+
+  function drawCrystallineSnowflake(ctx, x, y, r, angle, alpha, isLight) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    if (isLight) {
+      ctx.strokeStyle = `rgba(96, 134, 184, ${Math.min(0.55, alpha * 0.55)})`;
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      for (let k = 0; k < 3; k += 1) {
+        const a = (k * Math.PI) / 3;
+        const dx = Math.cos(a) * r;
+        const dy = Math.sin(a) * r;
+        ctx.beginPath();
+        ctx.moveTo(-dx, -dy);
+        ctx.lineTo(dx, dy);
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(0.98, alpha)})`;
+    ctx.lineWidth = Math.max(0.85, r * 0.24);
+    ctx.lineCap = 'round';
+    for (let k = 0; k < 6; k += 1) {
+      const a = (k * Math.PI) / 3;
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(cos * r, sin * r);
+      const bx = cos * r * 0.58;
+      const by = sin * r * 0.58;
+      const branchLen = r * 0.36;
+      const a1 = a + 0.55;
+      const a2 = a - 0.55;
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + Math.cos(a1) * branchLen, by + Math.sin(a1) * branchLen);
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + Math.cos(a2) * branchLen, by + Math.sin(a2) * branchLen);
+      ctx.stroke();
+    }
+    ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, alpha * 1.05)})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(0.7, r * 0.22), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function renderComposerSnow(dt, timeSec) {
+    if (!composerSnowCanvas || !composerSnowCtx) return;
+    const ctx = composerSnowCtx;
+    const w = composerSnowCanvas.width;
+    const h = composerSnowCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+    if (!composerSnowDesired) return;
+
+    if (composerSnowFlakes.length === 0) {
+      seedComposerSnowFlakes();
+    }
+    const isLight = isLightTheme();
+    if (dt > 0) {
+      if (composerSnowMelting) {
+        composerSnowLevel = Math.max(0, composerSnowLevel - dt / 5.5);
+      } else {
+        composerSnowLevel = Math.min(1, composerSnowLevel + dt / 18);
+      }
+    }
+
+    const capW = Math.max(80, Math.round(composerSnowGeom.capWidth || 720));
+    const qS = typeof composerSnowGeom.quotaStartU === 'number' ? composerSnowGeom.quotaStartU.toFixed(2) : '-1';
+    const qE = typeof composerSnowGeom.quotaEndU === 'number' ? composerSnowGeom.quotaEndU.toFixed(2) : '-1';
+    const snowCapKey = `${Math.round(composerSnowLevel * 200)}|${capW}|${isLight ? 1 : 0}|${composerSnowMelting ? 1 : 0}|${qS}|${qE}`;
+    if (snowCapKey !== lastDrawnSnowCapKey) {
+      lastDrawnSnowCapKey = snowCapKey;
+      renderComposerSnowcap(composerSnowLevel, capW, isLight, composerSnowMelting);
+    }
+
+    const fadeStartY = Math.max(20, h - 24);
+    const flakeScale = composerSnowMelting ? 0.55 : 1;
+
+    for (let i = 0; i < composerSnowFlakes.length; i += 1) {
+      const f = composerSnowFlakes[i];
+      if (dt > 0) {
+        f.y += f.vy * dt;
+        f.x += f.vx * dt;
+        f.spin += f.spinSpeed * dt;
+      }
+      if (f.y > h + 6) {
+        composerSnowFlakes[i] = spawnComposerSnowFlake(w, h, false);
+        continue;
+      }
+      if (f.x < -16) f.x = w + 12;
+      else if (f.x > w + 16) f.x = -12;
+
+      const drawX = f.x + Math.sin(timeSec * f.swayFreq + f.phase) * f.swayAmp;
+      const edgeFade =
+        Math.min(1, Math.max(0, (f.y + 8) / 22)) *
+        (f.y > fadeStartY ? Math.max(0, 1 - (f.y - fadeStartY) / 30) : 1);
+      const alpha = f.opacity * edgeFade * flakeScale;
+      if (alpha <= 0.02) continue;
+
+      if (f.isCrystal) {
+        drawCrystallineSnowflake(ctx, drawX, f.y, f.radius, f.spin, alpha, isLight);
+      } else {
+        const haloR = f.radius * (isLight ? 2.6 : 2.3);
+        const grad = ctx.createRadialGradient(drawX, f.y, 0, drawX, f.y, haloR);
+        if (isLight) {
+          grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.96, alpha)})`);
+          grad.addColorStop(0.5, `rgba(130, 168, 214, ${alpha * 0.42})`);
+          grad.addColorStop(1, 'rgba(130, 168, 214, 0)');
+        } else {
+          grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.98, alpha)})`);
+          grad.addColorStop(0.55, `rgba(205, 232, 255, ${alpha * 0.36})`);
+          grad.addColorStop(1, 'rgba(205, 232, 255, 0)');
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(drawX, f.y, haloR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function stopComposerSnowLoop() {
+    if (composerSnowRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(composerSnowRaf);
+    }
+    composerSnowRaf = 0;
+  }
+
+  function tickComposerSnow(now) {
+    composerSnowRaf = 0;
+    if (!composerSnowDesired || resolveSleepTier() === 'sleep') return;
+    const ts = typeof now === 'number' ? now : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const tier = resolveSleepTier();
+    const minFrameMs = tier === 'throttle' ? 83 : 33;
+    if (composerSnowLastDrawTs && ts - composerSnowLastDrawTs < minFrameMs) {
+      if (typeof requestAnimationFrame === 'function') {
+        composerSnowRaf = requestAnimationFrame(tickComposerSnow);
+      }
+      return;
+    }
+    const prevTs = composerSnowLastTs;
+    const dt = prevTs ? Math.min(0.1, Math.max(0.001, (ts - prevTs) / 1000)) : 0.033;
+    composerSnowLastDrawTs = ts;
+    composerSnowLastTs = ts;
+    renderComposerSnow(dt, (ts * 0.001) % 3600);
+    if (composerSnowDesired && typeof requestAnimationFrame === 'function') {
+      composerSnowRaf = requestAnimationFrame(tickComposerSnow);
+    }
+  }
+
+  function ensureComposerSnowLoop() {
+    if (!composerSnowDesired) {
+      stopComposerSnowLoop();
+      if (composerSnowCtx && composerSnowCanvas) {
+        composerSnowCtx.clearRect(0, 0, composerSnowCanvas.width, composerSnowCanvas.height);
+      }
+      return;
+    }
+    if (resolveSleepTier() === 'sleep') {
+      stopComposerSnowLoop();
+      return;
+    }
+    if (composerSnowRaf) return;
+    if (typeof requestAnimationFrame === 'function') {
+      composerSnowLastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      composerSnowRaf = requestAnimationFrame(tickComposerSnow);
+    } else {
+      renderComposerSnow(0.016, 0);
+    }
+  }
+
   function resetOuterVoiceGlHandles() {
     outerVoiceGl = null;
     outerVoiceProgram = null;
@@ -1235,21 +1788,27 @@
       syncInactivePauseStyle(true);
       body?.setAttribute?.('data-kuromi-window-inactive', '1');
       stopOuterFlameLoop();
+      stopComposerSnowLoop();
       if (outerFlameCanvas) outerFlameCanvas.style.visibility = 'hidden';
       if (outerParticleCanvas) outerParticleCanvas.style.visibility = 'hidden';
       if (outerVoiceCanvas) outerVoiceCanvas.style.visibility = 'hidden';
+      if (composerSnowCanvas) composerSnowCanvas.style.visibility = 'hidden';
     } else {
       syncInactivePauseStyle(false);
       body?.removeAttribute?.('data-kuromi-window-inactive');
       if (outerFlameCanvas) outerFlameCanvas.style.visibility = '';
       if (outerParticleCanvas) outerParticleCanvas.style.visibility = '';
       if (outerVoiceCanvas) outerVoiceCanvas.style.visibility = '';
+      if (composerSnowCanvas) composerSnowCanvas.style.visibility = '';
       if (pendingDomSyncOnWake) {
         pendingDomSyncOnWake = false;
         scheduleKuromiDomEnhance();
       }
       if (outerFlameDesired || outerFlameFade > 0.005) {
         ensureOuterFlameLoop();
+      }
+      if (composerSnowDesired) {
+        ensureComposerSnowLoop();
       }
     }
   }
@@ -1432,6 +1991,133 @@
       } else if (RUNNING_EFFECT === 'voice-glow') {
         resizeOuterVoiceCanvas();
       }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function parseOuterRingSpread(boxShadow) {
+    if (!boxShadow || boxShadow === 'none') return 0;
+    let maxSpread = 0;
+    const layers = String(boxShadow).split(/,(?![^(]*\))/);
+    for (const layer of layers) {
+      if (/\binset\b/i.test(layer)) continue;
+      const pxMatches = layer.match(/-?\d+(?:\.\d+)?px|-?\d+(?:\.\d+)?(?=\s|$)/g);
+      if (!pxMatches || pxMatches.length < 4) continue;
+      const offsetX = parseFloat(pxMatches[0]);
+      const offsetY = parseFloat(pxMatches[1]);
+      const blur = parseFloat(pxMatches[2]);
+      const spread = parseFloat(pxMatches[3]);
+      if (
+        Number.isFinite(offsetX) &&
+        Number.isFinite(offsetY) &&
+        Number.isFinite(blur) &&
+        Number.isFinite(spread) &&
+        Math.abs(offsetX) <= 1 &&
+        Math.abs(offsetY) <= 1 &&
+        blur <= 0.5 &&
+        spread > 0
+      ) {
+        if (spread > maxSpread) maxSpread = spread;
+      }
+    }
+    return Math.max(0, Math.min(10, maxSpread));
+  }
+
+  function applyComposerSnowGeometry(body, chatStage, composerCard) {
+    if (!body || !composerCard) return false;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1200;
+    const stageRect = chatStage && chatStage.isConnected !== false ? chatStage.getBoundingClientRect?.() : null;
+    const cardRect = composerCard.getBoundingClientRect?.();
+    if (!cardRect || cardRect.width < 120 || cardRect.height < 24) return false;
+
+    const cardCss = getComputedStyle(composerCard);
+    const cardRadius = Math.max(8, Math.min(28, parseFloat(cardCss?.borderTopLeftRadius || cardCss?.borderRadius || '14') || 14));
+
+    const outerBox = composerCard.closest?.('.surface-composer') || composerCard;
+    const outerRect = (outerBox !== composerCard ? outerBox.getBoundingClientRect?.() : null) || cardRect;
+    const outerCss = outerBox !== composerCard ? getComputedStyle(outerBox) : cardCss;
+    const outerSpread = parseOuterRingSpread(outerCss?.boxShadow);
+    const outerLeft = outerRect.left - outerSpread;
+    const outerTop = outerRect.top - outerSpread;
+    const outerRight = outerRect.right + outerSpread;
+    const outerWidth = outerRect.width + outerSpread * 2;
+    const outerBaseRadius = parseFloat(outerCss?.borderTopLeftRadius || outerCss?.borderRadius || String(cardRadius)) || cardRadius;
+    const outerRadius = Math.max(8, Math.min(28, outerBaseRadius + outerSpread));
+
+    const capInset = Math.max(4, Math.round(outerRadius * 0.42));
+    const capLeft = Math.round(outerLeft + capInset);
+    const capTop = Math.round(outerTop - 19);
+    const capWidth = Math.max(80, Math.round(outerWidth - capInset * 2));
+
+    let quotaStartU = -1;
+    let quotaEndU = -1;
+    const quotaHost = document.querySelector('#ag-composer-quota-bar, .wm-composer-quota-host');
+    if (quotaHost) {
+      const barEl = quotaHost.shadowRoot?.querySelector?.('.wm-cqb-bar') || quotaHost;
+      const barRect = barEl.getBoundingClientRect?.();
+      if (
+        barRect &&
+        barRect.width > 40 &&
+        barRect.height > 8 &&
+        barRect.bottom >= outerTop - 10 &&
+        barRect.bottom <= outerTop + 8
+      ) {
+        quotaStartU = Math.max(0, Math.min(1, (barRect.left - capLeft - 8) / capWidth));
+        quotaEndU = Math.max(0, Math.min(1, (barRect.right - capLeft + 10) / capWidth));
+      }
+    }
+
+    const minLeft = stageRect && stageRect.width >= outerWidth ? Math.max(0, Math.round(stageRect.left)) : 0;
+    const maxRight = stageRect && stageRect.width >= outerWidth ? Math.min(vw, Math.round(stageRect.right)) : vw;
+    const canvasLeft = Math.max(minLeft, Math.round(outerLeft - 36));
+    const canvasRight = Math.min(maxRight, Math.round(outerRight + 36));
+    const canvasWidth = Math.max(220, canvasRight - canvasLeft);
+    const canvasTop = Math.max(0, Math.round(outerTop - 190));
+    const canvasHeight = Math.max(80, Math.min(vh - canvasTop, Math.round(outerTop - canvasTop + 2)));
+
+    composerSnowGeom = {
+      left: canvasLeft,
+      top: canvasTop,
+      width: canvasWidth,
+      height: canvasHeight,
+      capLeft,
+      capTop,
+      capWidth,
+      capRadius: outerRadius,
+      quotaStartU,
+      quotaEndU,
+    };
+
+    const geomKey = `${capLeft}|${capTop}|${capWidth}|${outerRadius}|${quotaStartU.toFixed(2)}|${quotaEndU.toFixed(2)}|${canvasLeft}|${canvasTop}|${canvasWidth}|${canvasHeight}`;
+    if (geomKey !== lastComposerSnowGeom) {
+      lastComposerSnowGeom = geomKey;
+      lastDrawnSnowCapKey = '';
+      body.style?.setProperty?.('--kuromi-snow-cap-left', `${capLeft}px`);
+      body.style?.setProperty?.('--kuromi-snow-cap-top', `${capTop}px`);
+      body.style?.setProperty?.('--kuromi-snow-cap-width', `${capWidth}px`);
+      body.style?.setProperty?.('--kuromi-snow-cap-radius', `${outerRadius}px`);
+      body.style?.setProperty?.('--kuromi-snow-canvas-left', `${canvasLeft}px`);
+      body.style?.setProperty?.('--kuromi-snow-canvas-top', `${canvasTop}px`);
+      body.style?.setProperty?.('--kuromi-snow-canvas-width', `${canvasWidth}px`);
+      body.style?.setProperty?.('--kuromi-snow-canvas-height', `${canvasHeight}px`);
+      try {
+        themeObserver?.takeRecords?.();
+      } catch {}
+    }
+    return true;
+  }
+
+  function syncComposerSnowGeometryOnly() {
+    try {
+      const body = document.body;
+      if (!body || !composerSnowDesired || !cachedComposerCard || cachedComposerCard.isConnected === false) return false;
+      applyComposerSnowGeometry(body, cachedChatStage, cachedComposerCard);
+      resizeComposerSnowCanvas();
+      lastDrawnSnowCapKey = '';
+      renderComposerSnowcap(composerSnowLevel, composerSnowGeom.capWidth, isLightTheme(), composerSnowMelting);
       return true;
     } catch {
       return false;
@@ -2014,6 +2700,31 @@
           ensureOuterFlameLoop();
         }
       }
+      const composerSnowActive = Boolean(
+        COMPOSER_SNOW_ENABLED &&
+          composerCard &&
+          !settingsRoot &&
+          body.getAttribute('data-agy-kuromi-suite-active') !== 'true'
+      );
+      composerSnowMelting = Boolean(isCurrentChatRunning);
+      composerSnowDesired = composerSnowActive;
+      syncBoolAttr(body, 'data-kuromi-composer-snow', composerSnowActive);
+      document.getElementById(COMPOSER_FROST_ID)?.remove?.();
+      if (composerSnowActive) {
+        applyComposerSnowGeometry(body, chatStage, composerCard);
+        ensureComposerSnowcap();
+        renderComposerSnowcap(
+          composerSnowLevel,
+          composerSnowGeom.capWidth,
+          isLightTheme(),
+          composerSnowMelting
+        );
+        ensureComposerSnowCanvas();
+        resizeComposerSnowCanvas();
+        ensureComposerSnowLoop();
+      } else {
+        stopComposerSnowLoop();
+      }
       if (typeof ResizeObserver !== 'undefined') {
         if (chatStage && chatStage !== stageResizeTarget) {
           try {
@@ -2048,7 +2759,164 @@
           composerResizeTarget = null;
         }
       }
+      syncTopRightHeaderChrome();
+      syncTitleBarOverlay(false);
       syncClaudeGlidePill();
+    } catch {}
+  }
+
+  function isOpaqueBackgroundColor(bgStr) {
+    const s = String(bgStr || '').trim().toLowerCase();
+    if (!s || s === 'transparent') return false;
+    const m = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+    if (!m) return false;
+    const alpha = m[4] === undefined ? 1 : Number(m[4]);
+    return Number.isFinite(alpha) && alpha > 0.02;
+  }
+
+  function hasVisibleBorderEdge(widthStr, colorStr) {
+    const w = parseFloat(widthStr || '0');
+    if (!Number.isFinite(w) || w <= 0) return false;
+    return isOpaqueBackgroundColor(colorStr);
+  }
+
+  function hasVisibleLabelText(rootEl) {
+    if (!rootEl) return false;
+    try {
+      const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!String(node.nodeValue || '').trim()) continue;
+        const parent = node.parentElement;
+        if (!parent) return true;
+        if (parent.closest?.('svg, title, desc, .sr-only, [aria-hidden="true"]')) continue;
+        const pcs = getComputedStyle(parent);
+        if (pcs.display === 'none' || pcs.visibility === 'hidden' || Number(pcs.opacity) === 0) continue;
+        if (pcs.clip === 'rect(0px, 0px, 0px, 0px)' || pcs.clipPath === 'inset(50%)') continue;
+        return true;
+      }
+      return false;
+    } catch {
+      return String(rootEl.textContent || '').trim().length > 0;
+    }
+  }
+
+  function syncTopRightHeaderChrome() {
+    try {
+      const barInfo = resolveTopRightTitleBarInfo();
+      const headerEl = barInfo.el;
+      const nextChromeWrappers = new Set();
+      const nextChromeButtons = new Set();
+
+      if (headerEl && barInfo.kind === 'content-header') {
+        const vw = window.innerWidth || document.documentElement?.clientWidth || 1200;
+        const hr = headerEl.getBoundingClientRect?.();
+        const headerBg = getComputedStyle(headerEl).backgroundColor || '';
+        if (hr && hr.height >= 24 && hr.height <= 64) {
+          // 显式兼容 Antigravity 2.39+ 自绘窗口按钮占位块及其同级悬浮按钮集群
+          const reserves = document.querySelectorAll('[data-testid="window-controls-reserve"]');
+          for (const reserve of reserves) {
+            nextChromeWrappers.add(reserve);
+            const cluster = reserve.parentElement;
+            if (cluster && cluster !== document.body && cluster !== document.documentElement) {
+              const cr = cluster.getBoundingClientRect?.();
+              if (cr && cr.top <= hr.bottom + 2 && cr.height <= hr.height + 8 && cr.width <= 360) {
+                nextChromeWrappers.add(cluster);
+                for (const sib of cluster.children || []) {
+                  if (!sib || sib === reserve) continue;
+                  if (sib.tagName === 'BUTTON' || sib.getAttribute?.('role') === 'button') continue;
+                  if (hasVisibleLabelText(sib)) continue;
+                  const sr = sib.getBoundingClientRect?.();
+                  if (sr && sr.height <= hr.height + 4 && sr.width <= 320) {
+                    nextChromeWrappers.add(sib);
+                  }
+                }
+              }
+            }
+          }
+
+          const btns = document.querySelectorAll('button, [role="button"]');
+          for (const btn of btns) {
+            if (!btn || btn.closest?.('#ag-usage-monitor-capsule, #ag-usage-monitor-topbar-actions, #ag-usage-monitor-portal, #agy-kuromi-suite-stage')) {
+              continue;
+            }
+            if (btn.getAttribute?.('data-testid') === 'new-conversation-button') continue;
+            if (hasVisibleLabelText(btn)) continue;
+            const br = btn.getBoundingClientRect?.();
+            if (
+              !br ||
+              br.width < 16 ||
+              br.width > 48 ||
+              br.height < 16 ||
+              br.height > 44 ||
+              br.top < hr.top - 2 ||
+              br.bottom > hr.bottom + 2 ||
+              br.right < vw - 320
+            ) {
+              continue;
+            }
+            const btnAlreadyTagged = btn.getAttribute?.('data-kuromi-header-chrome-btn') === '1';
+            const btnCs = btnAlreadyTagged ? null : getComputedStyle(btn);
+            if (
+              btnAlreadyTagged ||
+              (btnCs &&
+                !hasVisibleBorderEdge(btnCs.borderTopWidth, btnCs.borderTopColor) &&
+                !hasVisibleBorderEdge(btnCs.borderLeftWidth, btnCs.borderLeftColor) &&
+                isOpaqueBackgroundColor(btnCs.backgroundColor) &&
+                btnCs.backgroundColor !== headerBg)
+            ) {
+              nextChromeButtons.add(btn);
+            }
+            let anc = btn.parentElement;
+            for (let depth = 0; depth < 4 && anc && anc !== headerEl && anc !== document.body; depth++) {
+              if (
+                anc.matches?.(
+                  '[data-main-content-header], [data-side-panel-strip], .agy-sheet, .agy-inset-shell, .agy-shell, [role="navigation"]'
+                )
+              ) {
+                break;
+              }
+              const ar = anc.getBoundingClientRect?.();
+              if (!ar || ar.height > hr.height + 2 || ar.width > 340) break;
+              if (hasVisibleLabelText(anc)) break;
+              const alreadyTagged = anc.getAttribute?.('data-kuromi-header-chrome') === '1';
+              const acs = alreadyTagged ? null : getComputedStyle(anc);
+              if (
+                alreadyTagged ||
+                (acs &&
+                  !hasVisibleBorderEdge(acs.borderTopWidth, acs.borderTopColor) &&
+                  !hasVisibleBorderEdge(acs.borderLeftWidth, acs.borderLeftColor) &&
+                  isOpaqueBackgroundColor(acs.backgroundColor) &&
+                  acs.backgroundColor !== headerBg)
+              ) {
+                nextChromeWrappers.add(anc);
+              }
+              anc = anc.parentElement;
+            }
+          }
+        }
+      }
+
+      for (const el of nextChromeWrappers) {
+        if (el.getAttribute('data-kuromi-header-chrome') !== '1') {
+          el.setAttribute('data-kuromi-header-chrome', '1');
+        }
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-header-chrome="1"]')) {
+        if (!nextChromeWrappers.has(old)) {
+          old.removeAttribute('data-kuromi-header-chrome');
+        }
+      }
+      for (const btn of nextChromeButtons) {
+        if (btn.getAttribute('data-kuromi-header-chrome-btn') !== '1') {
+          btn.setAttribute('data-kuromi-header-chrome-btn', '1');
+        }
+      }
+      for (const old of document.querySelectorAll('[data-kuromi-header-chrome-btn="1"]')) {
+        if (!nextChromeButtons.has(old)) {
+          old.removeAttribute('data-kuromi-header-chrome-btn');
+        }
+      }
     } catch {}
   }
 
@@ -2182,6 +3050,10 @@
     const flush = () => {
       resizeSyncRaf = 0;
       resizeSyncIsRaf = false;
+      syncTitleBarOverlay(false);
+      if (composerSnowDesired) {
+        syncComposerSnowGeometryOnly();
+      }
       if (outerFlameDesired) {
         if (!syncOuterFlameGeometryOnly()) {
           scheduleKuromiDomEnhance();
@@ -2200,6 +3072,52 @@
       resizeSyncIsRaf = false;
       resizeSyncRaf = setTimeout(flush, 16);
     }
+  }
+
+  function buildComposerSnowStyles() {
+    return `
+      #agy-kuromi-composer-snowcap {
+        position: fixed !important;
+        left: var(--kuromi-snow-cap-left, 0px) !important;
+        top: var(--kuromi-snow-cap-top, 0px) !important;
+        width: var(--kuromi-snow-cap-width, 0px) !important;
+        height: ${COMPOSER_SNOWCAP_HEIGHT}px !important;
+        pointer-events: none !important;
+        z-index: 17 !important;
+        opacity: 0;
+        overflow: visible !important;
+        transition: opacity 360ms ease !important;
+      }
+      #agy-kuromi-composer-snowcap .kuromi-snowcap-canvas {
+        display: block !important;
+        width: 100% !important;
+        height: 100% !important;
+        pointer-events: none !important;
+        filter: drop-shadow(0 1px 2px rgba(10, 18, 36, 0.38)) drop-shadow(0 0 3px rgba(219, 234, 254, 0.24));
+      }
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-composer-snowcap .kuromi-snowcap-canvas {
+        filter: drop-shadow(0 1px 3px rgba(71, 108, 158, 0.34)) drop-shadow(0 0 1px rgba(100, 138, 184, 0.46));
+      }
+      body[data-kuromi-composer-snow="1"] #agy-kuromi-composer-snowcap {
+        opacity: 1 !important;
+      }
+      #agy-kuromi-composer-snow-canvas {
+        position: fixed !important;
+        left: var(--kuromi-snow-canvas-left, 0px) !important;
+        top: var(--kuromi-snow-canvas-top, 0px) !important;
+        width: var(--kuromi-snow-canvas-width, 0px) !important;
+        height: var(--kuromi-snow-canvas-height, 0px) !important;
+        border-radius: 0 !important;
+        pointer-events: none !important;
+        z-index: 18 !important;
+        opacity: 0;
+        display: block !important;
+        transition: opacity 360ms ease !important;
+      }
+      body[data-kuromi-composer-snow="1"] #agy-kuromi-composer-snow-canvas {
+        opacity: 1 !important;
+      }
+    `;
   }
 
   function buildKuromiStyles() {
@@ -2295,10 +3213,27 @@
 
       body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
       body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]) {
+        --shell: transparent !important;
+        --shell-canvas: transparent !important;
+        --onyx-frame: transparent !important;
+        --sidebar: transparent !important;
+        --color-sidebar: transparent !important;
         background-color: rgba(246, 240, 253, 0.78) !important;
         background-image: none !important;
         backdrop-filter: blur(14px) !important;
         -webkit-backdrop-filter: blur(14px) !important;
+      }
+      [data-testid="window-controls-reserve"],
+      .agy-inset-shell > .absolute.right-0:has([data-testid="window-controls-reserve"]),
+      .agy-inset-shell > .absolute.right-0:has([data-testid="window-controls-reserve"]) > :not(button):not([role="button"]),
+      .agy-inset-shell > .absolute.right-0:has([data-testid="toggle-aux-sidebar"]) > :not(button):not([role="button"]),
+      [data-kuromi-header-chrome="1"],
+      [data-kuromi-header-chrome-btn="1"]:not(:hover):not(:active):not([aria-pressed="true"]):not([aria-expanded="true"]),
+      [data-main-content-header] :is(.bg-shell, .bg-sidebar, [class*="bg-[var(--shell"], [class*="bg-[var(--onyx-frame"], [class*="bg-[var(--sidebar"]),
+      [data-side-panel-strip] :is(.bg-shell, .bg-sidebar, [class*="bg-[var(--shell"], [class*="bg-[var(--onyx-frame"], [class*="bg-[var(--sidebar"]) {
+        background-color: transparent !important;
+        background-image: none !important;
+        box-shadow: none !important;
       }
 
       /* 6. 右侧主对话卡片与辅助面板：磨砂玻璃白 + 柔和圆角 + 库洛米紫粉描边与柔光阴影 */
@@ -2386,6 +3321,14 @@
       }
 
       /* 8. 左侧导航项、项目目录头与会话列表：恢复原版利落样式（且去掉悬停右侧三按钮的灰底块） */
+      [role="navigation"] .pl-5:has(.agy-sidebar-row),
+      [role="navigation"] .pl-5:has(.agy-sidebar-row) ~ .pl-5:has(> button) {
+        padding-left: 0 !important;
+      }
+      [role="navigation"] .pl-5:has(.agy-sidebar-row) .agy-sidebar-row,
+      [role="navigation"] .pl-5:has(.agy-sidebar-row) ~ .pl-5 > button {
+        padding-left: 28px !important;
+      }
       body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row,
       body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row:hover,
       body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-selected="true"],
@@ -2525,6 +3468,7 @@
       body.theme-light:not(.dark):not(.theme-dark) .agy-sidebar-row[data-kuromi-live="waiting"] {
         position: relative !important;
         overflow: hidden !important;
+        padding-left: 28px !important;
         background-image: none !important;
         --row-bg: transparent !important;
       }
@@ -2623,6 +3567,7 @@
       body.theme-light:not(.dark):not(.theme-dark)[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"] {
         position: relative !important;
         overflow: hidden !important;
+        padding-left: 28px !important;
         background-color: rgba(201, 84, 146, 0.10) !important;
         background-image: linear-gradient(
           90deg,
@@ -3059,6 +4004,11 @@
       body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
       body.theme-dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]),
       body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]) {
+        --shell: transparent !important;
+        --shell-canvas: transparent !important;
+        --onyx-frame: transparent !important;
+        --sidebar: transparent !important;
+        --color-sidebar: transparent !important;
         background-color: rgba(21, 18, 29, 0.78) !important;
         background-image: none !important;
         backdrop-filter: blur(14px) !important;
@@ -3678,6 +4628,7 @@
       body.dark .agy-sidebar-row[data-kuromi-live="waiting"] {
         position: relative !important;
         overflow: hidden !important;
+        padding-left: 28px !important;
         background-image: none !important;
         --row-bg: transparent !important;
       }
@@ -3743,6 +4694,7 @@
       body.dark[data-agy-kuromi-suite-active="true"] .agy-sidebar-row[data-kuromi-live="done"] {
         position: relative !important;
         overflow: hidden !important;
+        padding-left: 28px !important;
         background-image: linear-gradient(
           90deg,
           rgba(212, 118, 174, 0.16) 0%,
@@ -4183,6 +5135,7 @@
         opacity: 0 !important;
         animation: none !important;
       }
+      ${buildComposerSnowStyles()}
     `;
   }
 
@@ -4377,6 +5330,11 @@
       }
 
       body.theme-light:not(.dark):not(.theme-dark):not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) .agy-sheet[data-sheet-inset]:not([data-has-browser-hole="true"]) {
+        --shell: #eee7da !important;
+        --shell-canvas: #eee7da !important;
+        --onyx-frame: #eee7da !important;
+        --sidebar: #eee7da !important;
+        --color-sidebar: #eee7da !important;
         background-color: #eee7da !important;
         background-image: none !important;
         backdrop-filter: none !important;
@@ -4384,6 +5342,11 @@
       }
       body.theme-dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) .agy-sheet[data-sheet-inset]:not([data-has-browser-hole="true"]),
       body.dark:not([data-has-browser-hole="true"]) .agy-inset-shell:not([data-has-browser-hole="true"]) .agy-sheet[data-sheet-inset]:not([data-has-browser-hole="true"]) {
+        --shell: #141413 !important;
+        --shell-canvas: #141413 !important;
+        --onyx-frame: #141413 !important;
+        --sidebar: #141413 !important;
+        --color-sidebar: #141413 !important;
         background-color: #141413 !important;
         background-image: none !important;
         backdrop-filter: none !important;
@@ -4415,6 +5378,11 @@
 
       body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
       body.theme-light:not(.dark):not(.theme-dark) .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]) {
+        --shell: #eee7da !important;
+        --shell-canvas: #eee7da !important;
+        --onyx-frame: #eee7da !important;
+        --sidebar: #eee7da !important;
+        --color-sidebar: #eee7da !important;
         background-color: #eee7da !important;
         background-image: none !important;
         backdrop-filter: none !important;
@@ -4424,10 +5392,27 @@
       body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header]:not([data-has-browser-hole="true"]),
       body.theme-dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]),
       body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip]:not([data-has-browser-hole="true"]) {
+        --shell: #141413 !important;
+        --shell-canvas: #141413 !important;
+        --onyx-frame: #141413 !important;
+        --sidebar: #141413 !important;
+        --color-sidebar: #141413 !important;
         background-color: #141413 !important;
         background-image: none !important;
         backdrop-filter: none !important;
         border-bottom: 1px solid rgba(245, 240, 230, 0.07) !important;
+      }
+      [data-testid="window-controls-reserve"],
+      .agy-inset-shell > .absolute.right-0:has([data-testid="window-controls-reserve"]),
+      .agy-inset-shell > .absolute.right-0:has([data-testid="window-controls-reserve"]) > :not(button):not([role="button"]),
+      .agy-inset-shell > .absolute.right-0:has([data-testid="toggle-aux-sidebar"]) > :not(button):not([role="button"]),
+      [data-kuromi-header-chrome="1"],
+      [data-kuromi-header-chrome-btn="1"]:not(:hover):not(:active):not([aria-pressed="true"]):not([aria-expanded="true"]),
+      [data-main-content-header] :is(.bg-shell, .bg-sidebar, [class*="bg-[var(--shell"], [class*="bg-[var(--onyx-frame"], [class*="bg-[var(--sidebar"]),
+      [data-side-panel-strip] :is(.bg-shell, .bg-sidebar, [class*="bg-[var(--shell"], [class*="bg-[var(--onyx-frame"], [class*="bg-[var(--sidebar"]) {
+        background-color: transparent !important;
+        background-image: none !important;
+        box-shadow: none !important;
       }
 
       /* 消除主区域底部原生实色遮罩条导致的水平割裂线，改为纯透遮罩 */
@@ -4546,6 +5531,16 @@
       body.dark [data-main-content-header] button:hover {
         background-color: rgba(255, 255, 255, 0.075) !important;
         border-radius: 6px !important;
+      }
+
+      /* 恢复工作区会话行与 Show More 按钮全宽（抵消新版外层 pl-5 造成的左侧短一截） */
+      [role="navigation"] .pl-5:has(.agy-sidebar-row),
+      [role="navigation"] .pl-5:has(.agy-sidebar-row) ~ .pl-5:has(> button) {
+        padding-left: 0 !important;
+      }
+      [role="navigation"] .pl-5:has(.agy-sidebar-row) .agy-sidebar-row,
+      [role="navigation"] .pl-5:has(.agy-sidebar-row) ~ .pl-5 > button {
+        padding-left: 28px !important;
       }
 
       /* 选中会话行 & 侧栏导航激活项：暖象牙抬升面 + 左侧 2px 陶釉暖光竖条 */
@@ -5292,6 +6287,7 @@
         opacity: 0 !important;
         animation: none !important;
       }
+      ${buildComposerSnowStyles()}
     `;
   }
 
@@ -5388,6 +6384,7 @@
     }
     pendingDomSyncOnWake = false;
     stopOuterFlameLoop();
+    stopComposerSnowLoop();
     clearClaudeGlidePill(true);
     try {
       claudeGlidePillEl?.remove?.();
@@ -5418,6 +6415,12 @@
     outerFlameStartTs = 0;
     outerFlameLastTs = 0;
     outerFlameLastDrawTs = 0;
+    lastComposerSnowGeom = '';
+    composerSnowDesired = false;
+    composerSnowLastTs = 0;
+    composerSnowLastDrawTs = 0;
+    composerSnowFlakes = [];
+    composerSnowCtx = null;
     outerFlame2dCtx = null;
     outerParticleCtx = null;
     outerEmbers = [];
@@ -5443,6 +6446,20 @@
     } catch {}
     outerVoiceCanvas = null;
     document.getElementById(OUTER_VOICE_CANVAS_ID)?.remove?.();
+    try {
+      composerSnowCanvas?.remove?.();
+    } catch {}
+    composerSnowCanvas = null;
+    document.getElementById(COMPOSER_SNOW_CANVAS_ID)?.remove?.();
+    try {
+      composerSnowcapEl?.remove?.();
+    } catch {}
+    composerSnowcapEl = null;
+    composerSnowcapCanvas = null;
+    composerSnowcapCtx = null;
+    lastDrawnSnowCapKey = '';
+    document.getElementById(COMPOSER_SNOWCAP_ID)?.remove?.();
+    document.getElementById(COMPOSER_FROST_ID)?.remove?.();
     try {
       appleRimEl?.remove?.();
     } catch {}
@@ -5479,6 +6496,7 @@
     document.body?.removeAttribute('data-kuromi-chat-live');
     document.body?.removeAttribute('data-kuromi-outer-flame');
     document.body?.removeAttribute('data-kuromi-outer-effect');
+    document.body?.removeAttribute('data-kuromi-composer-snow');
     document.body?.style?.removeProperty?.('--kuromi-flame-left');
     document.body?.style?.removeProperty?.('--kuromi-flame-width');
     document.body?.style?.removeProperty?.('--kuromi-flame-bottom');
@@ -5490,6 +6508,18 @@
     document.body?.style?.removeProperty?.('--kuromi-card-width');
     document.body?.style?.removeProperty?.('--kuromi-card-height');
     document.body?.style?.removeProperty?.('--kuromi-card-radius');
+    document.body?.style?.removeProperty?.('--kuromi-snow-cap-left');
+    document.body?.style?.removeProperty?.('--kuromi-snow-cap-top');
+    document.body?.style?.removeProperty?.('--kuromi-snow-cap-width');
+    document.body?.style?.removeProperty?.('--kuromi-snow-cap-radius');
+    document.body?.style?.removeProperty?.('--kuromi-snow-frost-left');
+    document.body?.style?.removeProperty?.('--kuromi-snow-frost-top');
+    document.body?.style?.removeProperty?.('--kuromi-snow-frost-width');
+    document.body?.style?.removeProperty?.('--kuromi-snow-frost-height');
+    document.body?.style?.removeProperty?.('--kuromi-snow-canvas-left');
+    document.body?.style?.removeProperty?.('--kuromi-snow-canvas-top');
+    document.body?.style?.removeProperty?.('--kuromi-snow-canvas-width');
+    document.body?.style?.removeProperty?.('--kuromi-snow-canvas-height');
     for (const attr of [
       'data-kuromi-hidden-appearance',
       'data-kuromi-hidden-usage',
@@ -5510,6 +6540,8 @@
       'data-kuromi-chat-stage-static',
       'data-kuromi-outer-flame',
       'data-kuromi-outer-effect',
+      'data-kuromi-header-chrome',
+      'data-kuromi-header-chrome-btn',
     ]) {
       document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
     }
@@ -5524,6 +6556,7 @@
       }
     }
     lastAppliedMode = null;
+    lastAppliedBackdropKey = null;
   };
 
   if (window.__KUROMI_THEME_ENABLED__ === false) {

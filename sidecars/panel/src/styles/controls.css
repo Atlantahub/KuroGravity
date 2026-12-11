@@ -479,15 +479,21 @@
   flex-shrink: 0;
 }
 
+.select-options-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: 210px;
+}
+
 .select-options-list {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
-.select-menu.has-search .select-options-list {
+.select-menu.has-search .select-options-scroll {
   flex: 1;
-  overflow-y: auto;
+  min-height: 0;
 }
 
 .select-empty {
@@ -1217,11 +1223,22 @@
   top: calc(100% + 4px);
   z-index: 45;
   min-width: 152px;
+  max-height: 240px;
   padding: 4px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
   background: var(--surface-panel);
   box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.action-menu-scroll {
+  max-height: 228px;
+}
+
+.action-menu-list {
   display: flex;
   flex-direction: column;
   gap: 2px;

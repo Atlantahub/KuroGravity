@@ -29,6 +29,7 @@ import {
 import { CustomSelect } from '../../components/ui/CustomSelect.js';
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch.js';
 import { BridgeStatusNotice } from '../../components/settings/BridgeStatusNotice.js';
+import { PromptCacheAlertConfig } from '../../components/settings/PromptCacheAlertConfig.js';
 import { AccountManagerSection } from './AccountManagerSection.js';
 import { SessionMigrationCard } from '../../components/settings/SessionMigrationCard.js';
 
@@ -69,6 +70,9 @@ export const SettingsOtherTab = defineComponent({
     let draftModelDisplayMode = 'short';
     let draftOrchestratorIdMode = 'compact';
     let draftExperimentalQuotaReservation = true;
+    let draftSafetyAuditMonitorEnabled = false;
+    let draftDetectExternalQuotaUsage = false;
+    let draftShowStepSafetyBadge = false;
     let draftContextRiskAccepted = false;
     let acceptingContextRisk = false;
     let draftContextMainEnabled = true;
@@ -866,9 +870,151 @@ export const SettingsOtherTab = defineComponent({
       },
     });
 
+    const promptCacheConfigCard = PromptCacheAlertConfig({
+      onLayoutChange: () => {
+        (props?.onLayoutChange || getProps?.()?.onLayoutChange)?.();
+      },
+      onSavePatch: async (patch) => {
+        showModelFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch(patch);
+          showModelFeedback(t('settings.saved'), 1500);
+        } catch {
+          if (latestSettings) renderSettings(latestSettings);
+          showModelFeedback(t('settings.saveFailed'), 2500);
+        }
+      },
+    });
+    const promptCachePanel = h('section', { className: 'panel' }, [promptCacheConfigCard.el]);
+
+    // --- Card 2b: 配额安全审查与非自用监控 (默认关闭，可按需开启) ---
+    const monTitleEl = h('span', { text: t('settings.oth.safetyAuditLabel') });
+    const monStatusText = h('span', {
+      className: 'text-muted',
+      style: 'font-size: var(--fs-md);',
+      text: '',
+    });
+    let monTimer = null;
+    function showMonFeedback(text, autoClearMs = 1500) {
+      if (monTimer) {
+        clearTimeout(monTimer);
+        monTimer = null;
+      }
+      patchText(monStatusText, text);
+      if (text && autoClearMs > 0) {
+        monTimer = setTimeout(() => {
+          monTimer = null;
+          patchText(monStatusText, '');
+        }, autoClearMs);
+      }
+    }
+    const safetyAuditLabelEl = h('span', {
+      className: 'settings-action-title',
+      text: t('settings.oth.safetyAuditLabel'),
+    });
+    const safetyAuditDescEl = h('span', {
+      className: 'settings-action-desc',
+      text: t('settings.oth.safetyAuditDesc'),
+    });
+    const externalQuotaLabelEl = h('span', {
+      className: 'settings-action-title',
+      text: t('settings.oth.externalQuotaLabel'),
+    });
+    const externalQuotaDescEl = h('span', {
+      className: 'settings-action-desc',
+      text: t('settings.oth.externalQuotaDesc'),
+    });
+    const stepSafetyBadgeLabelEl = h('span', {
+      className: 'settings-action-title',
+      text: t('settings.oth.stepSafetyBadgeLabel'),
+    });
+    const stepSafetyBadgeDescEl = h('span', {
+      className: 'settings-action-desc',
+      text: t('settings.oth.stepSafetyBadgeDesc'),
+    });
+
+    const safetyAuditToggle = ToggleSwitch({
+      modelValue: 'off',
+      ariaLabelKey: 'settings.oth.safetyAuditLabel',
+      preset: 'enable',
+      onUpdateModelValue: async (val) => {
+        const next = val === 'on';
+        draftSafetyAuditMonitorEnabled = next;
+        safetyAuditToggle.setProps({ modelValue: next ? 'on' : 'off' });
+        showMonFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch({ safetyAuditMonitorEnabled: next });
+          showMonFeedback(t('settings.saved'), 1500);
+        } catch {
+          if (latestSettings) renderSettings(latestSettings);
+          showMonFeedback(t('settings.saveFailed'), 2500);
+        }
+      },
+    });
+    const externalQuotaToggle = ToggleSwitch({
+      modelValue: 'off',
+      ariaLabelKey: 'settings.oth.externalQuotaLabel',
+      preset: 'enable',
+      onUpdateModelValue: async (val) => {
+        const next = val === 'on';
+        draftDetectExternalQuotaUsage = next;
+        externalQuotaToggle.setProps({ modelValue: next ? 'on' : 'off' });
+        showMonFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch({ detectExternalQuotaUsage: next });
+          showMonFeedback(t('settings.saved'), 1500);
+        } catch {
+          if (latestSettings) renderSettings(latestSettings);
+          showMonFeedback(t('settings.saveFailed'), 2500);
+        }
+      },
+    });
+    const stepSafetyBadgeToggle = ToggleSwitch({
+      modelValue: 'off',
+      ariaLabelKey: 'settings.oth.stepSafetyBadgeLabel',
+      preset: 'enable',
+      onUpdateModelValue: async (val) => {
+        const next = val === 'on';
+        draftShowStepSafetyBadge = next;
+        stepSafetyBadgeToggle.setProps({ modelValue: next ? 'on' : 'off' });
+        showMonFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch({ showStepSafetyBadge: next });
+          showMonFeedback(t('settings.saved'), 1500);
+        } catch {
+          if (latestSettings) renderSettings(latestSettings);
+          showMonFeedback(t('settings.saveFailed'), 2500);
+        }
+      },
+    });
+
+    const monitoringPanel = h('section', { className: 'panel' }, [
+      h('div', { className: 'panel-header' }, [
+        h('span', { className: 'panel-title' }, [
+          createSvgIcon('pulse', { size: 13 }),
+          monTitleEl,
+        ]),
+        monStatusText,
+      ]),
+      h('div', { className: 'settings-action-block' }, [
+        h('div', { className: 'settings-action-info' }, [safetyAuditLabelEl, safetyAuditDescEl]),
+        safetyAuditToggle.el,
+      ]),
+      h('div', { className: 'settings-action-block' }, [
+        h('div', { className: 'settings-action-info' }, [externalQuotaLabelEl, externalQuotaDescEl]),
+        externalQuotaToggle.el,
+      ]),
+      h('div', { className: 'settings-action-block' }, [
+        h('div', { className: 'settings-action-info' }, [stepSafetyBadgeLabelEl, stepSafetyBadgeDescEl]),
+        stepSafetyBadgeToggle.el,
+      ]),
+    ]);
+
     const panelChildren = [];
     if (!allowedSections || allowedSections.has('model')) panelChildren.push(modelPanel);
-    if (!allowedSections || allowedSections.has('experimental')) panelChildren.push(experimentalPanel);
+    if (!allowedSections || allowedSections.has('experimental')) {
+      panelChildren.push(promptCachePanel, monitoringPanel, experimentalPanel);
+    }
     if (!allowedSections || allowedSections.has('baseline')) panelChildren.push(baselinePanel);
     if (otherAccountSection) panelChildren.push(otherAccountSection.el);
     if (!allowedSections || allowedSections.has('maint')) panelChildren.push(maintPanel);
@@ -897,6 +1043,9 @@ export const SettingsOtherTab = defineComponent({
       draftExperimentalQuotaReservation = normalizeClientExperimentalQuotaReservation(
         settings.experimentalQuotaReservation
       );
+      draftSafetyAuditMonitorEnabled = settings.safetyAuditMonitorEnabled === true;
+      draftDetectExternalQuotaUsage = settings.detectExternalQuotaUsage === true;
+      draftShowStepSafetyBadge = settings.showStepSafetyBadge === true;
       if (!acceptingContextRisk) {
         draftContextRiskAccepted = Boolean(settings.contextWindowRiskAccepted);
       }
@@ -915,7 +1064,17 @@ export const SettingsOtherTab = defineComponent({
       quotaReserveToggle.setProps({
         modelValue: draftExperimentalQuotaReservation ? 'on' : 'off',
       });
+      safetyAuditToggle.setProps({
+        modelValue: draftSafetyAuditMonitorEnabled ? 'on' : 'off',
+      });
+      externalQuotaToggle.setProps({
+        modelValue: draftDetectExternalQuotaUsage ? 'on' : 'off',
+      });
+      stepSafetyBadgeToggle.setProps({
+        modelValue: draftShowStepSafetyBadge ? 'on' : 'off',
+      });
       renderContextWindows();
+      promptCacheConfigCard.refs.update(settings, contextWindowModels);
       otherAccountSection?.refs?.onShow?.();
 
       void sessionMigrationCard.refs.ensureLoaded();
@@ -936,8 +1095,19 @@ export const SettingsOtherTab = defineComponent({
       quotaReserveToggle.setProps({
         modelValue: draftExperimentalQuotaReservation ? 'on' : 'off',
       });
+      patchText(monTitleEl, t('settings.oth.safetyAuditLabel'));
+      patchText(safetyAuditLabelEl, t('settings.oth.safetyAuditLabel'));
+      patchText(safetyAuditDescEl, t('settings.oth.safetyAuditDesc'));
+      patchText(externalQuotaLabelEl, t('settings.oth.externalQuotaLabel'));
+      patchText(externalQuotaDescEl, t('settings.oth.externalQuotaDesc'));
+      patchText(stepSafetyBadgeLabelEl, t('settings.oth.stepSafetyBadgeLabel'));
+      patchText(stepSafetyBadgeDescEl, t('settings.oth.stepSafetyBadgeDesc'));
+      safetyAuditToggle.setProps({ modelValue: draftSafetyAuditMonitorEnabled ? 'on' : 'off' });
+      externalQuotaToggle.setProps({ modelValue: draftDetectExternalQuotaUsage ? 'on' : 'off' });
+      stepSafetyBadgeToggle.setProps({ modelValue: draftShowStepSafetyBadge ? 'on' : 'off' });
       patchText(baselineTitleEl, t('settings.oth.baselineTitle'));
       renderContextWindows();
+      promptCacheConfigCard.refs.refreshLabels();
       otherAccountSection?.refs?.refreshLabels?.();
       patchText(maintTitleEl, t('settings.oth.maintTitle'));
       patchText(backupLabelEl, t('settings.oth.backupLabel'));
@@ -973,16 +1143,21 @@ export const SettingsOtherTab = defineComponent({
     onCleanup(() => {
       if (modelTimer) clearTimeout(modelTimer);
       if (expTimer) clearTimeout(expTimer);
+      if (monTimer) clearTimeout(monTimer);
       if (maintTimer) clearTimeout(maintTimer);
       if (resetConfirmTimer) clearTimeout(resetConfirmTimer);
       stepModelSelect.destroy();
       orchestratorIdSelect.destroy();
       quotaReserveToggle.destroy();
+      safetyAuditToggle.destroy();
+      externalQuotaToggle.destroy();
+      stepSafetyBadgeToggle.destroy();
       ctxBridgeNotice.destroy();
       ctxMainToggle.destroy();
       ctxSwarmToggle.destroy();
       ctxModelSelect.destroy();
       ctxWindowSelect.destroy();
+      promptCacheConfigCard.destroy();
       otherAccountSection?.destroy?.();
 
       sessionMigrationCard.destroy();

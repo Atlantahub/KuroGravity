@@ -484,7 +484,8 @@ html[data-kuromi-theme="on"][data-theme-preset="claude"][data-standalone="true"]
 [data-kuromi-theme="on"][data-theme-preset="claude"] .acc-toolbar,
 [data-kuromi-theme="on"][data-theme-preset="claude"] .acc-card,
 [data-kuromi-theme="on"][data-theme-preset="claude"] .acc-add-card,
-[data-kuromi-theme="on"][data-theme-preset="claude"] .acc-autoswitch-card {
+[data-kuromi-theme="on"][data-theme-preset="claude"] .acc-autoswitch-card,
+[data-kuromi-theme="on"][data-theme-preset="claude"] .acc-cli-card {
   border-radius: 8px;
 }
 

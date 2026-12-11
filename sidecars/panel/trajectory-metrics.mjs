@@ -275,6 +275,367 @@ function classifyMessagePrompt(m) {
   return 'userInput';
 }
 
+const CTX_DETAIL_MAX_ITEMS = 64;
+const CTX_DETAIL_MAX_NAME_LEN = 72;
+const CTX_DETAIL_MAX_SUBITEMS = 12;
+
+function normalizeCtxDetailName(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  return s.length > CTX_DETAIL_MAX_NAME_LEN ? `${s.slice(0, CTX_DETAIL_MAX_NAME_LEN - 1)}…` : s;
+}
+
+function classifyCtxPathScope(rawPath) {
+  const norm = String(rawPath || '').replace(/\\/g, '/').trim();
+  if (!norm) return { scope: '', pluginName: '', fileName: '' };
+  const lower = norm.toLowerCase();
+  const segments = norm.split('/').filter(Boolean);
+  const fileName = segments.length > 0 ? segments[segments.length - 1] : norm;
+  if (lower.includes('/builtin/skills/') || lower.includes('/antigravity/builtin/')) {
+    return { scope: 'builtin', pluginName: '', fileName };
+  }
+  const pluginMatch = norm.match(/\/plugins\/([^/]+)\//i);
+  if (pluginMatch && pluginMatch[1]) {
+    return { scope: 'plugin', pluginName: pluginMatch[1].trim(), fileName };
+  }
+  if (
+    lower.includes('/.gemini/config/skills/') ||
+    lower.includes('/.gemini/config/rules/') ||
+    lower.includes('/.gemini/antigravity/skills/') ||
+    lower.includes('/.gemini/antigravity/rules/')
+  ) {
+    return { scope: 'global', pluginName: '', fileName };
+  }
+  if (
+    lower.includes('/.agents/') ||
+    lower.includes('/.claude/') ||
+    lower.includes('/.cursor/') ||
+    lower.includes('/.windsurf/') ||
+    lower.includes('/.gemini/rules/')
+  ) {
+    return { scope: 'workspace', pluginName: '', fileName };
+  }
+  return { scope: 'custom', pluginName: '', fileName };
+}
+
+function finalizeCtxDetailList(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return [];
+  return rawItems
+    .filter((item) => item && item.name)
+    .sort((a, b) => (Number(b.tokens) || 0) - (Number(a.tokens) || 0) || a.name.localeCompare(b.name))
+    .slice(0, CTX_DETAIL_MAX_ITEMS);
+}
+
+function parseSkillsPromptDetails(promptSections, skillsTokens) {
+  const skillSections = promptSections.filter(
+    (s) => classifyPromptSection(s?.title ?? s?.name, s?.tokenType) === 'skills'
+  );
+  if (skillSections.length === 0) return [];
+  const fullText = skillSections.map((s) => String(s?.content ?? s?.text ?? '')).join('\n');
+  if (!fullText.trim()) return [];
+  const totalBytes = Math.max(1, Buffer.byteLength(fullText, 'utf8'));
+  const lines = fullText.split(/\r?\n/);
+  const byName = new Map();
+  let curEntry = null;
+  let inList = !/available skills\s*:/i.test(fullText);
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || /^<\/?skills>$/i.test(trimmed)) {
+      curEntry = null;
+      continue;
+    }
+    if (/^available skills\s*:/i.test(trimmed)) {
+      inList = true;
+      curEntry = null;
+      continue;
+    }
+    if (!inList) continue;
+
+    const mWithPath = /^\s*-\s+([^\s(:][^(:]*?)\s*\(([^)]+)\)\s*:(.*)$/.exec(rawLine);
+    const mPlain = !mWithPath ? /^\s*-\s+([^:\r\n]{1,72})\s*:(.*)$/.exec(rawLine) : null;
+    if (mWithPath || mPlain) {
+      const name = normalizeCtxDetailName((mWithPath || mPlain)[1]);
+      if (!name) {
+        curEntry = null;
+        continue;
+      }
+      const pathStr = mWithPath ? mWithPath[2].trim() : '';
+      const info = classifyCtxPathScope(pathStr);
+      const lineBytes = Buffer.byteLength(rawLine, 'utf8') + 1;
+      const existing = byName.get(name);
+      if (existing) {
+        existing.bytes += lineBytes;
+        curEntry = existing;
+      } else {
+        curEntry = {
+          name,
+          bytes: lineBytes,
+          scope: info.scope,
+          ...(info.pluginName ? { pluginName: normalizeCtxDetailName(info.pluginName) } : {}),
+        };
+        byName.set(name, curEntry);
+      }
+    } else if (curEntry && !/^\s*-\s+/.test(rawLine)) {
+      curEntry.bytes += Buffer.byteLength(rawLine, 'utf8') + 1;
+    }
+  }
+  if (byName.size === 0) return [];
+  const entries = Array.from(byName.values());
+  const weightSum = entries.reduce((sum, item) => sum + item.bytes, 0);
+  const denom = Math.max(totalBytes, weightSum, 1);
+  return finalizeCtxDetailList(
+    entries.map((item) => {
+      const tokens =
+        skillsTokens > 0
+          ? Math.max(1, Math.round((item.bytes / denom) * skillsTokens))
+          : Math.max(1, Math.ceil(item.bytes / 3));
+      return {
+        name: item.name,
+        tokens,
+        ...(item.scope ? { scope: item.scope } : {}),
+        ...(item.pluginName ? { pluginName: item.pluginName } : {}),
+      };
+    })
+  );
+}
+
+function parseUserRulesPromptDetails(promptSections, groups, userRulesTokens) {
+  const ruleSections = promptSections.filter(
+    (s) => classifyPromptSection(s?.title ?? s?.name, s?.tokenType) === 'userRules'
+  );
+  const byKey = new Map();
+  let totalBytes = 0;
+
+  for (const sec of ruleSections) {
+    const content = String(sec?.content ?? sec?.text ?? '');
+    if (!content.trim()) continue;
+    totalBytes += Buffer.byteLength(content, 'utf8');
+    let cursor = 0;
+    let foundRuleTag = false;
+    while (cursor < content.length) {
+      const openStart = content.indexOf('<RULE[', cursor);
+      if (openStart < 0) break;
+      const openEnd = content.indexOf(']>', openStart + 6);
+      if (openEnd < 0) break;
+      const ruleId = content.slice(openStart + 6, openEnd).trim();
+      const closeTag = `</RULE[${ruleId}]>`;
+      const closeStart = content.indexOf(closeTag, openEnd + 2);
+      const blockEnd = closeStart >= 0 ? closeStart + closeTag.length : content.length;
+      cursor = blockEnd;
+      if (!ruleId) continue;
+      foundRuleTag = true;
+
+      const blockBytes = Math.max(1, Buffer.byteLength(content.slice(openStart, blockEnd), 'utf8'));
+      let name = '';
+      let scope = '';
+      let pluginName = '';
+      if (ruleId.toLowerCase() === 'user_global') {
+        name = 'user_global';
+        scope = 'global';
+      } else {
+        const info = classifyCtxPathScope(ruleId);
+        scope = info.scope;
+        pluginName = info.pluginName;
+        name = normalizeCtxDetailName(
+          info.scope === 'plugin' && info.pluginName && info.fileName
+            ? `${info.pluginName}/${info.fileName}`
+            : info.fileName || ruleId
+        );
+      }
+      const key = `${scope}:${name}`;
+      const prev = byKey.get(key);
+      if (prev) prev.bytes += blockBytes;
+      else {
+        byKey.set(key, {
+          name,
+          bytes: blockBytes,
+          ...(scope ? { scope } : {}),
+          ...(pluginName ? { pluginName: normalizeCtxDetailName(pluginName) } : {}),
+        });
+      }
+    }
+    if (!foundRuleTag) {
+      const secTitle = normalizeCtxDetailName(sec?.title ?? sec?.name);
+      if (secTitle) {
+        const b = Math.max(1, Buffer.byteLength(content, 'utf8'));
+        const prev = byKey.get(`sec:${secTitle}`);
+        if (prev) prev.bytes += b;
+        else byKey.set(`sec:${secTitle}`, { name: secTitle, bytes: b });
+      }
+    }
+  }
+  if (byKey.size === 0 && Array.isArray(groups)) {
+    for (const g of groups) {
+      for (const c of Array.isArray(g?.children) ? g.children : []) {
+        if (classifyPromptSection(c?.name ?? c?.title, c?.type) === 'userRules') {
+          const nm = normalizeCtxDetailName(c?.name ?? c?.title);
+          const tok = Math.max(0, Number(c?.numTokens || 0));
+          if (nm && tok > 0) {
+            byKey.set(`g:${nm}`, { name: nm, tokens: tok, exact: true });
+          }
+        }
+      }
+    }
+  }
+  if (byKey.size === 0) return [];
+  const entries = Array.from(byKey.values());
+  if (entries.every((e) => e.exact)) {
+    return finalizeCtxDetailList(entries);
+  }
+  const weightSum = entries.reduce((s, e) => s + (e.bytes || 0), 0);
+  const denom = Math.max(totalBytes, weightSum, 1);
+  return finalizeCtxDetailList(
+    entries.map((item) => ({
+      name: item.name,
+      tokens:
+        item.exact
+          ? item.tokens
+          : userRulesTokens > 0
+            ? Math.max(1, Math.round(((item.bytes || 1) / denom) * userRulesTokens))
+            : Math.max(1, Math.ceil((item.bytes || 1) / 3)),
+      ...(item.exact ? { exact: true } : {}),
+      ...(item.scope ? { scope: item.scope } : {}),
+      ...(item.pluginName ? { pluginName: item.pluginName } : {}),
+    }))
+  );
+}
+
+function parseMcpServerNameFromTool(toolName, source) {
+  const src = String(source || '').trim();
+  const srcMatch = src.match(/mcp[:/_-]+([a-z0-9._-]+)/i);
+  if (srcMatch && srcMatch[1]) return normalizeCtxDetailName(srcMatch[1]);
+  const raw = String(toolName || '').trim();
+  const m = raw.match(/^mcp_([^_]+(?:-[^_]+)*)_(.+)$/i);
+  if (m && m[1]) return normalizeCtxDetailName(m[1]);
+  return normalizeCtxDetailName(raw.replace(/^mcp[_:-]/i, '')) || 'MCP';
+}
+
+function parseToolChannelDetails(tools, groups, mcpToolsTokens, systemToolsTokens) {
+  const mcpByServer = new Map();
+  const sysList = [];
+  const collectTool = (nameRaw, sourceRaw, tok, exact) => {
+    const nm = normalizeCtxDetailName(nameRaw);
+    if (!nm) return;
+    if (isMcpToolItem(nameRaw, sourceRaw, '')) {
+      const srv = parseMcpServerNameFromTool(nameRaw, sourceRaw);
+      const shortTool = nm.replace(new RegExp(`^mcp_${srv.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_`, 'i'), '');
+      let rec = mcpByServer.get(srv);
+      if (!rec) {
+        rec = { name: srv, tokens: 0, exact: Boolean(exact), toolCount: 0, subItems: [] };
+        mcpByServer.set(srv, rec);
+      }
+      rec.tokens += tok;
+      rec.toolCount += 1;
+      if (rec.subItems.length < CTX_DETAIL_MAX_SUBITEMS && shortTool) {
+        rec.subItems.push(normalizeCtxDetailName(shortTool));
+      }
+    } else {
+      sysList.push({ name: nm, tokens: tok, ...(exact ? { exact: true } : {}) });
+    }
+  };
+
+  if (Array.isArray(tools) && tools.length > 0) {
+    let mcpRawSum = 0;
+    let sysRawSum = 0;
+    const rawItems = tools.map((t) => {
+      const hasExact = Number.isFinite(Number(t?.numTokens)) && Number(t.numTokens) >= 0;
+      const rawText = `${t?.name || ''}${t?.description || ''}${t?.jsonSchemaString || ''}`;
+      const tok = hasExact ? Number(t.numTokens) : estimateUtf8Tokens(rawText);
+      const isMcp = isMcpToolItem(t?.name, t?.source, t?.type);
+      if (isMcp) mcpRawSum += tok;
+      else sysRawSum += tok;
+      return { t, tok, isMcp, hasExact };
+    });
+    const mcpScale = mcpToolsTokens > 0 && mcpRawSum > 0 ? mcpToolsTokens / mcpRawSum : 1;
+    const sysScale = systemToolsTokens > 0 && sysRawSum > 0 ? systemToolsTokens / sysRawSum : 1;
+    for (const item of rawItems) {
+      const scaledTok = Math.max(
+        item.tok > 0 ? 1 : 0,
+        Math.round(item.tok * (item.isMcp ? mcpScale : sysScale))
+      );
+      collectTool(item.t?.name, item.t?.source, scaledTok, item.hasExact && mcpScale === 1 && sysScale === 1);
+    }
+  } else if (Array.isArray(groups)) {
+    for (const g of groups) {
+      const gType = String(g?.type || '').toUpperCase();
+      const gName = String(g?.name || '').trim().toLowerCase();
+      if (gType === 'TOKEN_TYPE_TOOLS' || gName === 'tools' || gType.includes('MCP')) {
+        for (const c of Array.isArray(g?.children) ? g.children : []) {
+          const tok = Math.max(0, Number(c?.numTokens || 0));
+          if (tok > 0) collectTool(c?.name, c?.source || g?.source, tok, true);
+        }
+      }
+    }
+  }
+  return {
+    mcpTools: finalizeCtxDetailList(Array.from(mcpByServer.values())),
+    systemTools: finalizeCtxDetailList(sysList),
+  };
+}
+
+function parseSystemPromptDetails(promptSections, groups, systemPromptTokens) {
+  const byName = new Map();
+  for (const s of promptSections) {
+    if (classifyPromptSection(s?.title ?? s?.name, s?.tokenType) !== 'systemPrompt') continue;
+    const nm = normalizeCtxDetailName(s?.title ?? s?.name);
+    if (!nm) continue;
+    const hasExact = Number.isFinite(Number(s?.numTokens)) && Number(s.numTokens) >= 0;
+    const tok = hasExact ? Number(s.numTokens) : estimateUtf8Tokens(s?.content ?? s?.text ?? '');
+    if (tok <= 0) continue;
+    const prev = byName.get(nm);
+    if (prev) prev.tokens += tok;
+    else byName.set(nm, { name: nm, tokens: tok, ...(hasExact ? { exact: true } : {}) });
+  }
+  if (byName.size === 0 && Array.isArray(groups)) {
+    for (const g of groups) {
+      const gType = String(g?.type || '').toUpperCase();
+      const gName = String(g?.name || '').trim().toLowerCase();
+      if (gType === 'TOKEN_TYPE_SYSTEM_PROMPT' || gName === 'system prompt') {
+        for (const c of Array.isArray(g?.children) ? g.children : []) {
+          if (classifyPromptSection(c?.name ?? c?.title, c?.type) !== 'systemPrompt') continue;
+          const nm = normalizeCtxDetailName(c?.name ?? c?.title);
+          const tok = Math.max(0, Number(c?.numTokens || 0));
+          if (nm && tok > 0) byName.set(nm, { name: nm, tokens: tok, exact: true });
+        }
+      }
+    }
+  }
+  const items = Array.from(byName.values());
+  const rawSum = items.reduce((sum, x) => sum + x.tokens, 0);
+  if (systemPromptTokens > 0 && rawSum > 0 && Math.abs(rawSum - systemPromptTokens) > 5) {
+    const scale = systemPromptTokens / rawSum;
+    for (const item of items) {
+      item.tokens = Math.max(1, Math.round(item.tokens * scale));
+      delete item.exact;
+    }
+  }
+  return finalizeCtxDetailList(items);
+}
+
+function extractContextChannelDetails({
+  promptSections,
+  tools,
+  groups,
+  skillsTokens,
+  userRulesTokens,
+  mcpToolsTokens,
+  systemToolsTokens,
+  systemPromptTokens,
+}) {
+  const details = {};
+  const skills = parseSkillsPromptDetails(promptSections, skillsTokens);
+  if (skills.length > 0) details.skills = skills;
+  const userRules = parseUserRulesPromptDetails(promptSections, groups, userRulesTokens);
+  if (userRules.length > 0) details.userRules = userRules;
+  const toolDetails = parseToolChannelDetails(tools, groups, mcpToolsTokens, systemToolsTokens);
+  if (toolDetails.mcpTools.length > 0) details.mcpTools = toolDetails.mcpTools;
+  if (toolDetails.systemTools.length > 0) details.systemTools = toolDetails.systemTools;
+  const systemPrompt = parseSystemPromptDetails(promptSections, groups, systemPromptTokens);
+  if (systemPrompt.length > 0) details.systemPrompt = systemPrompt;
+  return Object.keys(details).length > 0 ? details : null;
+}
+
 /**
  * 从 `chatModel` 元数据中提取并拆解 10 大上下文 Token 构成分类：
  * - `systemPromptTokens`：核心系统提示词
@@ -583,6 +944,17 @@ export function extractContextBreakdown(chat) {
     systemPromptTokens +
     userRulesTokens;
 
+  const details = extractContextChannelDetails({
+    promptSections,
+    tools,
+    groups,
+    skillsTokens,
+    userRulesTokens,
+    mcpToolsTokens,
+    systemToolsTokens,
+    systemPromptTokens,
+  });
+
   return {
     messagesTokens,
     userInputTokens,
@@ -596,6 +968,7 @@ export function extractContextBreakdown(chat) {
     systemPromptTokens,
     userRulesTokens,
     totalTokens,
+    ...(details ? { details } : {}),
   };
 }
 
@@ -916,7 +1289,8 @@ function resolveImageGenResolutionTier(gi = {}, args = {}) {
     if (maxDim <= 640 && (pixels === 0 || pixels <= 360_000)) return '0.5K';
     if (maxDim <= 1536 && (pixels === 0 || pixels <= 1_650_000)) return '1K';
     if (maxDim <= 2816 && (pixels === 0 || pixels <= 6_000_000)) return '2K';
-    return '4K';
+    if (maxDim <= 5632 && (pixels === 0 || pixels <= 24_000_000)) return '4K';
+    return '8K';
   }
   const rawSize = String(gi?.imageSize || args?.ImageSize || args?.imageSize || '')
     .trim()
@@ -924,20 +1298,27 @@ function resolveImageGenResolutionTier(gi = {}, args = {}) {
   if (rawSize === '0.5K' || rawSize === '512' || rawSize === '512PX') return '0.5K';
   if (rawSize === '2K' || rawSize === '2048' || rawSize === '2048PX') return '2K';
   if (rawSize === '4K' || rawSize === '4096' || rawSize === '4096PX') return '4K';
+  if (rawSize === '8K' || rawSize === '8192' || rawSize === '8192PX') return '8K';
   return '1K';
 }
 
 function resolveImageGenOutputTokens(modelId, resTier) {
   const m = String(modelId || '').toLowerCase();
+  if (/nano[-_]?banana[-_]?3\b/.test(m)) {
+    if (resTier === '8K') return 11340;
+    if (resTier === '4K') return 3780;
+    if (resTier === '2K') return 1680;
+    return 1120;
+  }
   if (/2[._-]5[-_]flash[-_]image/.test(m)) {
     return 1290;
   }
   if (/3(?:[._-]\d+)?[-_]pro[-_]image/.test(m)) {
-    return resTier === '4K' ? 2000 : 1120;
+    return resTier === '4K' || resTier === '8K' ? 2000 : 1120;
   }
   if (resTier === '0.5K') return 747;
   if (resTier === '2K') return 1680;
-  if (resTier === '4K') return 2520;
+  if (resTier === '4K' || resTier === '8K') return 2520;
   return 1120;
 }
 
@@ -2034,11 +2415,13 @@ const LIVE_TERMINAL_STATUSES = new Set([
   'CORTEX_STEP_STATUS_ERROR',
   'CORTEX_STEP_STATUS_CANCELED',
   'CORTEX_STEP_STATUS_CANCELLED',
+  'CORTEX_STEP_STATUS_INTERRUPTED',
   'DONE',
   'CLEARED',
   'ERROR',
   'CANCELED',
   'CANCELLED',
+  'INTERRUPTED',
 ]);
 
 /**
@@ -3312,6 +3695,67 @@ export function isParkedOnSwarmWait(rawSteps = []) {
     }
   }
   return false;
+}
+
+const EXPLICIT_ABORT_STEP_STATUSES = new Set([
+  'CORTEX_STEP_STATUS_CANCELED',
+  'CORTEX_STEP_STATUS_CANCELLED',
+  'CORTEX_STEP_STATUS_INTERRUPTED',
+  'CANCELED',
+  'CANCELLED',
+  'INTERRUPTED',
+]);
+
+/**
+ * 判断原始轨迹步骤是否已自然收尾（末尾为无工具调用的已完成 `PLANNER_RESPONSE`，或显式中止/中断的最终步骤，
+ * 且当前轮次内不存在任何未完成/运行中/等待确认的步骤）。
+ *
+ * 用于兜底修复宿主 `conversation_summaries.db` 落盘延迟或 LS `not_fully_idle` 残留导致的假“运行中”状态。
+ *
+ * @param {Array<object>} [rawSteps=[]]
+ * @returns {{ isTerminallyIdle: boolean, completedAtMs: number }}
+ */
+export function detectTerminalIdleState(rawSteps = []) {
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) {
+    return { isTerminallyIdle: false, completedAtMs: 0 };
+  }
+  let lastIdx = rawSteps.length - 1;
+  while (
+    lastIdx > 0 &&
+    isAuxiliaryMetaStep(rawSteps[lastIdx]) &&
+    isRawStepComplete(rawSteps[lastIdx])
+  ) {
+    lastIdx--;
+  }
+  const lastStep = rawSteps[lastIdx];
+  if (!lastStep || !isRawStepComplete(lastStep)) {
+    return { isTerminallyIdle: false, completedAtMs: 0 };
+  }
+
+  const lastStatusUpper = String(lastStep.status || '').trim().toUpperCase();
+  const isAbortedLast = EXPLICIT_ABORT_STEP_STATUSES.has(lastStatusUpper);
+  const isFinalPlanner =
+    isPlannerStep(lastStep) && getStepPlannerToolCalls(lastStep).length === 0;
+  if (!isFinalPlanner && !isAbortedLast) {
+    return { isTerminallyIdle: false, completedAtMs: 0 };
+  }
+
+  // 回溯当前轮次（直到最近一次 USER_INPUT / CHECKPOINT 或最多 48 步），确保无任何未完成的工具或后台命令步骤
+  const scanFloor = Math.max(0, lastIdx - 48);
+  for (let i = lastIdx; i >= scanFloor; i--) {
+    const st = rawSteps[i];
+    if (!st) continue;
+    if (!isRawStepComplete(st)) {
+      return { isTerminallyIdle: false, completedAtMs: 0 };
+    }
+    const t = String(st.type || '').trim().toUpperCase();
+    if (i < lastIdx && (t.includes('USER_INPUT') || isCheckpointStep(st))) {
+      break;
+    }
+  }
+
+  const completedAtMs = getRawStepFinishMs(lastStep) || getRawStepEndMs(lastStep) || 0;
+  return { isTerminallyIdle: true, completedAtMs };
 }
 
 function parseSwarmToolArgs(rawToolCall) {

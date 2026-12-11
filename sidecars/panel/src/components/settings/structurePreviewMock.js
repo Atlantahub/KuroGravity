@@ -423,7 +423,7 @@ export function buildStructurePreviewTelemetry(
           : []),
         {
           poolKey: 'Claude & GPT',
-          poolLabel: 'Claude & GPT',
+          poolLabel: 'Claude',
           family: 'Claude & GPT',
           usedPct: 68,
           remainingPct: 32,

@@ -16,6 +16,7 @@ import {
 } from '../../core/domPatch.js';
 import { isEnglishLocale, t } from '../../i18n/index.js';
 import { createSvgIcon, patchSvgIcon } from '../../icons/SvgIcon.js';
+import { CustomScrollbar, getLastScrollbarDragEndMs } from './CustomScrollbar.js';
 import { createSearchInput } from './SearchInput.js';
 
 function normalizeMultiSelection(rawValue, options = [], allValue = '') {
@@ -131,6 +132,10 @@ export const CustomSelect = defineComponent({
     const searchClearBtn = searchBox.clearBtnEl;
 
     const optionsListEl = h('div', { className: 'select-options-list' });
+    const optionsScrollbar = CustomScrollbar({
+      contentEl: optionsListEl,
+      className: 'select-options-scroll',
+    });
     const emptyHintEl = h('div', {
       className: 'select-empty text-muted',
       hidden: true,
@@ -144,7 +149,7 @@ export const CustomSelect = defineComponent({
         role: 'listbox',
         hidden: true,
       },
-      [searchWrap, optionsListEl, emptyHintEl]
+      [searchWrap, optionsScrollbar.el, emptyHintEl]
     );
 
     const initialClass = [
@@ -253,6 +258,7 @@ export const CustomSelect = defineComponent({
       setRepositionListeners(isOpen);
       if (isOpen) {
         positionMenu();
+        optionsScrollbar.refresh?.();
         if (focusSearch && isSearchActiveForOptions(getProps().options || [])) {
           queueMicrotask(() => {
             if (isOpen && typeof searchInput.focus === 'function') {
@@ -504,6 +510,7 @@ export const CustomSelect = defineComponent({
     }
 
     const handleDocClick = (e) => {
+      if (Date.now() - getLastScrollbarDragEndMs() < 160) return;
       if (isOpen && !isEventInside(e, rootEl)) {
         toggleOpen(false);
       }
@@ -513,10 +520,14 @@ export const CustomSelect = defineComponent({
       document.addEventListener('click', handleDocClick, true);
       onCleanup(() => {
         setRepositionListeners(false);
+        optionsScrollbar.destroy();
         document.removeEventListener('click', handleDocClick, true);
       });
     } else {
-      onCleanup(() => setRepositionListeners(false));
+      onCleanup(() => {
+        setRepositionListeners(false);
+        optionsScrollbar.destroy();
+      });
     }
 
     syncTriggerAndMenu();

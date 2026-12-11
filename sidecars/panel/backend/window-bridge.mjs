@@ -46,6 +46,7 @@ import {
   resolveContextWindowRules,
 } from './context-windows.mjs';
 import {
+  detectCurrentHostProduct,
   ensureDesktopLaunchEntriesConfigured,
   resolveDesktopHostExecutable,
 } from './desktop-launcher-config.mjs';
@@ -1210,11 +1211,18 @@ export function createWindowBridgeController(options) {
   let argvConfigured = false;
   let launcherConfigured = false;
   let hasReadOnlyShortcuts = false;
+  const currentHostProduct = detectCurrentHostProduct({
+    env,
+    platform,
+    homeDir,
+    existsFn: existsHostFn,
+  });
   const hostExecInfo = resolveDesktopHostExecutable({
     env,
     platform,
     homeDir,
     existsFn: existsHostFn,
+    preferredProduct: currentHostProduct || 'auto',
   });
   // Windows / macOS / Linux 均支持从运行中宿主进程动态反查路径（含自定义盘符与 AppImage），自定义安装路径亦可一键重拉
   const canRelaunch = Boolean(
@@ -1233,6 +1241,7 @@ export function createWindowBridgeController(options) {
     argvConfigured: false,
     launcherConfigured: false,
     hasReadOnlyShortcuts: false,
+    targetProduct: currentHostProduct || 'auto',
     canRelaunch,
     leasedBySelf: false,
     updatedAtMs: 0,
@@ -3331,6 +3340,7 @@ export function getDefaultWindowBridgeStatus() {
       argvConfigured: false,
       launcherConfigured: false,
       hasReadOnlyShortcuts: false,
+      targetProduct: detectCurrentHostProduct() || 'auto',
       canRelaunch: false,
       updatedAtMs: 0,
     };

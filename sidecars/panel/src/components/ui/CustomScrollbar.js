@@ -7,6 +7,12 @@
 import { defineComponent } from '../../core/component.js';
 import { h, patchClasses, patchStyleVar } from '../../core/domPatch.js';
 
+let lastScrollbarDragEndMs = 0;
+
+export function getLastScrollbarDragEndMs() {
+  return lastScrollbarDragEndMs;
+}
+
 export const CustomScrollbar = defineComponent({
   name: 'CustomScrollbar',
   setup({ getProps, onCleanup }) {
@@ -92,6 +98,7 @@ export const CustomScrollbar = defineComponent({
     function onDocMouseUp() {
       if (!isDragging) return;
       isDragging = false;
+      lastScrollbarDragEndMs = Date.now();
       patchClasses(railEl, { 'is-dragging': false });
       if (typeof document !== 'undefined') {
         document.removeEventListener('mousemove', onDocMouseMove);
@@ -112,9 +119,17 @@ export const CustomScrollbar = defineComponent({
       }
     });
 
+    railEl.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    });
+    railEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+    });
     railEl.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
       if (e.target === thumbEl) return;
       e.preventDefault();
+      lastScrollbarDragEndMs = Date.now();
       const rect = railEl.getBoundingClientRect ? railEl.getBoundingClientRect() : null;
       if (!rect || rect.height <= 0) return;
       const clickOffset = (e.clientY || 0) - rect.top;
@@ -192,3 +207,25 @@ export const CustomScrollbar = defineComponent({
     };
   },
 });
+
+export function attachCustomScrollbar(contentEl, { className = '', compact = false } = {}) {
+  if (!contentEl || !contentEl.parentNode) return null;
+  const parent = contentEl.parentNode;
+  const nextSibling = contentEl.nextSibling;
+  const cls = [compact ? 'is-compact' : '', className].filter(Boolean).join(' ');
+  const inst = CustomScrollbar({ contentEl, className: cls });
+  parent.insertBefore(inst.el, nextSibling);
+  return {
+    el: inst.el,
+    refresh: () => inst.refresh?.(),
+    destroy: () => {
+      try {
+        if (inst.el.parentNode) {
+          inst.el.parentNode.insertBefore(contentEl, inst.el);
+          inst.el.parentNode.removeChild(inst.el);
+        }
+      } catch {}
+      inst.destroy?.();
+    },
+  };
+}

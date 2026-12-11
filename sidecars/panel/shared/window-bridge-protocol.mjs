@@ -47,6 +47,11 @@ export const BRIDGE_API_ROUTE_DEFS = Object.freeze([
     method: 'GET',
     action: 'quota_reservation_log',
   }),
+  Object.freeze({
+    path: '/api/agy-cli/detect',
+    method: 'POST',
+    action: 'agy_cli_detect',
+  }),
 ]);
 
 export const BRIDGE_API_PATHS = Object.freeze(BRIDGE_API_ROUTE_DEFS.map((r) => r.path));

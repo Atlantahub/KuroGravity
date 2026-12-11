@@ -734,7 +734,7 @@ function buildStdinFallbackQuotas(stdinData) {
     const isThirdParty = isThirdPartyPoolText(key);
     pools.push({
       poolKey: isThirdParty ? 'Claude & GPT' : 'Gemini',
-      poolLabel: key,
+      poolLabel: isThirdParty ? 'Claude' : key,
       family: isThirdParty ? 'claude' : 'gemini',
       remainingPct,
     });

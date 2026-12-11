@@ -144,8 +144,8 @@ function classifyQuotaPoolIdentity({
   ) {
     return {
       poolKey: 'Claude & GPT',
-      poolLabel: 'Claude & GPT',
-      poolName: 'Claude & GPT 模型池',
+      poolLabel: 'Claude',
+      poolName: 'Claude 模型池',
     };
   }
   if (/gemini/i.test(`${primaryText} ${gDesc}`)) {
@@ -362,7 +362,7 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
           ? { poolKey: 'Argon', poolLabel: 'Gemini 4 Argon', poolName: 'Gemini 4 Argon 模型池' }
           : isGemini
             ? { poolKey: 'Gemini', poolLabel: 'Gemini', poolName: 'Gemini 模型池' }
-            : { poolKey: 'Claude & GPT', poolLabel: 'Claude & GPT', poolName: 'Claude & GPT 模型池' };
+            : { poolKey: 'Claude & GPT', poolLabel: 'Claude', poolName: 'Claude 模型池' };
 
     const builder = ensurePoolBuilder(targetIdent);
     if (cfg?.label && !builder.models.includes(cfg.label)) {
@@ -407,8 +407,8 @@ export function buildOfficialQuotaPools(officialQuota, clientConfigs = []) {
   ensurePoolBuilder({ poolKey: 'Gemini', poolLabel: 'Gemini', poolName: 'Gemini 模型池' });
   ensurePoolBuilder({
     poolKey: 'Claude & GPT',
-    poolLabel: 'Claude & GPT',
-    poolName: 'Claude & GPT 模型池',
+    poolLabel: 'Claude',
+    poolName: 'Claude 模型池',
   });
 
   const quotaPoolsMap = new Map();

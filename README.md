@@ -154,7 +154,7 @@ https://github.com/user-attachments/assets/29f04184-591b-4369-a1a3-e85b27f504a1
 1. 克隆或下载仓库到 Antigravity 插件目录：
 
    ```bash
-   git clone https://github.com/kuromitechnology-bot/KuroGravity.git ~/.gemini/config/plugins/kurogravity
+   git clone https://github.com/Atlantahub/KuroGravity.git ~/.gemini/config/plugins/kurogravity
    ```
 
 2. 在 Antigravity 插件管理中启用 **KuroGravity**（使用纯净 CDP 模式需保留 `--remote-debugging-port=0`，插件也会在必要时提供一键快捷方式修复提示）。

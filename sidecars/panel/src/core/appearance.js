@@ -4,6 +4,8 @@
  * while strictly isolating `#ag-usage-monitor-capsule` from font scaling.
  */
 
+import { normalizeHexColor } from '../../shared/settings-normalization.mjs';
+
 export const THEME_ACCENT_PRESETS = Object.freeze([
   { key: 'host', labelKey: 'settings.gen.accentHost', cssColor: '' },
   { key: 'blue', labelKey: 'settings.gen.accentBlue', cssColor: 'hsl(217 84% 53%)' },
@@ -30,7 +32,15 @@ export const PANEL_SCALE_FACTORS = Object.freeze({
 
 export function normalizeClientThemeAccent(raw) {
   const val = String(raw ?? '').trim().toLowerCase();
-  return THEME_ACCENT_PRESETS.some((p) => p.key === val) ? val : 'host';
+  if (THEME_ACCENT_PRESETS.some((p) => p.key === val)) return val;
+  const hex = normalizeHexColor(val, '');
+  return hex || 'host';
+}
+
+export function computeContrastTextForHex(hexColor) {
+  const lum = parseCssColorLuminance(hexColor);
+  if (lum === null) return '#ffffff';
+  return lum > 0.56 ? '#141418' : '#ffffff';
 }
 
 export function normalizeClientFontScale(raw) {
@@ -427,13 +437,45 @@ export function resolveThemePresetAttr(explicitPreset) {
 
 export function applyAppearanceToRoot(
   targetEl,
-  _settings,
+  settings,
   { includeFontScale = true, themeEnabled, themePreset } = {}
 ) {
   if (!targetEl || !targetEl.style) return;
-  setOrClearStyleVar(targetEl, '--user-accent-primary', '');
-  setOrClearStyleVar(targetEl, '--user-accent-contrast', '');
-  setAttrIfChanged(targetEl, 'data-accent', 'host');
+  const accent = normalizeClientThemeAccent(settings?.themeAccent);
+  if (accent === 'host') {
+    setOrClearStyleVar(targetEl, '--user-accent-primary', '');
+    setOrClearStyleVar(targetEl, '--user-accent-contrast', '');
+    setAttrIfChanged(targetEl, 'data-accent', 'host');
+  } else {
+    const presetObj = THEME_ACCENT_PRESETS.find((p) => p.key === accent);
+    const accentColor = presetObj ? presetObj.cssColor : accent;
+    setOrClearStyleVar(targetEl, '--user-accent-primary', accentColor);
+    setOrClearStyleVar(
+      targetEl,
+      '--user-accent-contrast',
+      accent.startsWith('#') ? computeContrastTextForHex(accent) : '#ffffff'
+    );
+    setAttrIfChanged(targetEl, 'data-accent', presetObj ? presetObj.key : 'custom');
+  }
+
+  // Apply optional per-channel context color overrides (only when explicitly configured)
+  const CTX_VAR_MAP = {
+    assistant: '--ctx-assistant',
+    toolResults: '--ctx-tool-results',
+    userInput: '--ctx-user-input',
+    subagent: '--ctx-subagent',
+    systemTools: '--ctx-system-tools',
+    systemPrompt: '--ctx-system-prompt',
+    skills: '--ctx-skills',
+    userRules: '--ctx-user-rules',
+    mcpTools: '--ctx-mcp-tools',
+    checkpoint: '--ctx-checkpoint',
+  };
+  const chColors = settings?.contextChannelColors;
+  for (const [k, cssVar] of Object.entries(CTX_VAR_MAP)) {
+    const hex = chColors && typeof chColors === 'object' ? normalizeHexColor(chColors[k], '') : '';
+    setOrClearStyleVar(targetEl, cssVar, hex);
+  }
 
   const hostFont =
     typeof document !== 'undefined' ? document.body?.getAttribute?.('data-agy-font') || '' : '';

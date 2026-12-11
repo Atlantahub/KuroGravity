@@ -159,6 +159,7 @@ export function normalizeSuiteConfig(raw) {
     runningEffectIntensity: normalizeRunningEffectIntensity(safe.runningEffectIntensity),
     runningEffectRange: normalizeRunningEffectRange(safe.runningEffectRange),
     innerFlameEnabled: safe.innerFlameEnabled !== false,
+    composerSnowEnabled: safe.composerSnowEnabled === true,
     i18nEnabled: safe.i18nEnabled !== false,
     showLegacyZhBadge: false,
     effortSliderEnabled: safe.effortSliderEnabled !== false,
@@ -240,6 +241,7 @@ export function getSuiteModuleVersions(cfg) {
   const intensitySig = normalizeRunningEffectIntensity(resolvedCfg?.runningEffectIntensity);
   const rangeSig = normalizeRunningEffectRange(resolvedCfg?.runningEffectRange);
   const innerFlameFlag = resolvedCfg?.innerFlameEnabled !== false ? 1 : 0;
+  const composerSnowFlag = resolvedCfg?.composerSnowEnabled === true ? 1 : 0;
   const effortEnabledFlag = resolvedCfg?.effortSliderEnabled !== false ? 1 : 0;
   const effortStyleSig = normalizeEffortSliderStyle(resolvedCfg?.effortSliderStyle);
   const effortShakeFlag = resolvedCfg?.effortSliderShake !== false ? 1 : 0;
@@ -247,7 +249,7 @@ export function getSuiteModuleVersions(cfg) {
   const effortInkSig = normalizeEffortSliderInkFade(resolvedCfg?.effortSliderInkFade);
   const modelPosSig = normalizeModelSelectorPosition(resolvedCfg?.modelSelectorPosition);
   const perfSig = normalizePerformanceMode(resolvedCfg?.performanceMode);
-  const cfgSig = `${pluginVer}:${resolvedCfg?.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${intensitySig}:${rangeSig}:${innerFlameFlag}:${resolvedCfg?.i18nEnabled ? 1 : 0}:${resolvedCfg?.showLegacyZhBadge ? 1 : 0}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}`;
+  const cfgSig = `${pluginVer}:${resolvedCfg?.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${intensitySig}:${rangeSig}:${innerFlameFlag}:${composerSnowFlag}:${resolvedCfg?.i18nEnabled ? 1 : 0}:${resolvedCfg?.showLegacyZhBadge ? 1 : 0}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}`;
   const now = Date.now();
   if (
     !hasExplicitCfg &&
@@ -263,7 +265,7 @@ export function getSuiteModuleVersions(cfg) {
   const customMtime = getFileMtimeMs(CUSTOM_DICT_FILE);
   const effortMtime = getFileMtimeMs(EFFORT_SCRIPT_FILE);
   const versions = {
-    themeVer: `${themeMtime}:${pluginVer}:${resolvedCfg.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${innerFlameFlag}:${intensitySig}:${rangeSig}:${perfSig}`,
+    themeVer: `${themeMtime}:${pluginVer}:${resolvedCfg.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${innerFlameFlag}:${composerSnowFlag}:${intensitySig}:${rangeSig}:${perfSig}`,
     i18nVer: `${zhMtime}:${customMtime}:${resolvedCfg.i18nEnabled ? 1 : 0}:${resolvedCfg.showLegacyZhBadge ? 1 : 0}`,
     effortVer: `${effortMtime}:${pluginVer}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}`,
   };
@@ -304,6 +306,7 @@ export function buildThemeInjectionScript(forceReload = true) {
   window.__KUROMI_RUNNING_EFFECT_INTENSITY__ = ${JSON.stringify(cfg.runningEffectIntensity)};
   window.__KUROMI_RUNNING_EFFECT_RANGE__ = ${JSON.stringify(cfg.runningEffectRange)};
   window.__KUROMI_INNER_FLAME_ENABLED__ = ${JSON.stringify(cfg.innerFlameEnabled)};
+  window.__KUROMI_COMPOSER_SNOW_ENABLED__ = ${JSON.stringify(cfg.composerSnowEnabled)};
   window.__KUROMI_PERFORMANCE_MODE__ = ${JSON.stringify(cfg.performanceMode)};
   window.__KUROMI_THEME_VERSION__ = ${JSON.stringify(versions.themeVer)};
   window.__AGY_CODEX_THEME_FORCE_RELOAD__ = ${JSON.stringify(Boolean(forceReload))};
@@ -387,6 +390,9 @@ export async function executeSuiteAction(data, { syncWindowsFn = null } = {}) {
     }
     if (typeof payload.innerFlameEnabled === 'boolean') {
       patch.innerFlameEnabled = payload.innerFlameEnabled;
+    }
+    if (typeof payload.composerSnowEnabled === 'boolean') {
+      patch.composerSnowEnabled = payload.composerSnowEnabled;
     }
     if (typeof payload.i18nEnabled === 'boolean') patch.i18nEnabled = payload.i18nEnabled;
     if (typeof payload.showLegacyZhBadge === 'boolean') {

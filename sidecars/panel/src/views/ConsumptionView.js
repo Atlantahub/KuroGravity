@@ -116,8 +116,8 @@ function ceilToEndOfMinuteMs(ms) {
 function formatCyclePoolShortLabel(poolKey, poolLabel) {
   if (poolKey === 'Argon') return 'Argon';
   if (poolKey === 'Carbon') return 'Carbon';
-  if (poolKey === 'Claude & GPT') return 'Claude/GPT';
-  return poolLabel || poolKey;
+  if (poolKey === 'Claude & GPT') return 'Claude';
+  return /^claude\s*[&/]\s*gpt$/i.test(String(poolLabel || '').trim()) ? 'Claude' : poolLabel || poolKey;
 }
 
 function buildCyclePoolSelectOptions(pools, isCustomWeeklyMode = false) {
@@ -145,7 +145,8 @@ function buildCyclePoolSelectOptions(pools, isCustomWeeklyMode = false) {
     const p = list[i];
     const key = String(p?.poolKey || p?.family || '').trim();
     if (!key || key === 'Unknown') continue;
-    const label = String(p?.poolLabel || key).trim();
+    const rawLabel = String(p?.poolLabel || key).trim();
+    const label = /^claude\s*[&/]\s*gpt$/i.test(rawLabel) ? 'Claude' : rawLabel;
     const shortLabel = formatCyclePoolShortLabel(key, label);
     const metaParts = [];
     if (
@@ -946,6 +947,33 @@ export const ConsumptionView = defineComponent({
       monthlyGridEl,
     ]);
 
+    const safetyTitleSpan = h('span', { text: t('cons.safetyTitle') });
+    const safetyTotalLabel = h('span', { className: 'cons-safety-k', text: t('cons.safetyTotal') });
+    const safetyTotalVal = h('strong', { className: 'cons-safety-v text-mono', text: '0' });
+    const safetyHeavyLabel = h('span', { className: 'cons-safety-k', text: t('cons.safetyHeavy') });
+    const safetyHeavyVal = h('strong', { className: 'cons-safety-v text-mono', text: '0' });
+    const safetyLightLabel = h('span', { className: 'cons-safety-k', text: t('cons.safetyLight') });
+    const safetyLightVal = h('strong', { className: 'cons-safety-v text-mono', text: '0' });
+    const safetyTrigLabel = h('span', { className: 'cons-safety-k', text: t('cons.safetyTriggered') });
+    const safetyTrigVal = h('strong', { className: 'cons-safety-v text-mono', text: '0' });
+    const safetyCostLabel = h('span', { className: 'cons-safety-k', text: t('cons.safetyEstCost') });
+    const safetyCostVal = h('strong', { className: 'cons-safety-v text-mono', text: '$0.00' });
+    const safetyAuditPanel = h('section', { className: 'panel', hidden: true }, [
+      h('div', { className: 'panel-header' }, [
+        h('span', { className: 'panel-title' }, [
+          createSvgIcon('pulse', { size: 13 }),
+          safetyTitleSpan,
+        ]),
+      ]),
+      h('div', { className: 'cons-safety-grid' }, [
+        h('div', { className: 'cons-safety-cell' }, [safetyTotalLabel, safetyTotalVal]),
+        h('div', { className: 'cons-safety-cell' }, [safetyHeavyLabel, safetyHeavyVal]),
+        h('div', { className: 'cons-safety-cell' }, [safetyLightLabel, safetyLightVal]),
+        h('div', { className: 'cons-safety-cell' }, [safetyTrigLabel, safetyTrigVal]),
+        h('div', { className: 'cons-safety-cell' }, [safetyCostLabel, safetyCostVal]),
+      ]),
+    ]);
+
     const scrollInner = h(
       'div',
       {
@@ -953,6 +981,7 @@ export const ConsumptionView = defineComponent({
       },
       [
         overviewPanel,
+        safetyAuditPanel,
         trendPanel,
         rankingPanel,
         sourcesPanel,
@@ -1075,6 +1104,9 @@ export const ConsumptionView = defineComponent({
       const locale = i18nStore.getState().locale;
       const renderTuple = [
         locale,
+        slice.displayCurrency || 'auto',
+        slice.fxRatesUpdatedAtMs || 0,
+        slice.safetyAudit?.enabled ? Number(slice.safetyAudit?.totalCalls || 0) : -1,
         slice.range,
         activePoolFilter,
         cycleOptionsSig,
@@ -1177,7 +1209,7 @@ export const ConsumptionView = defineComponent({
       });
 
       // 2-5. 统一解析展示模式与全局确定性模型配色映射（确保趋势浮层、模型排行圆点、客户端来源条、月度堆叠柱四处完全同色）
-      const localeSig = i18nStore.getState().locale;
+      const localeSig = `${i18nStore.getState().locale}:${slice.displayCurrency || 'auto'}:${slice.fxRatesUpdatedAtMs || 0}`;
       const displaySettings = {
         modelDisplayMode: normalizeModelDisplayMode(
           slice.modelDisplayMode,
@@ -1562,7 +1594,7 @@ export const ConsumptionView = defineComponent({
             mCalls > 0 && Number(m.unpricedCalls || 0) >= mCalls && !(cVal > 0);
           patchText(
             col.costText,
-            isMonthUnpriced ? '—' : cVal >= 10 ? `$${Math.round(cVal)}` : `$${cVal.toFixed(2)}`
+            isMonthUnpriced ? '—' : formatUsd(cVal)
           );
           patchText(col.tokText, formatTokensPrecise(mTot));
 
@@ -1615,6 +1647,17 @@ export const ConsumptionView = defineComponent({
         hideBreakdownPopover();
       }
 
+      const sa = slice.safetyAudit;
+      const showSa = Boolean(sa && sa.enabled === true);
+      patchAttr(safetyAuditPanel, 'hidden', !showSa);
+      if (showSa) {
+        patchText(safetyTotalVal, String(Number(sa.totalCalls ?? sa.totalChecks) || 0));
+        patchText(safetyHeavyVal, String(Number(sa.heavyCalls ?? sa.heavyChecks) || 0));
+        patchText(safetyLightVal, String(Number(sa.lightCalls ?? sa.lightChecks) || 0));
+        patchText(safetyTrigVal, String(Number(sa.triggeredCount) || 0));
+        patchText(safetyCostVal, formatUsd(Number(sa.estCostUsd) || 0));
+      }
+
       viewScrollbar.refresh();
     }
 
@@ -1626,6 +1669,9 @@ export const ConsumptionView = defineComponent({
         customEndMs: st.customEndMs,
         quotaPools: st.telemetry?.quotas?.pools,
         weeklyLimitMode: st.telemetry?.settings?.weeklyLimitMode,
+        displayCurrency: st.telemetry?.settings?.displayCurrency || 'auto',
+        fxRatesUpdatedAtMs: st.telemetry?.fxRates?.updatedAtMs || 0,
+        safetyAudit: st.telemetry?.safetyAudit,
         consumption: st.telemetry?.consumption,
         modelBreakdown: st.telemetry?.modelBreakdown,
         modelDisplayMode: normalizeModelDisplayMode(
@@ -1688,6 +1734,12 @@ export const ConsumptionView = defineComponent({
       patchText(newInputLabel, t('cons.newInput'));
       patchText(cacheReadLabel, t('cons.cacheRead'));
       patchText(outputUsageLabel, t('cons.outputUsage'));
+      patchText(safetyTitleSpan, t('cons.safetyTitle'));
+      patchText(safetyTotalLabel, t('cons.safetyTotal'));
+      patchText(safetyHeavyLabel, t('cons.safetyHeavy'));
+      patchText(safetyLightLabel, t('cons.safetyLight'));
+      patchText(safetyTrigLabel, t('cons.safetyTriggered'));
+      patchText(safetyCostLabel, t('cons.safetyEstCost'));
       consExportMenu.refs.setAriaLabel(t('cons.exportMenuAria'));
       consExportMenu.refs.updateItemLabels({
         xlsx: { label: t('cons.exportXlsx'), title: t('cons.exportXlsxTip') },

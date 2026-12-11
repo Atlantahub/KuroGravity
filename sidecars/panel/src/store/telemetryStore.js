@@ -3,6 +3,21 @@
  * and granular slice updates.
  */
 
+import { setDisplayCurrencyRuntime } from '../core/formatters.js';
+import { setMetricStageRulesRuntime } from '../../shared/telemetry-display-rules.mjs';
+import {
+  normalizeContextChannelColors,
+  normalizeDetectExternalQuotaUsage,
+  normalizeDisplayCurrency,
+  normalizeMetricStageRules,
+  normalizeQuotaDisplayMode,
+  normalizeQuotaPaceMarker,
+  normalizeQuotaResetTimeFormat,
+  normalizeQuotaVisualStyle,
+  normalizeSafetyAuditMonitorEnabled,
+  normalizeShowStepSafetyBadge,
+  normalizeStructurePresets,
+} from '../../shared/settings-normalization.mjs';
 import { createReactiveStore } from '../core/reactive.js';
 import {
   abortSidecarApiKey,
@@ -162,6 +177,20 @@ export const telemetryStore = createReactiveStore({
   minuteTick: 0,
   telemetry: null,
 });
+
+telemetryStore.subscribe(
+  (st) => ({
+    currency: st.telemetry?.settings?.displayCurrency,
+    fxRates: st.telemetry?.fxRates,
+    metricStageRules: st.telemetry?.settings?.metricStageRules,
+  }),
+  ({ currency, fxRates, metricStageRules }) => {
+    setDisplayCurrencyRuntime({ currency, fxRates });
+    if (metricStageRules) {
+      setMetricStageRulesRuntime(metricStageRules);
+    }
+  }
+);
 
 let pollTimer = null;
 let feedbackTimer = null;
@@ -700,6 +729,24 @@ export function isEquivalentTelemetry(prev, next) {
   if (!sameArr(pSet?.overviewModules, nSet?.overviewModules)) return false;
   if (!sameArr(pSet?.overviewMetrics, nSet?.overviewMetrics)) return false;
   if (!sameArr(pSet?.stepTableColumns, nSet?.stepTableColumns)) return false;
+  if (
+    (pSet?.displayCurrency || 'auto') !== (nSet?.displayCurrency || 'auto') ||
+    (pSet?.quotaDisplayMode || 'remaining') !== (nSet?.quotaDisplayMode || 'remaining') ||
+    (pSet?.quotaVisualStyle || 'bar') !== (nSet?.quotaVisualStyle || 'bar') ||
+    (pSet?.quotaResetTimeFormat || 'relative') !== (nSet?.quotaResetTimeFormat || 'relative') ||
+    (pSet?.quotaPaceMarker || 'off') !== (nSet?.quotaPaceMarker || 'off') ||
+    Boolean(pSet?.safetyAuditMonitorEnabled) !== Boolean(nSet?.safetyAuditMonitorEnabled) ||
+    Boolean(pSet?.detectExternalQuotaUsage) !== Boolean(nSet?.detectExternalQuotaUsage) ||
+    Boolean(pSet?.showStepSafetyBadge) !== Boolean(nSet?.showStepSafetyBadge) ||
+    Boolean(pSet?.promptCacheAlertEnabled) !== Boolean(nSet?.promptCacheAlertEnabled) ||
+    JSON.stringify(pSet?.metricStageRules || null) !== JSON.stringify(nSet?.metricStageRules || null) ||
+    JSON.stringify(pSet?.contextChannelColors || null) !== JSON.stringify(nSet?.contextChannelColors || null) ||
+    JSON.stringify(pSet?.structurePresets || null) !== JSON.stringify(nSet?.structurePresets || null) ||
+    Number(prev.fxRates?.updatedAtMs || 0) !== Number(next.fxRates?.updatedAtMs || 0) ||
+    Number(prev.safetyAudit?.totalCalls || 0) !== Number(next.safetyAudit?.totalCalls || 0)
+  ) {
+    return false;
+  }
 
   // 2. 比对云端状态与桥接健康度
   const pWb = prev.windowBridge;
@@ -2050,6 +2097,44 @@ export async function saveSettingsPatch(patch) {
   }
   if (Object.prototype.hasOwnProperty.call(safePatch, 'autoSwitchEnabled')) {
     safePatch.autoSwitchEnabled = normalizeAutoSwitchEnabled(safePatch.autoSwitchEnabled);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'displayCurrency')) {
+    safePatch.displayCurrency = normalizeDisplayCurrency(safePatch.displayCurrency);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'quotaDisplayMode')) {
+    safePatch.quotaDisplayMode = normalizeQuotaDisplayMode(safePatch.quotaDisplayMode);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'quotaVisualStyle')) {
+    safePatch.quotaVisualStyle = normalizeQuotaVisualStyle(safePatch.quotaVisualStyle);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'quotaResetTimeFormat')) {
+    safePatch.quotaResetTimeFormat = normalizeQuotaResetTimeFormat(safePatch.quotaResetTimeFormat);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'quotaPaceMarker')) {
+    safePatch.quotaPaceMarker = normalizeQuotaPaceMarker(safePatch.quotaPaceMarker);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'safetyAuditMonitorEnabled')) {
+    safePatch.safetyAuditMonitorEnabled = normalizeSafetyAuditMonitorEnabled(
+      safePatch.safetyAuditMonitorEnabled
+    );
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'detectExternalQuotaUsage')) {
+    safePatch.detectExternalQuotaUsage = normalizeDetectExternalQuotaUsage(
+      safePatch.detectExternalQuotaUsage
+    );
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'showStepSafetyBadge')) {
+    safePatch.showStepSafetyBadge = normalizeShowStepSafetyBadge(safePatch.showStepSafetyBadge);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'metricStageRules')) {
+    safePatch.metricStageRules = normalizeMetricStageRules(safePatch.metricStageRules);
+    setMetricStageRulesRuntime(safePatch.metricStageRules);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'contextChannelColors')) {
+    safePatch.contextChannelColors = normalizeContextChannelColors(safePatch.contextChannelColors);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'structurePresets')) {
+    safePatch.structurePresets = normalizeStructurePresets(safePatch.structurePresets);
   }
   if (Object.prototype.hasOwnProperty.call(safePatch, 'autoSwitchThresholdPct')) {
     safePatch.autoSwitchThresholdPct = normalizeAutoSwitchThresholdPct(safePatch.autoSwitchThresholdPct);

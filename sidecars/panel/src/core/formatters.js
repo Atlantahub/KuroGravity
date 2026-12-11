@@ -5,6 +5,8 @@
 
 import { isEnglishLocale, t } from '../i18n/index.js';
 import {
+  CURRENCY_META,
+  normalizeDisplayCurrency,
   normalizeModelDisplayMode,
   normalizeOrchestratorIdMode,
 } from '../../shared/settings-normalization.mjs';
@@ -94,8 +96,65 @@ export function formatTokensPrecise(num) {
   return String(Math.round(n));
 }
 
-export function formatCnyApprox(usdAmount, rate = 7.2) {
-  const rmb = Number(usdAmount || 0) * rate;
+const fxRuntimeState = {
+  currency: 'auto',
+  rates: Object.fromEntries(
+    Object.entries(CURRENCY_META).map(([k, v]) => [k, Number(v.fallbackRate || 1)])
+  ),
+  source: 'fallback',
+  updatedAtMs: 0,
+};
+
+export function setDisplayCurrencyRuntime({ currency, fxRates } = {}) {
+  if (currency !== undefined) {
+    fxRuntimeState.currency = normalizeDisplayCurrency(currency);
+  }
+  if (fxRates && typeof fxRates === 'object') {
+    if (fxRates.rates && typeof fxRates.rates === 'object') {
+      for (const [k, v] of Object.entries(fxRates.rates)) {
+        const num = Number(v);
+        if (Number.isFinite(num) && num > 0) fxRuntimeState.rates[k] = num;
+      }
+    }
+    if (fxRates.source) fxRuntimeState.source = fxRates.source;
+    if (Number(fxRates.updatedAtMs) > 0) fxRuntimeState.updatedAtMs = Number(fxRates.updatedAtMs);
+  }
+}
+
+export function getActiveCurrencyInfo() {
+  const mode = fxRuntimeState.currency;
+  const code = mode === 'auto' ? 'USD' : mode;
+  const meta = CURRENCY_META[code] || CURRENCY_META.USD;
+  const rate = code === 'USD' ? 1 : Number(fxRuntimeState.rates[code] || meta.fallbackRate || 1);
+  return {
+    mode,
+    code: meta.code,
+    symbol: meta.symbol,
+    decimals: meta.decimals,
+    rate,
+    source: fxRuntimeState.source,
+    updatedAtMs: fxRuntimeState.updatedAtMs,
+  };
+}
+
+export function formatCnyApprox(usdAmount, rate = null) {
+  const active = getActiveCurrencyInfo();
+  if (active.mode !== 'auto') {
+    const valUsd = Number(usdAmount || 0);
+    if (active.code === 'USD') {
+      const cnyRate = Number(fxRuntimeState.rates.CNY || CURRENCY_META.CNY.fallbackRate);
+      const rmb = valUsd * cnyRate;
+      if (rmb <= 0) return '≈ ¥0';
+      return rmb >= 10 ? `≈ ¥${Math.round(rmb)}` : `≈ ¥${rmb.toFixed(1)}`;
+    }
+    if (valUsd <= 0) return '≈ $0.00';
+    return valUsd >= 10 ? `≈ $${valUsd.toFixed(1)}` : `≈ $${valUsd.toFixed(2)}`;
+  }
+  const effRate =
+    Number.isFinite(Number(rate)) && Number(rate) > 0
+      ? Number(rate)
+      : Number(fxRuntimeState.rates.CNY || CURRENCY_META.CNY.fallbackRate);
+  const rmb = Number(usdAmount || 0) * effRate;
   if (rmb <= 0) return '≈ ¥0';
   if (rmb >= 10) return `≈ ¥${Math.round(rmb)}`;
   return `≈ ¥${rmb.toFixed(1)}`;
@@ -188,14 +247,24 @@ export function formatTrendSlotFullLabel(slot, { locale, showFullYear = false } 
   return rawFull || rawShort;
 }
 
-export function formatUsd(amount, { precise = false } = {}) {
+export function formatUsd(amount, { precise = false, currency = null } = {}) {
   if (amount == null || !Number.isFinite(Number(amount))) return t('fmt.pending');
-  const val = Number(amount || 0);
-  if (precise) {
-    if (val > 0 && val < 0.001) return '<$0.001';
-    return val >= 1 ? `$${val.toFixed(2)}` : `$${val.toFixed(3)}`;
+  const active = getActiveCurrencyInfo();
+  const effCode = currency ? normalizeDisplayCurrency(currency) : active.code;
+  const meta = CURRENCY_META[effCode === 'auto' ? 'USD' : effCode] || CURRENCY_META.USD;
+  const rate =
+    meta.code === 'USD' ? 1 : Number(fxRuntimeState.rates[meta.code] || meta.fallbackRate || 1);
+  const val = Number(amount || 0) * rate;
+  const sym = meta.symbol;
+  if (meta.decimals === 0) {
+    if (val > 0 && val < 1) return precise ? `${sym}${val.toFixed(2)}` : `<${sym}1`;
+    return `${sym}${Math.round(val).toLocaleString()}`;
   }
-  return `$${val.toFixed(2)}`;
+  if (precise) {
+    if (val > 0 && val < 0.001) return `<${sym}0.001`;
+    return val >= 1 ? `${sym}${val.toFixed(2)}` : `${sym}${val.toFixed(3)}`;
+  }
+  return `${sym}${val.toFixed(2)}`;
 }
 
 const SPEED_REASON_LABELS = {
@@ -504,22 +573,69 @@ export function sampleSummary(summary) {
   return t('fmt.sampleSteps', { valid, total: valid + excluded });
 }
 
-export function formatCountdown(isoTime, nowMs = Date.now()) {
+export function formatCompactDurationMs(durationMs) {
+  const ms = Number(durationMs);
+  if (!Number.isFinite(ms) || ms <= 0) return '<1m';
+  const totalMinutes = Math.round(ms / 60_000);
+  if (totalMinutes < 1) return '<1m';
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return `${minutes}m`;
+}
+
+function formatResetRelativeMs(diffMs) {
+  const ms = Math.max(0, Number(diffMs) || 0);
+  if (ms < 60_000) return t('fmt.resetUnder1m');
+  const totalMinutes = Math.floor(ms / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return t('fmt.resetDaysHours', { d: days, h: hours });
+  if (hours > 0) return t('fmt.resetHoursMins', { h: hours, m: minutes });
+  return t('fmt.resetMins', { m: minutes });
+}
+
+function formatExactResetClock(targetMs, nowMs = Date.now()) {
+  const d = new Date(targetMs);
+  const nowD = new Date(nowMs);
+  const pad = (n) => String(n).padStart(2, '0');
+  const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const sameDay =
+    d.getFullYear() === nowD.getFullYear() &&
+    d.getMonth() === nowD.getMonth() &&
+    d.getDate() === nowD.getDate();
+  if (sameDay) return hhmm;
+  if (isEnglishLocale()) {
+    return `${EN_MONTH_SHORT[d.getMonth()]} ${d.getDate()} ${hhmm}`;
+  }
+  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`;
+}
+
+export function formatCountdown(isoTime, nowMs = Date.now(), { format = 'relative' } = {}) {
   if (!isoTime) return t('fmt.resetUnknown');
   const targetMs = Date.parse(isoTime);
   if (!Number.isFinite(targetMs) || targetMs <= 0) return t('fmt.resetUnknown');
   const diffMs = targetMs - nowMs;
   if (diffMs <= 0) return t('fmt.resetSoon');
-  if (diffMs < 60_000) return t('fmt.resetUnder1m');
+  if (format === 'exact') {
+    return formatExactResetClock(targetMs, nowMs);
+  }
+  return formatResetRelativeMs(diffMs);
+}
 
-  const totalMinutes = Math.floor(diffMs / 60000);
-  const days = Math.floor(totalMinutes / (60 * 24));
-  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
-  const minutes = totalMinutes % 60;
-
-  if (days > 0) return t('fmt.resetDaysHours', { d: days, h: hours });
-  if (hours > 0) return t('fmt.resetHoursMins', { h: hours, m: minutes });
-  return t('fmt.resetMins', { m: minutes });
+export function formatAlternateResetTime(isoTime, arg2 = Date.now(), arg3 = 'relative') {
+  if (!isoTime) return '';
+  const nowMs = typeof arg2 === 'number' ? arg2 : typeof arg3 === 'number' ? arg3 : Date.now();
+  const currentFormat = typeof arg2 === 'string' ? arg2 : typeof arg3 === 'string' ? arg3 : 'relative';
+  const targetMs = Date.parse(isoTime);
+  if (!Number.isFinite(targetMs) || targetMs <= nowMs) return '';
+  if (currentFormat === 'exact') {
+    return t('quota.altRelativeTip', { time: formatCompactDurationMs(targetMs - nowMs) });
+  }
+  return t('quota.altExactTip', { time: formatExactResetClock(targetMs, nowMs) });
 }
 
 export function formatCompactDateTime(ms) {

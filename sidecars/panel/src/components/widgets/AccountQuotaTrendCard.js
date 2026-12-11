@@ -971,11 +971,15 @@ export const AccountQuotaTrendCard = defineComponent({
           ? latestState.activePools || []
           : savedEntry?.pools || [];
 
+      const normLabel = (v, fallback) => {
+        const s = String(v || fallback || '').trim();
+        return /^claude\s*[&/]\s*gpt$/i.test(s) ? 'Claude' : s;
+      };
       const merged = new Map();
       for (const [pk, hEntry] of Object.entries(histPools)) {
         merged.set(pk, {
           poolKey: pk,
-          label: hEntry.label || pk,
+          label: normLabel(hEntry.label, pk),
           reset5hMs: Number(hEntry.reset5hMs) || 0,
           resetWeeklyMs: Number(hEntry.resetWeeklyMs) || 0,
           points: Array.isArray(hEntry.points) ? hEntry.points.slice() : [],
@@ -991,7 +995,7 @@ export const AccountQuotaTrendCard = defineComponent({
         if (!item) {
           item = {
             poolKey: pk,
-            label: String(lp?.poolLabel || pk),
+            label: normLabel(lp?.poolLabel, pk),
             reset5hMs: 0,
             resetWeeklyMs: 0,
             points: [],
@@ -1000,7 +1004,7 @@ export const AccountQuotaTrendCard = defineComponent({
           };
           merged.set(pk, item);
         }
-        if (lp?.poolLabel) item.label = String(lp.poolLabel);
+        if (lp?.poolLabel) item.label = normLabel(lp.poolLabel, pk);
         const r5Ms = Date.parse(lp?.resetTime || '');
         const rWMs = Date.parse(lp?.weeklyResetTime || '');
         if (Number.isFinite(r5Ms) && r5Ms > 0) item.reset5hMs = r5Ms;
@@ -1071,8 +1075,8 @@ export const AccountQuotaTrendCard = defineComponent({
         },
         ...mergedPools.map((p) => ({
           value: p.poolKey,
-          label: p.poolKey === 'Claude & GPT' ? 'Claude/GPT' : p.label,
-          title: p.label,
+          label: p.poolKey === 'Claude & GPT' ? 'Claude' : p.label,
+          title: p.poolKey === 'Claude & GPT' ? 'Claude' : p.label,
         })),
       ];
       poolSelect.setProps({ modelValue: selectedPool, options: poolOpts });

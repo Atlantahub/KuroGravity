@@ -100,6 +100,7 @@ function readSuiteConfigSnapshot() {
     runningEffectIntensity: normalizeRunningEffectIntensity(raw.runningEffectIntensity),
     runningEffectRange: normalizeRunningEffectRange(raw.runningEffectRange),
     innerFlameEnabled: raw.innerFlameEnabled !== false,
+    composerSnowEnabled: raw.composerSnowEnabled === true,
     i18nEnabled: raw.i18nEnabled !== false,
     showLegacyZhBadge: false,
     effortSliderEnabled: raw.effortSliderEnabled !== false,
@@ -191,7 +192,7 @@ export async function reloadViaCdp() {
   const zhCode = fs.existsSync(zhFile) ? fs.readFileSync(zhFile, 'utf8') : '';
 
   const pluginVer = readPluginVersion();
-  const themeVer = `${getMtime(themeFile)}:${pluginVer}:${cfg.themeEnabled ? 1 : 0}:${cfg.themePreset}:${cfg.runningEffect}:${cfg.innerFlameEnabled ? 1 : 0}:${cfg.runningEffectIntensity}:${cfg.runningEffectRange}:${cfg.performanceMode}`;
+  const themeVer = `${getMtime(themeFile)}:${pluginVer}:${cfg.themeEnabled ? 1 : 0}:${cfg.themePreset}:${cfg.runningEffect}:${cfg.innerFlameEnabled ? 1 : 0}:${cfg.composerSnowEnabled ? 1 : 0}:${cfg.runningEffectIntensity}:${cfg.runningEffectRange}:${cfg.performanceMode}`;
   const i18nVer = `${getMtime(zhFile)}:${getMtime(customDictFile)}:${cfg.i18nEnabled ? 1 : 0}:0`;
   const effortVer = `${getMtime(effortFile)}:${pluginVer}:${cfg.effortSliderEnabled ? 1 : 0}:${cfg.effortSliderStyle}:${cfg.effortSliderShake ? 1 : 0}:${cfg.effortSliderTintTrigger ? 1 : 0}:${cfg.effortSliderInkFade}:${cfg.performanceMode}`;
 
@@ -213,6 +214,7 @@ export async function reloadViaCdp() {
         window.__KUROMI_RUNNING_EFFECT_INTENSITY__ = ${JSON.stringify(cfg.runningEffectIntensity)};
         window.__KUROMI_RUNNING_EFFECT_RANGE__ = ${JSON.stringify(cfg.runningEffectRange)};
         window.__KUROMI_INNER_FLAME_ENABLED__ = ${JSON.stringify(Boolean(cfg.innerFlameEnabled))};
+        window.__KUROMI_COMPOSER_SNOW_ENABLED__ = ${JSON.stringify(Boolean(cfg.composerSnowEnabled))};
         window.__KUROMI_PERFORMANCE_MODE__ = ${JSON.stringify(cfg.performanceMode)};
         window.__KUROMI_THEME_VERSION__ = ${JSON.stringify(themeVer)};
         window.__AGY_CODEX_THEME_FORCE_RELOAD__ = true;

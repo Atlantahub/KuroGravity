@@ -33,6 +33,15 @@ import {
   patchText,
 } from '../../core/domPatch.js';
 import { formatCountdown, formatPctNumber } from '../../core/formatters.js';
+import { copyTextWithFeedback } from '../../core/fileExportClient.js';
+import {
+  normalizePromptCacheOverlayAlert,
+} from '../../../shared/settings-normalization.mjs';
+import {
+  evaluatePromptCacheStatus,
+  formatPromptCacheContextSummary,
+  formatPromptCacheCountdown,
+} from '../../../shared/telemetry-display-rules.mjs';
 import {
   callSidecarApi,
   deliverCdpBridgeResponses,
@@ -984,7 +993,7 @@ export function mountWindowOverlay() {
     const prev = topbarAccountMetaMap.get(key) || {};
     const curTier =
       normalizeAccountTier(prev.manualTier) ||
-      normalizeAccountTier(prev.tierName, prev.tierId, prev.tier) ||
+      normalizeAccountTier(prev.tierId, prev.tierName, prev.tier) ||
       'free';
     const nextIdx = (TIER_CYCLE_ORDER.indexOf(curTier) + 1) % TIER_CYCLE_ORDER.length;
     const nextTier = TIER_CYCLE_ORDER[nextIdx];
@@ -1001,13 +1010,12 @@ export function mountWindowOverlay() {
   }
 
   function normalizeAccountTier(...sources) {
-    const items = sources.map((raw) => String(raw || '').trim()).filter(Boolean);
-    for (const text of items) {
+    for (const raw of sources) {
+      const text = String(raw || '').trim();
+      if (!text) continue;
       if (/\bultra\b/i.test(text)) return 'ultra';
       if (/\bpro\b/i.test(text)) return 'pro';
       if (/\bplus\b/i.test(text)) return 'plus';
-    }
-    for (const text of items) {
       if (/\bfree\b|\bstarter\b|\bstandard\b|\blegacy\b|\bbasic\b/i.test(text)) return 'free';
     }
     return '';
@@ -1063,8 +1071,8 @@ export function mountWindowOverlay() {
     const tierName = tel?.account?.tierName || prev.tierName || '';
     const tierId = tel?.account?.tierId || prev.tierId || '';
     const tier =
-      normalizeAccountTier(tierName, tierId, tel?.account?.planName) ||
-      normalizeAccountTier(prev.tierName, prev.tierId, prev.tier) ||
+      normalizeAccountTier(tierId, tierName, tel?.account?.planName) ||
+      normalizeAccountTier(prev.tierId, prev.tierName, prev.tier) ||
       '';
     const liveName = String(tel?.account?.name || '').trim();
     const liveAvatar =
@@ -1097,8 +1105,8 @@ export function mountWindowOverlay() {
       const prev = topbarAccountMetaMap.get(k) || {};
       const infoPct = parseOptionalPct(info.gemini5hPct);
       const resolvedTier =
-        normalizeAccountTier(info.tierName, info.tierId, info.tier) ||
-        normalizeAccountTier(prev.tierName, prev.tierId, prev.tier) ||
+        normalizeAccountTier(info.tierId, info.tierName, info.tier) ||
+        normalizeAccountTier(prev.tierId, prev.tierName, prev.tier) ||
         '';
       topbarAccountMetaMap.set(k, {
         ...prev,
@@ -1155,7 +1163,7 @@ export function mountWindowOverlay() {
         const qRes = await callSidecarApi('/api/accounts/update', {
           method: 'POST',
           body: { action: 'quota', email: em },
-          cdpTimeoutMs: 12000,
+          cdpTimeoutMs: 26000,
         }).catch(() => null);
         if (typeof qRes?.actionNonce === 'string' && qRes.actionNonce) {
           topbarAccountNonce = qRes.actionNonce;
@@ -1168,7 +1176,7 @@ export function mountWindowOverlay() {
             topbarAccountMetaMap.set(em, {
               ...prev,
               name: qRes.name || prev.name || '',
-              tier: normalizeAccountTier(qRes.tierName, qRes.tierId, qRes.tier) || prev.tier || '',
+              tier: normalizeAccountTier(qRes.tierId, qRes.tierName, qRes.tier) || prev.tier || '',
               tierId: qRes.tierId || prev.tierId || '',
               tierName: qRes.tierName || prev.tierName || '',
             });
@@ -1277,7 +1285,7 @@ export function mountWindowOverlay() {
         const meta = topbarAccountMetaMap.get(email) || {};
         const displayName = meta.name || shortEmail;
         const initial = ((displayName || shortEmail)[0] || 'U').toUpperCase();
-        const tier = normalizeAccountTier(meta.tierName, meta.tierId, meta.tier);
+        const tier = normalizeAccountTier(meta.tierId, meta.tierName, meta.tier);
         const qWinLabel = meta.quotaWindow || '5h';
         let pct = parseOptionalPct(meta.gemini5hPct);
         const resetMs = meta.resetTime ? Date.parse(meta.resetTime) : NaN;
@@ -1437,7 +1445,7 @@ export function mountWindowOverlay() {
       patchAttr(topbarAccountEmail, 'hidden', true);
     }
 
-    const tier = normalizeAccountTier(activeMeta?.tierName, activeMeta?.tierId, activeMeta?.tier);
+    const tier = normalizeAccountTier(activeMeta?.tierId, activeMeta?.tierName, activeMeta?.tier);
     if (tier) {
       patchText(topbarAccountTierTag, tier.toUpperCase());
       topbarAccountTierTag.className = `wm-account-tier-tag tier-${tier}`;
@@ -2045,10 +2053,19 @@ export function mountWindowOverlay() {
     suiteNavBtn.setAttribute('data-active', 'true');
     uiStore.setState({ suiteStageOpen: true, suiteStageTab: tabKey || 'suite' }, { sync: true });
     const consoleInst = ensureSuiteConsoleMounted();
-    applyAppearanceToRoot(consoleInst.el, telemetryStore.getState().telemetry?.settings, {
+    const curTel = telemetryStore.getState().telemetry;
+    applyAppearanceToRoot(suiteStageHost, curTel?.settings, {
       includeFontScale: true,
+      themeEnabled: curTel?.suiteThemeEnabled,
+      themePreset: curTel?.suiteThemePreset,
+    });
+    applyAppearanceToRoot(consoleInst.el, curTel?.settings, {
+      includeFontScale: true,
+      themeEnabled: curTel?.suiteThemeEnabled,
+      themePreset: curTel?.suiteThemePreset,
     });
     consoleInst.refs.onOpen(tabKey || 'suite');
+    syncPromptCacheOverlayAlert(curTel);
     window.dispatchEvent(new Event('resize'));
   }
 
@@ -2058,6 +2075,7 @@ export function mountWindowOverlay() {
     document.body?.removeAttribute('data-agy-kuromi-suite-active');
     suiteNavBtn.setAttribute('data-active', 'false');
     uiStore.setState({ suiteStageOpen: false }, { sync: true });
+    syncPromptCacheOverlayAlert(telemetryStore.getState().telemetry);
     window.dispatchEvent(new Event('resize'));
   }
 
@@ -2111,7 +2129,8 @@ export function mountWindowOverlay() {
     const colorScheme = portalHost.getAttribute?.('data-color-scheme') || 'light';
     const kuromiTheme = portalHost.getAttribute?.('data-kuromi-theme') || 'on';
     const themePreset = portalHost.getAttribute?.('data-theme-preset') || 'kuromi';
-    for (const el of [popoverEl, hoverTipEl, quotaHoverEl, multiPanelEl, topbarAccountMenu]) {
+    for (const el of [popoverEl, hoverTipEl, quotaHoverEl, multiPanelEl, topbarAccountMenu, cacheAlertToastEl]) {
+      if (!el) continue;
       if (el.getAttribute?.('data-font-scale') !== scaleKey) {
         el.setAttribute?.('data-font-scale', scaleKey);
       }
@@ -2136,11 +2155,214 @@ export function mountWindowOverlay() {
     }
   }
 
+  // --- 2.5 主会话 Prompt Cache 临期悬浮提醒（含红光边缘与一键复制 /compact，避让顶部额度条和冬日积雪） ---
+  const cacheAlertGlowEl = h('div', {
+    className: 'wm-cache-alert-glow',
+    'aria-hidden': 'true',
+    hidden: true,
+  });
+  const cacheAlertTitleEl = h('div', { className: 'wm-cache-alert-title', text: '' });
+  const cacheAlertMetaEl = h('div', { className: 'wm-cache-alert-meta text-mono', text: '' });
+  const cacheAlertCopyTextEl = h('span', { text: t('promptCache.copyCompactBtn') });
+  let activeCacheAlertCycleKey = '';
+  let cacheAlertCopyTimer = null;
+  let cacheAlertTickTimer = null;
+  const dismissedCacheAlertCycles = new Set();
+
+  function rememberDismissedCacheCycle(cycleKey) {
+    if (!cycleKey) return;
+    if (dismissedCacheAlertCycles.has(cycleKey)) dismissedCacheAlertCycles.delete(cycleKey);
+    dismissedCacheAlertCycles.add(cycleKey);
+    while (dismissedCacheAlertCycles.size > 32) {
+      const oldest = dismissedCacheAlertCycles.values().next().value;
+      if (!oldest) break;
+      dismissedCacheAlertCycles.delete(oldest);
+    }
+  }
+
+  function stopCacheAlertTicker() {
+    if (cacheAlertTickTimer) {
+      clearInterval(cacheAlertTickTimer);
+      cacheAlertTickTimer = null;
+    }
+  }
+
+  function hideCacheAlertBanner({ markDismissed = false } = {}) {
+    if (markDismissed && activeCacheAlertCycleKey) {
+      rememberDismissedCacheCycle(activeCacheAlertCycleKey);
+    }
+    activeCacheAlertCycleKey = '';
+    if (cacheAlertCopyTimer) {
+      clearTimeout(cacheAlertCopyTimer);
+      cacheAlertCopyTimer = null;
+    }
+    patchText(cacheAlertCopyTextEl, t('promptCache.copyCompactBtn'));
+    patchAttr(cacheAlertGlowEl, 'hidden', true);
+    patchAttr(cacheAlertToastEl, 'hidden', true);
+  }
+
+  const cacheAlertCopyBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'wm-cache-alert-copy-btn',
+      onClick: async (e) => {
+        e?.stopPropagation?.();
+        const ok = await copyTextWithFeedback('/compact', t('promptCache.copiedCompactToast'));
+        if (disposed) return;
+        if (ok) {
+          patchText(cacheAlertCopyTextEl, t('promptCache.copiedCompactBtn'));
+          if (cacheAlertCopyTimer) clearTimeout(cacheAlertCopyTimer);
+          cacheAlertCopyTimer = setTimeout(() => {
+            cacheAlertCopyTimer = null;
+            if (!disposed) patchText(cacheAlertCopyTextEl, t('promptCache.copyCompactBtn'));
+          }, 1800);
+        }
+      },
+    },
+    [createSvgIcon('copy', { size: 11 }), cacheAlertCopyTextEl]
+  );
+
+  const cacheAlertDismissBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'wm-cache-alert-dismiss-btn',
+      'aria-label': t('promptCache.dismissAlert'),
+      title: t('promptCache.dismissAlert'),
+      onClick: (e) => {
+        e?.stopPropagation?.();
+        hideCacheAlertBanner({ markDismissed: true });
+      },
+    },
+    [createSvgIcon('close', { size: 11 })]
+  );
+
+  const cacheAlertToastEl = h(
+    'div',
+    {
+      className: 'wm-cache-alert-toast',
+      role: 'status',
+      'aria-live': 'polite',
+      hidden: true,
+      'data-agy-zh-guard': '1',
+    },
+    [
+      h('div', { className: 'wm-cache-alert-icon' }, [createSvgIcon('clock', { size: 14 })]),
+      h('div', { className: 'wm-cache-alert-copy' }, [cacheAlertTitleEl, cacheAlertMetaEl]),
+      h('div', { className: 'wm-cache-alert-actions' }, [cacheAlertCopyBtn, cacheAlertDismissBtn]),
+    ]
+  );
+
   portalShadow.appendChild(multiPanelEl);
   portalShadow.appendChild(hoverTipEl);
   portalShadow.appendChild(quotaHoverEl);
   portalShadow.appendChild(popoverEl);
   portalShadow.appendChild(topbarAccountMenu);
+  portalShadow.appendChild(cacheAlertGlowEl);
+  portalShadow.appendChild(cacheAlertToastEl);
+
+  function positionPromptCacheAlertBanner() {
+    if (cacheAlertToastEl.hidden) return;
+    const vw = window.innerWidth || 1200;
+    const vh = window.innerHeight || 800;
+    let composerRect = null;
+    try {
+      const ed = document.querySelector('[contenteditable="true"]');
+      const box =
+        ed?.closest?.('form, [data-testid*="composer"], [class*="rounded-2xl"], [class*="rounded-xl"]') ||
+        ed?.parentElement;
+      if (box && typeof box.getBoundingClientRect === 'function') {
+        const r = box.getBoundingClientRect();
+        if (r.width >= 160 && r.height >= 28) composerRect = r;
+      }
+    } catch {}
+
+    let topCeiling = composerRect ? composerRect.top : vh - 120;
+    try {
+      const qBar = document.getElementById('ag-composer-quota-bar');
+      if (qBar && qBar.isConnected) {
+        const qr = qBar.getBoundingClientRect();
+        if (qr.height > 0 && qr.top < topCeiling && composerRect && Math.abs(qr.bottom - composerRect.top) < 60) {
+          topCeiling = Math.min(topCeiling, qr.top);
+        }
+      }
+      const snowCap = document.getElementById('agy-kuromi-composer-snowcap');
+      if (snowCap && snowCap.isConnected) {
+        const sr = snowCap.getBoundingClientRect();
+        if (sr.height > 0 && sr.top < topCeiling && composerRect && Math.abs(sr.bottom - composerRect.top) < 60) {
+          topCeiling = Math.min(topCeiling, sr.top);
+        }
+      }
+    } catch {}
+
+    const toastW = Math.min(460, Math.max(260, composerRect ? composerRect.width : 400));
+    const left = composerRect
+      ? Math.max(12, Math.min(vw - toastW - 12, composerRect.left + (composerRect.width - toastW) / 2))
+      : Math.max(12, Math.round((vw - toastW) / 2));
+    const toastH = cacheAlertToastEl.offsetHeight || 48;
+    const top = Math.max(14, Math.min(vh - toastH - 14, Math.round(topCeiling - toastH - 10)));
+    cacheAlertToastEl.style.width = `${Math.round(toastW)}px`;
+    cacheAlertToastEl.style.left = `${Math.round(left)}px`;
+    cacheAlertToastEl.style.top = `${top}px`;
+
+    if (composerRect) {
+      cacheAlertGlowEl.style.left = `${Math.max(0, Math.round(composerRect.left - 18))}px`;
+      cacheAlertGlowEl.style.top = `${Math.max(0, Math.round(composerRect.top - 18))}px`;
+      cacheAlertGlowEl.style.width = `${Math.min(vw, Math.round(composerRect.width + 36))}px`;
+      cacheAlertGlowEl.style.height = `${Math.min(vh, Math.round(composerRect.height + 36))}px`;
+    }
+  }
+
+  function syncPromptCacheOverlayAlert(telemetry) {
+    const settings = telemetry?.settings || null;
+    const overlayEnabled = normalizePromptCacheOverlayAlert(settings?.promptCacheOverlayAlert);
+    const ev = evaluatePromptCacheStatus(telemetry?.activeConversation?.promptCache || null, settings);
+    const canShow =
+      !suiteStageActive &&
+      overlayEnabled &&
+      ev.enabled &&
+      ev.shouldAlert &&
+      ev.state === 'expiring' &&
+      (!ev.cycleKey || !dismissedCacheAlertCycles.has(ev.cycleKey));
+
+    if (!canShow) {
+      hideCacheAlertBanner({ markDismissed: false });
+      if (!ev.enabled || (ev.state !== 'warm' && ev.state !== 'expiring')) {
+        stopCacheAlertTicker();
+      }
+      return;
+    }
+
+    activeCacheAlertCycleKey = ev.cycleKey || '';
+    const remText = formatPromptCacheCountdown(ev.remainingSec);
+    const ctxText = formatPromptCacheContextSummary(ev.contextPct, ev.contextTokens);
+    patchText(cacheAlertTitleEl, t('promptCache.alertExpiringTitle', { time: remText }));
+    patchText(
+      cacheAlertMetaEl,
+      t('promptCache.alertMeta', {
+        model: ev.modelLabel || ev.modelFamily || t('fmt.unknownModel'),
+        ctx: ctxText,
+      })
+    );
+    patchAttr(cacheAlertDismissBtn, 'aria-label', t('promptCache.dismissAlert'));
+    patchAttr(cacheAlertDismissBtn, 'title', t('promptCache.dismissAlert'));
+    patchAttr(cacheAlertGlowEl, 'hidden', false);
+    patchAttr(cacheAlertToastEl, 'hidden', false);
+    positionPromptCacheAlertBanner();
+
+    if (!cacheAlertTickTimer) {
+      cacheAlertTickTimer = setInterval(() => {
+        if (disposed) {
+          stopCacheAlertTicker();
+          return;
+        }
+        const curTel = telemetryStore.getState().telemetry;
+        syncPromptCacheOverlayAlert(curTel);
+      }, 1000);
+    }
+  }
+
   syncPortalAppearance(initialSettings);
   (document.body || document.documentElement).appendChild(portalHost);
 
@@ -3134,7 +3356,8 @@ export function mountWindowOverlay() {
     const sigParts = [isEn ? 'en' : 'zh'];
 
     const poolEntries = ordered.map(({ pool, isCurrent }) => {
-      const label = String(pool?.poolLabel || pool?.family || pool?.poolKey || 'AI');
+      const rawLabel = String(pool?.poolLabel || pool?.family || pool?.poolKey || 'AI').trim();
+      const label = /^claude\s*[&/]\s*gpt$/i.test(rawLabel) ? 'Claude' : rawLabel;
       const rem5hRaw = pool?.remainingPct;
       const has5h = !pool?.pending && rem5hRaw != null && Number.isFinite(Number(rem5hRaw));
       const rem5h = has5h ? Math.max(0, Math.min(100, Number(rem5hRaw))) : 0;
@@ -3361,7 +3584,7 @@ export function mountWindowOverlay() {
     }
     if (!matched) {
       return {
-        poolLabel: isClaudeGpt ? 'Claude & GPT' : isArgon ? 'Argon' : 'Gemini',
+        poolLabel: isClaudeGpt ? 'Claude' : isArgon ? 'Argon' : 'Gemini',
         pending: true,
       };
     }
@@ -3427,7 +3650,8 @@ export function mountWindowOverlay() {
     }
 
     const pool = resolveSelectedModelQuotaPool(telemetry?.quotas, modelText);
-    const poolLabel = String(pool?.poolLabel || pool?.family || 'AI');
+    const rawPoolLabel = String(pool?.poolLabel || pool?.family || 'AI').trim();
+    const poolLabel = /^claude\s*[&/]\s*gpt$/i.test(rawPoolLabel) ? 'Claude' : rawPoolLabel;
     patchText(quotaPoolNameEl, poolLabel);
     patchText(quotaLabelWk, t('quota.weeklyShort'));
 
@@ -4011,7 +4235,12 @@ export function mountWindowOverlay() {
       telSt.hostRouteConversationId,
       runningSwarmCount
     );
-    syncSidebarRunningIndicators(rawRunningList, telSt.hostRouteConversationId, slotCtx.isRunning);
+    syncSidebarRunningIndicators(
+      rawRunningList,
+      telSt.hostRouteConversationId,
+      slotCtx.isRunning,
+      telemetry.activeConversation?.cascadeId || ''
+    );
 
     patchClasses(capsuleBtn, { 'is-running': slotCtx.isRunning });
     applyCapsuleSlots(slotKeys, slotCtx);
@@ -4024,6 +4253,7 @@ export function mountWindowOverlay() {
       });
     }
     syncTopbarAccountOptions();
+    syncPromptCacheOverlayAlert(telemetry);
 
     const updateMode = normalizeClientUpdateMode(
       telemetry.settings?.pluginUpdateMode,
@@ -4166,6 +4396,8 @@ export function mountWindowOverlay() {
   // --- 5. 宿主会话路由跟随与全局交互监听 ---
   let lastRunningRowMap = new Map();
   let lastSelectedRunningFlag = false;
+  let lastActiveSelectedConvId = '';
+  let lastSyncedHostRouteId = '';
   const completedUnreadSet = new Set();
 
   function findNativeDoneDot(row) {
@@ -4220,19 +4452,31 @@ export function mountWindowOverlay() {
     return cid;
   }
 
-  function syncSidebarRunningIndicators(runningList = null, hostRouteId = '', activeSelectedRunning = null) {
+  function syncSidebarRunningIndicators(
+    runningList = null,
+    hostRouteId = undefined,
+    activeSelectedRunning = null,
+    activeConvId = undefined
+  ) {
     if (disposed || typeof document === 'undefined') return;
     try {
       const prevMap = lastRunningRowMap;
       let nextMap = prevMap;
+      if (hostRouteId !== undefined && hostRouteId !== null) {
+        lastSyncedHostRouteId = String(hostRouteId || '').trim().toLowerCase();
+      }
+      if (typeof activeConvId === 'string') {
+        lastActiveSelectedConvId = activeConvId.trim().toLowerCase();
+      }
+      const normHostRouteId = lastSyncedHostRouteId;
 
       if (Array.isArray(runningList)) {
         nextMap = new Map();
         for (const item of runningList) {
           if (!item) continue;
           const phase = item.mainActivity?.phase === 'waiting' ? 'waiting' : 'running';
-          const rawId = String(item.cascadeId || '').trim();
-          const cid = rawId === 'current' && hostRouteId ? String(hostRouteId).trim() : rawId;
+          const rawId = String(item.cascadeId || '').trim().toLowerCase();
+          const cid = rawId === 'current' && normHostRouteId ? normHostRouteId : rawId;
           if (cid && cid !== 'current') {
             nextMap.set(cid, phase);
             completedUnreadSet.delete(cid);
@@ -4240,7 +4484,7 @@ export function mountWindowOverlay() {
         }
         // 仅记录后台（非当前查看）从运行中变为完成的会话
         for (const [prevCid] of prevMap) {
-          if (!nextMap.has(prevCid) && prevCid !== hostRouteId) {
+          if (!nextMap.has(prevCid) && prevCid !== normHostRouteId) {
             completedUnreadSet.add(prevCid);
           }
         }
@@ -4254,14 +4498,16 @@ export function mountWindowOverlay() {
       const rows = document.querySelectorAll('.agy-sidebar-row, [data-testid^="conversation-row-"]');
       let selectedRowState = '';
       for (const row of rows) {
-        const cid = resolveRowCascadeId(row);
+        const cid = resolveRowCascadeId(row).toLowerCase();
         const isSelected = row.getAttribute?.('data-selected') === 'true';
         if (isSelected && cid) {
           completedUnreadSet.delete(cid);
         }
 
         let state = cid ? lastRunningRowMap.get(cid) || '' : '';
-        if (!state && lastSelectedRunningFlag && isSelected) {
+        const selectedMatchesActiveConv =
+          !cid || !lastActiveSelectedConvId || cid === lastActiveSelectedConvId;
+        if (!state && lastSelectedRunningFlag && isSelected && selectedMatchesActiveConv) {
           state = 'running';
         }
         if (!state && row.querySelector?.('[data-testid="status-loading-spinner"]')) {
@@ -4287,10 +4533,14 @@ export function mountWindowOverlay() {
       }
 
       let activeChatLive = selectedRowState;
-      if (!activeChatLive && hostRouteId) {
-        activeChatLive = lastRunningRowMap.get(hostRouteId) || '';
+      if (!activeChatLive && normHostRouteId) {
+        activeChatLive = lastRunningRowMap.get(normHostRouteId) || '';
       }
-      if (!activeChatLive && lastSelectedRunningFlag) {
+      const routeMatchesActiveConv =
+        !normHostRouteId ||
+        !lastActiveSelectedConvId ||
+        normHostRouteId === lastActiveSelectedConvId;
+      if (!activeChatLive && lastSelectedRunningFlag && routeMatchesActiveConv) {
         activeChatLive = 'running';
       }
       const bodyEl = document.body;
@@ -4850,6 +5100,10 @@ export function mountWindowOverlay() {
       closeSuiteStage();
       try {
         multiRunningWidget.destroy();
+      } catch {}
+      try {
+        stopCacheAlertTicker();
+        hideCacheAlertBanner();
       } catch {}
       try {
         hoverWidgetHost.destroy();

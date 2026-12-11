@@ -190,6 +190,37 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
     },
   },
 
+  stream_tps: {
+    key: 'stream_tps',
+    thLabel: () => t('stepCol.stream_tps.th'),
+    optLabel: () => t('stepCol.stream_tps.opt'),
+    sigPart: (st, ctx) =>
+      `${st.streamingTokPerSec ?? ''}:${ctx?.showStepSpeedColor === true ? 1 : 0}`,
+    sortValue: (st) => finiteSortNum(st?.streamingTokPerSec, { allowZero: false }),
+    createCell: () => {
+      const speedMain = h('strong', {
+        className: 'cell-value tone-muted',
+        style: 'font-size: var(--fs-base-sm);',
+      });
+      const td = h('td', {}, [speedMain]);
+      return { td, refs: { td, speedMain } };
+    },
+    updateCell: (refs, st, ctx) => {
+      patchText(refs.speedMain, formatSpeedMetric(st.streamingTokPerSec, ' tok/s'));
+      const hasValid =
+        st.streamingTokPerSec != null &&
+        Number.isFinite(Number(st.streamingTokPerSec)) &&
+        Number(st.streamingTokPerSec) > 0;
+      const toneCls =
+        ctx?.showStepSpeedColor === true
+          ? getSpeedToneClass(st.streamingTokPerSec)
+          : hasValid
+            ? ''
+            : 'tone-muted';
+      patchAttr(refs.speedMain, 'class', toneCls ? `cell-value ${toneCls}` : 'cell-value');
+    },
+  },
+
   tps: {
     key: 'tps',
     thLabel: () => t('stepCol.tps.th'),

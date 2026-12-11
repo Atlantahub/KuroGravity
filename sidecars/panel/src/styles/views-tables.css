@@ -1376,3 +1376,24 @@
   border-radius: var(--radius-pill);
   background: var(--modern-surface-subtle);
 }
+
+.step-safety-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--metric-warn);
+  background: var(--metric-warn-soft);
+  border: 1px solid color-mix(in srgb, var(--metric-warn) 42%, var(--border-hairline));
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.step-safety-badge[hidden] {
+  display: none;
+}

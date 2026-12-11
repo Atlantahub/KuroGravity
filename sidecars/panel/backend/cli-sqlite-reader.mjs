@@ -597,9 +597,14 @@ export function readLocalSummarySnapshot(productRoots = PRODUCT_DATA_ROOTS, { fo
           );
           const lastModifiedTime = String(decoded?.lastModifiedTime || sqlLastMod || createdTime || '');
           const lastModifiedMs = parseIsoMs(lastModifiedTime);
-          const rawStatus = String(decoded?.status || row?.status || '').trim();
-          const killed = Boolean(decoded?.killed ?? Number(row?.killed));
-          const notFullyIdle = Boolean(decoded?.notFullyIdle ?? Number(row?.not_fully_idle) > 0);
+          const sqlStatus = String(row?.status || '').trim();
+          const decodedStatus = String(decoded?.status || '').trim();
+          const rawStatus = sqlStatus || decodedStatus;
+          const killed = Boolean(Number(row?.killed) > 0 || decoded?.killed);
+          const notFullyIdle =
+            row?.not_fully_idle !== undefined && row?.not_fully_idle !== null
+              ? Number(row.not_fully_idle) > 0
+              : Boolean(decoded?.notFullyIdle);
           const isRunning =
             !killed &&
             (rawStatus === 'CASCADE_RUN_STATUS_RUNNING' ||

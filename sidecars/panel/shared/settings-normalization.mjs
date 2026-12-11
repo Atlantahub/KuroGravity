@@ -19,11 +19,13 @@ export const FONT_SCALE_KEYS = Object.freeze(['sm', 'md', 'lg', 'xl']);
 export const TOPBAR_SLOT_KEYS = Object.freeze([
   'context',
   'tps',
+  'stream_tps',
   'ttft',
   'avg_tps',
   'cost',
   'session_cost',
   'cache_hit',
+  'cache_ttl',
   'session_tokens',
   'quota_auto',
   'gemini_5h',
@@ -70,6 +72,7 @@ export const DEFAULT_HOVER_MODULES = Object.freeze(['metrics', 'context', 'quota
 
 export const OVERVIEW_METRIC_KEYS = Object.freeze([
   'tps',
+  'stream_tps',
   'ttft',
   'avg_tps',
   'step_cost',
@@ -92,6 +95,7 @@ export const STEP_TABLE_COLUMN_KEYS = Object.freeze([
   'time',
   'model',
   'tps',
+  'stream_tps',
   'ttft',
   'duration',
   'tokens_combo',
@@ -186,15 +190,27 @@ export function normalizeLanguageSetting(lang) {
   return 'auto';
 }
 
+export const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+export function normalizeHexColor(raw, fallback = '') {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (/^#[0-9a-f]{3}$/.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+  }
+  return HEX_COLOR_RE.test(s) ? s : fallback;
+}
+
 /**
- * 归一化主题强调色预设键（默认 `'host'` 跟随宿主原生主题）。
+ * 归一化主题强调色预设键或自定义 Hex 颜色（默认 `'host'` 跟随宿主原生主题）。
  *
  * @param {unknown} accent
- * @returns {'host'|'blue'|'emerald'|'amber'|'violet'|'cyan'|'rose'}
+ * @returns {string}
  */
 export function normalizeThemeAccent(accent) {
   const clean = String(accent ?? '').trim().toLowerCase();
-  return THEME_ACCENT_KEYS.includes(clean) ? /** @type {any} */ (clean) : 'host';
+  if (THEME_ACCENT_KEYS.includes(clean)) return clean;
+  const hex = normalizeHexColor(clean, '');
+  return hex || 'host';
 }
 
 /**
@@ -665,20 +681,47 @@ export const DEFAULT_CONTEXT_AGENT_MODE = 'main';
 
 export const DEFAULT_COMPOSER_QUOTA_BAR_STYLE = 'transparent';
 
-export const ACCOUNT_QUOTA_REFRESH_MINUTES = Object.freeze([10, 30, 60, 180, 360, 720, 1440]);
+export const ACCOUNT_QUOTA_REFRESH_MINUTES = Object.freeze([0, 10, 30, 60, 180, 360, 720, 1440]);
 export const DEFAULT_ACCOUNT_QUOTA_REFRESH_MINUTES = 60;
+export const DEFAULT_AGY_CLI_PATH = '';
+export const MAX_AGY_CLI_PATH_LEN = 512;
 
 /**
- * 归一化非当前账号的后台配额刷新间隔（分钟，默认 `60` 即 1 小时）。
+ * 归一化非当前账号的后台配额刷新间隔（分钟，支持 `0` 关闭自动刷新，默认 `60`）。
  *
  * @param {unknown} raw
- * @returns {10|30|60|180|360|720|1440}
+ * @returns {0|10|30|60|180|360|720|1440}
  */
 export function normalizeAccountQuotaRefreshMinutes(raw) {
+  if (raw === 0 || raw === '0' || raw === 'off' || raw === false) return 0;
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_ACCOUNT_QUOTA_REFRESH_MINUTES;
   const num = Number(raw);
   return ACCOUNT_QUOTA_REFRESH_MINUTES.includes(num)
     ? /** @type {any} */ (num)
     : DEFAULT_ACCOUNT_QUOTA_REFRESH_MINUTES;
+}
+
+/**
+ * 归一化手动指定的本机 `agy` CLI 可执行文件路径（留空表示自动检测）。
+ *
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeAgyCliPath(raw) {
+  if (typeof raw !== 'string') return DEFAULT_AGY_CLI_PATH;
+  let cleaned = raw.trim();
+  if (!cleaned) return DEFAULT_AGY_CLI_PATH;
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned || /[\0\r\n]/.test(cleaned)) return DEFAULT_AGY_CLI_PATH;
+  if (cleaned.length > MAX_AGY_CLI_PATH_LEN) {
+    cleaned = cleaned.slice(0, MAX_AGY_CLI_PATH_LEN);
+  }
+  return cleaned;
 }
 
 /**
@@ -819,6 +862,414 @@ export function normalizeAutoSwitchAccountPriorities(raw) {
       out[email] = Math.min(MAX_AUTO_SWITCH_PRIORITY, rounded);
       count += 1;
     }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 主会话 Prompt Cache 临期预警设置（纯本地估算、默认关闭、在运行设置中手动开启）
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_PROMPT_CACHE_ALERT_ENABLED = false;
+export const DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT = 50;
+export const PROMPT_CACHE_MIN_CONTEXT_PCT_PRESETS = Object.freeze([
+  0,
+  20,
+  30,
+  40,
+  50,
+  60,
+  70,
+  80,
+  90,
+]);
+export const DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC = 60;
+export const PROMPT_CACHE_WARN_BEFORE_PRESETS = Object.freeze([30, 60, 90, 120, 180]);
+export const DEFAULT_PROMPT_CACHE_OVERLAY_ALERT = true;
+export const DEFAULT_PROMPT_CACHE_DESKTOP_NOTIFY = false;
+export const PROMPT_CACHE_FAMILIES = Object.freeze(['Claude', 'Gemini', 'GPT', 'Other']);
+export const DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC = Object.freeze({
+  Claude: 300,
+  Gemini: 300,
+  GPT: 300,
+  Other: 0,
+});
+export const PROMPT_CACHE_TTL_PRESET_SECONDS = Object.freeze([
+  0,
+  120,
+  180,
+  240,
+  300,
+  480,
+  600,
+  900,
+  1800,
+  3600,
+]);
+export const MIN_PROMPT_CACHE_TTL_SEC = 60;
+export const MAX_PROMPT_CACHE_TTL_SEC = 7200;
+const MAX_PROMPT_CACHE_MODEL_OVERRIDES = 128;
+const PROMPT_CACHE_MODEL_KEY_RE =
+  /^(?:model:[a-z0-9][a-z0-9._-]{0,119}|MODEL_[A-Z0-9_]{1,120})$/;
+
+export function normalizePromptCacheAlertEnabled(val) {
+  return val === true;
+}
+
+export function normalizePromptCacheMinContextPct(val) {
+  if (val === undefined || val === null || val === '') {
+    return DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT;
+  }
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return DEFAULT_PROMPT_CACHE_MIN_CONTEXT_PCT;
+  return Math.min(100, Math.round(num));
+}
+
+export function normalizePromptCacheWarnBeforeSec(val) {
+  if (val === undefined || val === null || val === '') {
+    return DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC;
+  }
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return DEFAULT_PROMPT_CACHE_WARN_BEFORE_SEC;
+  return Math.max(15, Math.min(600, Math.round(num)));
+}
+
+export function normalizePromptCacheOverlayAlert(val) {
+  return val !== false;
+}
+
+export function normalizePromptCacheDesktopNotify(val) {
+  return val === true;
+}
+
+export function normalizePromptCacheTtlSeconds(val, fallback = null) {
+  if (val === undefined || val === null || val === '') return fallback;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  if (num === 0) return 0;
+  return Math.max(MIN_PROMPT_CACHE_TTL_SEC, Math.min(MAX_PROMPT_CACHE_TTL_SEC, Math.round(num)));
+}
+
+export function normalizePromptCacheFamilyTtlSec(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  for (const family of PROMPT_CACHE_FAMILIES) {
+    const defVal = DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC[family];
+    const parsed = normalizePromptCacheTtlSeconds(src[family], defVal);
+    out[family] = parsed === null ? defVal : parsed;
+  }
+  return out;
+}
+
+export function normalizePromptCacheModelTtlSec(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  let count = 0;
+  for (const [rawKey, rawVal] of Object.entries(src)) {
+    if (count >= MAX_PROMPT_CACHE_MODEL_OVERRIDES) break;
+    const key = String(rawKey || '').trim();
+    if (!PROMPT_CACHE_MODEL_KEY_RE.test(key)) continue;
+    const parsed = normalizePromptCacheTtlSeconds(rawVal, null);
+    if (parsed === null) continue;
+    out[key] = parsed;
+    count += 1;
+  }
+  return out;
+}
+
+export function normalizePromptCacheFamilyName(rawFamily) {
+  const text = String(rawFamily || '').trim().toLowerCase();
+  if (text === 'claude' || text.includes('anthropic')) return 'Claude';
+  if (text === 'gemini' || text.includes('google')) return 'Gemini';
+  if (text === 'gpt' || text.includes('openai')) return 'GPT';
+  return 'Other';
+}
+
+export function derivePromptCacheModelGroupId({
+  modelKey = '',
+  modelUpstream = '',
+  modelLabel = '',
+} = {}) {
+  const cleanUpstream = String(modelUpstream || '')
+    .trim()
+    .replace(/·(?:压缩|Compact)\s*$/iu, '')
+    .replace(/\s*\[[^\]]+\]\s*$/, '')
+    .trim()
+    .toLowerCase();
+  const pickSlug = (raw) => {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s || /^model_placeholder_/i.test(s) || s === 'unknown') return '';
+    const stripped = s
+      .replace(/-(?:extra-high|extra-low|low|medium|high|xhigh|extra|max)$/i, '')
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return stripped && /^[a-z0-9][a-z0-9._-]{0,119}$/.test(stripped) ? `model:${stripped}` : '';
+  };
+  const fromUpstream = pickSlug(cleanUpstream);
+  if (fromUpstream) return fromUpstream;
+
+  const cleanKey = String(modelKey || '').trim();
+  if (
+    /^MODEL_[A-Z0-9_]{1,120}$/.test(cleanKey) &&
+    cleanKey !== 'MODEL_UNSPECIFIED' &&
+    cleanKey !== 'MODEL_UNKNOWN'
+  ) {
+    return cleanKey;
+  }
+  const fromKey = pickSlug(cleanKey);
+  if (fromKey) return fromKey;
+
+  const cleanLabel = String(modelLabel || '')
+    .trim()
+    .replace(/\s*\[[^\]]+\]\s*$/, '')
+    .replace(/\s*\((?:Max|XHigh|High|Medium|Low|Extra[ -]High|Extra[ -]Low|Extra)\)\s*$/i, '')
+    .trim();
+  return pickSlug(cleanLabel);
+}
+
+export function resolvePromptCacheTtlSec(info, settings = null) {
+  const family = normalizePromptCacheFamilyName(info?.modelFamily);
+  const familyMap = normalizePromptCacheFamilyTtlSec(settings?.promptCacheFamilyTtlSec);
+  const modelMap = normalizePromptCacheModelTtlSec(settings?.promptCacheModelTtlSec);
+  const familyDefaultSec = Number(familyMap[family] ?? DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC[family] ?? 0);
+  const candidateKeys = [String(info?.modelGroupId || '').trim(), String(info?.modelKey || '').trim()].filter(Boolean);
+  for (const key of candidateKeys) {
+    if (Object.prototype.hasOwnProperty.call(modelMap, key)) {
+      const overrideSec = Number(modelMap[key] || 0);
+      return {
+        ttlSec: overrideSec,
+        source: overrideSec > 0 ? 'model' : 'disabled',
+        family,
+        familyDefaultSec,
+      };
+    }
+  }
+  return {
+    ttlSec: familyDefaultSec,
+    source: familyDefaultSec > 0 ? 'family' : 'disabled',
+    family,
+    familyDefaultSec,
+  };
+}
+
+export function normalizeContextHoverSingleColumn(val) {
+  return val !== false;
+}
+
+// ---------------------------------------------------------------------------
+// Multi-Currency FX, Quota Display Four-Pack & Safety Audit Opt-In Settings
+// ---------------------------------------------------------------------------
+
+export const CURRENCY_META = Object.freeze({
+  USD: Object.freeze({ code: 'USD', symbol: '$', decimals: 2, fallbackRate: 1 }),
+  CNY: Object.freeze({ code: 'CNY', symbol: '¥', decimals: 2, fallbackRate: 7.25 }),
+  TWD: Object.freeze({ code: 'TWD', symbol: 'NT$', decimals: 0, fallbackRate: 32.4 }),
+  HKD: Object.freeze({ code: 'HKD', symbol: 'HK$', decimals: 2, fallbackRate: 7.78 }),
+  JPY: Object.freeze({ code: 'JPY', symbol: '¥', decimals: 0, fallbackRate: 154.0 }),
+  KRW: Object.freeze({ code: 'KRW', symbol: '₩', decimals: 0, fallbackRate: 1395.0 }),
+  EUR: Object.freeze({ code: 'EUR', symbol: '€', decimals: 2, fallbackRate: 0.92 }),
+  GBP: Object.freeze({ code: 'GBP', symbol: '£', decimals: 2, fallbackRate: 0.79 }),
+  SGD: Object.freeze({ code: 'SGD', symbol: 'S$', decimals: 2, fallbackRate: 1.34 }),
+  CAD: Object.freeze({ code: 'CAD', symbol: 'C$', decimals: 2, fallbackRate: 1.39 }),
+});
+
+export const DISPLAY_CURRENCIES = Object.freeze([
+  'auto',
+  'USD',
+  'CNY',
+  'TWD',
+  'HKD',
+  'JPY',
+  'KRW',
+  'EUR',
+  'GBP',
+  'SGD',
+  'CAD',
+]);
+export const DEFAULT_DISPLAY_CURRENCY = 'auto';
+
+export function normalizeDisplayCurrency(raw) {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return DEFAULT_DISPLAY_CURRENCY;
+  if (clean.toLowerCase() === 'auto') return 'auto';
+  const upper = clean.toUpperCase();
+  return Object.prototype.hasOwnProperty.call(CURRENCY_META, upper) ? upper : DEFAULT_DISPLAY_CURRENCY;
+}
+
+export const QUOTA_RESET_TIME_FORMATS = Object.freeze(['relative', 'exact']);
+export const DEFAULT_QUOTA_RESET_TIME_FORMAT = 'relative';
+
+export function normalizeQuotaResetTimeFormat(raw) {
+  const val = String(raw ?? '').trim().toLowerCase();
+  return val === 'exact' || val === 'clock' ? 'exact' : 'relative';
+}
+
+export const QUOTA_PACE_MARKER_MODES = Object.freeze(['off', 'overpace', 'weekly', 'all']);
+export const DEFAULT_QUOTA_PACE_MARKER = 'off';
+
+export function normalizeQuotaPaceMarker(raw) {
+  if (raw === true) return 'all';
+  if (raw === false || raw === null || raw === undefined) return DEFAULT_QUOTA_PACE_MARKER;
+  const val = String(raw).trim().toLowerCase();
+  if (val === 'overpace' || val === 'weekly' || val === 'all' || val === 'off') return val;
+  if (val === 'subtle') return 'overpace';
+  if (val === 'standard') return 'weekly';
+  if (val === 'strict') return 'all';
+  return DEFAULT_QUOTA_PACE_MARKER;
+}
+
+export const QUOTA_DISPLAY_MODES = Object.freeze(['remaining', 'used']);
+export const DEFAULT_QUOTA_DISPLAY_MODE = 'remaining';
+
+export function normalizeQuotaDisplayMode(raw) {
+  const val = String(raw ?? '').trim().toLowerCase();
+  return val === 'used' ? 'used' : 'remaining';
+}
+
+export const QUOTA_VISUAL_STYLES = Object.freeze(['bar', 'ring']);
+export const DEFAULT_QUOTA_VISUAL_STYLE = 'bar';
+
+export function normalizeQuotaVisualStyle(raw) {
+  const val = String(raw ?? '').trim().toLowerCase();
+  return val === 'ring' ? 'ring' : 'bar';
+}
+
+export function normalizeSafetyAuditMonitorEnabled(raw) {
+  return raw === true;
+}
+
+export function normalizeDetectExternalQuotaUsage(raw) {
+  return raw === true;
+}
+
+export function normalizeShowStepSafetyBadge(raw) {
+  return raw === true;
+}
+
+// --- Phase 4: Structure Presets, Metric Stage Rules & Context Colors ---
+export const DEFAULT_METRIC_STAGE_RULES = Object.freeze({
+  speed: Object.freeze({ good: 60, info: 35, warn: 20 }),
+  cache: Object.freeze({ good: 85, info: 65, warn: 30 }),
+  ttft: Object.freeze({ warn: 18, danger: 30 }),
+});
+
+export function normalizeMetricStageRules(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const clampNum = (v, def, min, max) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= min && n <= max ? +n.toFixed(1) : def;
+  };
+  const sp = src.speed && typeof src.speed === 'object' ? src.speed : {};
+  const speedWarn = clampNum(sp.warn, DEFAULT_METRIC_STAGE_RULES.speed.warn, 1, 500);
+  const speedInfo = clampNum(sp.info, DEFAULT_METRIC_STAGE_RULES.speed.info, speedWarn + 1, 800);
+  const speedGood = clampNum(sp.good, DEFAULT_METRIC_STAGE_RULES.speed.good, speedInfo + 1, 1500);
+
+  const ca = src.cache && typeof src.cache === 'object' ? src.cache : {};
+  const cacheWarn = clampNum(ca.warn, DEFAULT_METRIC_STAGE_RULES.cache.warn, 1, 95);
+  const cacheInfo = clampNum(ca.info, DEFAULT_METRIC_STAGE_RULES.cache.info, cacheWarn + 1, 98);
+  const cacheGood = clampNum(ca.good, DEFAULT_METRIC_STAGE_RULES.cache.good, cacheInfo + 1, 100);
+
+  const tt = src.ttft && typeof src.ttft === 'object' ? src.ttft : {};
+  const ttftWarn = clampNum(tt.warn, DEFAULT_METRIC_STAGE_RULES.ttft.warn, 0.5, 300);
+  const ttftDanger = clampNum(tt.danger, DEFAULT_METRIC_STAGE_RULES.ttft.danger, ttftWarn + 0.5, 600);
+
+  return {
+    speed: { good: speedGood, info: speedInfo, warn: speedWarn },
+    cache: { good: cacheGood, info: cacheInfo, warn: cacheWarn },
+    ttft: { warn: ttftWarn, danger: ttftDanger },
+  };
+}
+
+export const CONTEXT_CHANNEL_COLOR_KEYS = Object.freeze([
+  'assistant',
+  'toolResults',
+  'userInput',
+  'subagent',
+  'systemTools',
+  'systemPrompt',
+  'skills',
+  'userRules',
+  'mcpTools',
+  'checkpoint',
+]);
+
+export function normalizeContextChannelColors(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  for (const key of CONTEXT_CHANNEL_COLOR_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    const hex = normalizeHexColor(src[key], '');
+    if (hex) out[key] = hex;
+  }
+  return out;
+}
+
+export const MAX_CUSTOM_STRUCTURE_PRESETS = 8;
+
+export const BUILTIN_STRUCTURE_PRESETS = Object.freeze({
+  default: Object.freeze({
+    id: 'default',
+    builtin: true,
+    patch: Object.freeze({
+      topbarCapsuleSlots: [...DEFAULT_TOPBAR_SLOTS],
+      hoverModules: [...DEFAULT_HOVER_MODULES],
+      overviewModules: [...DEFAULT_OVERVIEW_MODULES],
+      overviewMetrics: [...DEFAULT_OVERVIEW_METRICS],
+      stepTableColumns: [...DEFAULT_STEP_TABLE_COLUMNS],
+      quotaDisplayMode: DEFAULT_QUOTA_DISPLAY_MODE,
+      quotaVisualStyle: DEFAULT_QUOTA_VISUAL_STYLE,
+      quotaResetTimeFormat: DEFAULT_QUOTA_RESET_TIME_FORMAT,
+      quotaPaceMarker: DEFAULT_QUOTA_PACE_MARKER,
+    }),
+  }),
+  minimal: Object.freeze({
+    id: 'minimal',
+    builtin: true,
+    patch: Object.freeze({
+      topbarCapsuleSlots: ['context', 'quota_auto'],
+      hoverModules: ['context', 'quotas'],
+      overviewModules: ['context', 'quotas'],
+      overviewMetrics: ['tps', 'ttft'],
+      stepTableColumns: ['step', 'model', 'tps', 'cost'],
+      quotaDisplayMode: 'remaining',
+      quotaVisualStyle: 'bar',
+      quotaResetTimeFormat: 'relative',
+      quotaPaceMarker: 'overpace',
+    }),
+  }),
+});
+
+export function normalizeStructurePresets(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seenIds = new Set(['default', 'minimal']);
+  for (const item of raw) {
+    if (out.length >= MAX_CUSTOM_STRUCTURE_PRESETS) break;
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .slice(0, 40);
+    const name = String(item.name || '').trim().slice(0, 32);
+    if (!id || !name || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const p = item.patch && typeof item.patch === 'object' ? item.patch : {};
+    out.push({
+      id,
+      name,
+      patch: {
+        topbarCapsuleSlots: normalizeTopbarCapsuleSlots(p.topbarCapsuleSlots),
+        hoverModules: normalizeHoverModules(p.hoverModules),
+        overviewModules: normalizeOverviewModules(p.overviewModules),
+        overviewMetrics: normalizeOverviewMetrics(p.overviewMetrics),
+        stepTableColumns: normalizeStepTableColumns(p.stepTableColumns),
+        quotaDisplayMode: normalizeQuotaDisplayMode(p.quotaDisplayMode),
+        quotaVisualStyle: normalizeQuotaVisualStyle(p.quotaVisualStyle),
+        quotaResetTimeFormat: normalizeQuotaResetTimeFormat(p.quotaResetTimeFormat),
+        quotaPaceMarker: normalizeQuotaPaceMarker(p.quotaPaceMarker),
+      },
+    });
   }
   return out;
 }

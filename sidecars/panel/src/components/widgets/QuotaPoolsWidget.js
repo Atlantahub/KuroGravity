@@ -14,28 +14,152 @@ import {
   patchText,
 } from '../../core/domPatch.js';
 import {
+  formatAlternateResetTime,
+  formatCompactDurationMs,
   formatCountdown,
   formatPctNumber,
   formatTokens,
   formatUsd,
+  getActiveCurrencyInfo,
 } from '../../core/formatters.js';
+import {
+  normalizeQuotaDisplayMode,
+  normalizeQuotaPaceMarker,
+  normalizeQuotaResetTimeFormat,
+  normalizeQuotaVisualStyle,
+} from '../../../shared/settings-normalization.mjs';
 import { createSvgIcon } from '../../icons/SvgIcon.js';
 import { getEffectiveLocale, t } from '../../i18n/index.js';
 
+export const QUOTA_5H_WINDOW_MS = 5 * 3600_000;
+export const QUOTA_WEEKLY_WINDOW_MS = 7 * 86400_000;
+export const QUOTA_PACE_WINDOW_TOLERANCE_MS = 5 * 60_000;
+export const QUOTA_PACE_OVERPACE_THRESHOLD_PCT = 105;
+
+const RING_RADIUS = 19;
+const RING_CIRCUMFERENCE = +(2 * Math.PI * RING_RADIUS).toFixed(2);
+
 /**
- * 归一化动态配额池列表；在官方配额尚未返回时回退预占 Gemini 与 Claude & GPT 两个标准池槽位。
+ * 计算配额周期的匀速参考位置与动态耗尽预测（带冷启动防抖）。
+ */
+export function computeQuotaPaceInfo({
+  hasData,
+  resetTime,
+  windowMs,
+  isRemaining,
+  remVal,
+  usedVal,
+  nowMs = Date.now(),
+}) {
+  if (!hasData || !resetTime || !(windowMs > 0)) return null;
+  const resetMs = Date.parse(resetTime);
+  if (!Number.isFinite(resetMs) || resetMs <= nowMs) return null;
+  const rawRemainingMs = resetMs - nowMs;
+  if (rawRemainingMs > windowMs + QUOTA_PACE_WINDOW_TOLERANCE_MS) return null;
+  const remainingMs = Math.max(0, Math.min(windowMs, rawRemainingMs));
+  const elapsedMs = windowMs - remainingMs;
+  const elapsedRatio = elapsedMs / windowMs;
+  const safeUsed = Number.isFinite(Number(usedVal))
+    ? Math.max(0, Math.min(100, Number(usedVal)))
+    : 0;
+  const safeRem = Number.isFinite(Number(remVal))
+    ? Math.max(0, Math.min(100, Number(remVal)))
+    : Math.max(0, 100 - safeUsed);
+
+  if (safeUsed < 0.05 && elapsedRatio < 0.02) return null;
+
+  const evenRemPct = (remainingMs / windowMs) * 100;
+  const evenUsedPct = 100 - evenRemPct;
+  const markerPct = +Math.max(0, Math.min(100, isRemaining ? evenRemPct : evenUsedPct)).toFixed(2);
+  const actualAxisPct = isRemaining ? safeRem : safeUsed;
+  const canForecast =
+    safeUsed < 99.95 &&
+    ((elapsedRatio >= 0.05 && safeUsed >= 1) || (elapsedMs >= 60_000 && safeUsed >= 15));
+
+  let projectedEndUsedPct = null;
+  let isOverPace = false;
+  let msToDeplete = null;
+  let earlyByMs = null;
+  let tipText = '';
+  const elapsedStr = formatPctNumber(evenUsedPct);
+  const remTimeStr = formatPctNumber(evenRemPct);
+  const actualStr = formatPctNumber(actualAxisPct);
+
+  if (canForecast && elapsedMs > 0) {
+    projectedEndUsedPct = safeUsed / elapsedRatio;
+    const burnRatePerMs = safeUsed / elapsedMs;
+    if (
+      projectedEndUsedPct > QUOTA_PACE_OVERPACE_THRESHOLD_PCT &&
+      safeRem > 0 &&
+      burnRatePerMs > 0
+    ) {
+      const estDepleteMs = safeRem / burnRatePerMs;
+      const estEarlyMs = remainingMs - estDepleteMs;
+      if (estEarlyMs >= 60_000) {
+        isOverPace = true;
+        msToDeplete = estDepleteMs;
+        earlyByMs = estEarlyMs;
+        tipText = t(isRemaining ? 'quota.paceTipOverPaceRemaining' : 'quota.paceTipOverPaceUsed', {
+          elapsed: elapsedStr,
+          remTime: remTimeStr,
+          actual: actualStr,
+          depleteIn: formatCompactDurationMs(estDepleteMs),
+          earlyBy: formatCompactDurationMs(estEarlyMs),
+        });
+      }
+    }
+    if (!tipText) {
+      const projEndUsed = Math.min(100, projectedEndUsedPct);
+      const projAxis = isRemaining ? Math.max(0, 100 - projEndUsed) : projEndUsed;
+      tipText = t(isRemaining ? 'quota.paceTipSafeRemaining' : 'quota.paceTipSafeUsed', {
+        elapsed: elapsedStr,
+        remTime: remTimeStr,
+        actual: actualStr,
+        proj: formatPctNumber(projAxis),
+      });
+    }
+  } else {
+    tipText = t('quota.paceTipEarlyStage', {
+      elapsed: elapsedStr,
+      actual: formatPctNumber(safeUsed),
+    });
+  }
+
+  return {
+    markerPct,
+    evenUsedPct,
+    evenRemPct,
+    projectedEndUsedPct,
+    isOverPace,
+    msToDeplete,
+    earlyByMs,
+    tipText,
+  };
+}
+
+/**
+ * 归一化动态配额池列表；在官方配额尚未返回时回退预占 Gemini 与 Claude 两个标准池槽位。
  *
  * @param {object|null|undefined} quotas
  * @param {number} minuteTick
- * @param {{ isPending?: boolean }} [options]
+ * @param {object} [options]
  * @returns {Array<object>}
  */
 export function buildQuotaPoolItems(
   quotas,
   minuteTick = 0,
-  { isPending = false, showReserved = false } = {}
+  {
+    isPending = false,
+    showReserved = false,
+    showSafety = false,
+    showExternal = false,
+    displayMode = 'remaining',
+    visualStyle = 'bar',
+    resetFormat = 'relative',
+    paceMode = 'off',
+    currencyKey = '',
+  } = {}
 ) {
-
   const safeQuotas = quotas || {};
   const activePool = safeQuotas.activePool || {};
   const rawPools =
@@ -43,12 +167,19 @@ export function buildQuotaPoolItems(
       ? safeQuotas.pools
       : [
           { poolKey: 'Gemini', poolLabel: 'Gemini', family: 'Gemini' },
-          { poolKey: 'Claude & GPT', poolLabel: 'Claude & GPT', family: 'Claude & GPT' },
+          { poolKey: 'Claude & GPT', poolLabel: 'Claude', family: 'Claude & GPT' },
         ];
   const weekly = safeQuotas.weekly || {};
+  const normDisplayMode = normalizeQuotaDisplayMode(displayMode);
+  const normVisualStyle = normalizeQuotaVisualStyle(visualStyle);
+  const normResetFormat = normalizeQuotaResetTimeFormat(resetFormat);
+  const normPaceMode = normalizeQuotaPaceMarker(paceMode);
   const poolItems = rawPools.map((p) => {
     const key = p.poolKey || p.family || p.poolLabel || 'Other';
-    const poolLabel = p.poolLabel || p.family || key;
+    const rawPoolLabel = p.poolLabel || p.family || key;
+    const poolLabel = /^claude\s*[&/]\s*gpt$/i.test(String(rawPoolLabel).trim())
+      ? 'Claude'
+      : rawPoolLabel;
     const isActivePool =
       Boolean(activePool.family) &&
       (activePool.poolKey === key ||
@@ -63,6 +194,13 @@ export function buildQuotaPoolItems(
       minuteTick,
       isPending,
       showReserved: Boolean(showReserved),
+      showSafety: Boolean(showSafety),
+      showExternal: Boolean(showExternal),
+      displayMode: normDisplayMode,
+      visualStyle: normVisualStyle,
+      resetFormat: normResetFormat,
+      paceMode: normPaceMode,
+      currencyKey: String(currencyKey || ''),
     };
   });
   if (
@@ -75,8 +213,82 @@ export function buildQuotaPoolItems(
   return poolItems;
 }
 
+function createQuotaRingCard() {
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const createSvgEl = (tag, attrs) => {
+    const node =
+      typeof document !== 'undefined' && typeof document.createElementNS === 'function'
+        ? document.createElementNS(svgNs, tag)
+        : h(tag, attrs);
+    if (node && typeof node.setAttribute === 'function' && attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        node.setAttribute(k, String(v));
+      }
+    }
+    return node;
+  };
+  const trackCircle = createSvgEl('circle', {
+    class: 'quota-ring-track',
+    cx: '24',
+    cy: '24',
+    r: String(RING_RADIUS),
+  });
+  const fillCircle = createSvgEl('circle', {
+    class: 'quota-ring-fill',
+    cx: '24',
+    cy: '24',
+    r: String(RING_RADIUS),
+    'stroke-dasharray': String(RING_CIRCUMFERENCE),
+    'stroke-dashoffset': String(RING_CIRCUMFERENCE),
+  });
+  const safetyCircle = createSvgEl('circle', {
+    class: 'quota-ring-safety',
+    cx: '24',
+    cy: '24',
+    r: String(RING_RADIUS),
+    'stroke-dasharray': `0 ${RING_CIRCUMFERENCE}`,
+    'stroke-dashoffset': '0',
+  });
+  const svg = createSvgEl('svg', {
+    class: 'quota-ring-svg',
+    viewBox: '0 0 48 48',
+    width: '48',
+    height: '48',
+    'aria-hidden': 'true',
+  });
+  svg.appendChild(trackCircle);
+  svg.appendChild(fillCircle);
+  svg.appendChild(safetyCircle);
+
+  const pctText = h('span', { className: 'quota-ring-pct text-mono', text: '--' });
+  const ringWrap = h('div', { className: 'quota-ring-gauge' }, [svg, pctText]);
+  const titleEl = h('span', { className: 'quota-ring-title', text: '5h' });
+  const metaEl = h('span', { className: 'quota-ring-meta text-mono', text: '--' });
+  const usageEl = h('span', { className: 'quota-ring-usage text-mono', hidden: true, text: '' });
+  const paceBadgeEl = h('span', { className: 'quota-ring-pace', hidden: true, text: '' });
+  const infoEl = h('div', { className: 'quota-ring-info' }, [
+    h('div', { className: 'quota-ring-head' }, [titleEl, paceBadgeEl]),
+    metaEl,
+    usageEl,
+  ]);
+  const el = h('div', { className: 'quota-ring-card' }, [ringWrap, infoEl]);
+
+  return {
+    el,
+    refs: {
+      fillCircle,
+      safetyCircle,
+      pctText,
+      titleEl,
+      metaEl,
+      usageEl,
+      paceBadgeEl,
+    },
+  };
+}
+
 /**
- * 创建单个配额池的 DOM 行结构，内含 5h 限额及每周限额两个可独立显隐的子窗口进度条。
+ * 创建单个配额池的 DOM 行结构，支持条形 4 段进度条与环形仪表两种可视化形态。
  */
 export function createPoolQuotaRow() {
   const title5h = h('span', { className: 'quota-win-title', text: '5h' });
@@ -84,9 +296,18 @@ export function createPoolQuotaRow() {
   const left5h = h('span', { className: 'quota-win-left' }, [title5h, usage5h]);
   const meta5h = h('span', { className: 'panel-meta quota-win-meta text-mono', text: '--' });
   const fill5h = h('div', { className: 'progress-fill' });
+  const fillSafety5h = h('div', { className: 'progress-fill-safety' });
+  const fillExternal5h = h('div', { className: 'progress-fill-external' });
   const fillReserved5h = h('div', { className: 'progress-fill-reserved' });
-  const track5h = h('div', { className: 'progress-track' }, [fill5h, fillReserved5h]);
-  const row5h = h('div', { style: 'display: flex; flex-direction: column; gap: 4px;' }, [
+  const pace5h = h('div', { className: 'quota-pace-marker', hidden: true });
+  const track5h = h('div', { className: 'progress-track' }, [
+    fill5h,
+    fillSafety5h,
+    fillExternal5h,
+    fillReserved5h,
+    pace5h,
+  ]);
+  const row5h = h('div', { className: 'quota-bar-row' }, [
     h('div', { className: 'panel-header quota-win-head' }, [left5h, meta5h]),
     track5h,
   ]);
@@ -96,21 +317,39 @@ export function createPoolQuotaRow() {
   const leftWk = h('span', { className: 'quota-win-left' }, [titleWk, usageWk]);
   const metaWk = h('span', { className: 'panel-meta quota-win-meta text-mono', text: '--' });
   const fillWk = h('div', { className: 'progress-fill' });
+  const fillSafetyWk = h('div', { className: 'progress-fill-safety' });
+  const fillExternalWk = h('div', { className: 'progress-fill-external' });
   const fillReservedWk = h('div', { className: 'progress-fill-reserved' });
-  const trackWk = h('div', { className: 'progress-track' }, [fillWk, fillReservedWk]);
-  const rowWk = h('div', { style: 'display: flex; flex-direction: column; gap: 4px;' }, [
+  const paceWk = h('div', { className: 'quota-pace-marker', hidden: true });
+  const trackWk = h('div', { className: 'progress-track' }, [
+    fillWk,
+    fillSafetyWk,
+    fillExternalWk,
+    fillReservedWk,
+    paceWk,
+  ]);
+  const rowWk = h('div', { className: 'quota-bar-row' }, [
     h('div', { className: 'panel-header quota-win-head' }, [leftWk, metaWk]),
     trackWk,
   ]);
 
-  const el = h('div', { className: 'quota-pool-row' }, [
-    row5h,
-    rowWk,
+  const barWrap = h('div', { className: 'quota-bar-wrap' }, [row5h, rowWk]);
+  const ring5h = createQuotaRingCard();
+  const ringWk = createQuotaRingCard();
+  const ringGrid = h('div', { className: 'quota-ring-grid', hidden: true }, [
+    ring5h.el,
+    ringWk.el,
   ]);
+
+  const el = h('div', { className: 'quota-pool-row' }, [barWrap, ringGrid]);
 
   return {
     el,
     refs: {
+      barWrap,
+      ringGrid,
+      ring5h,
+      ringWk,
       row5h,
       left5h,
       title5h,
@@ -118,7 +357,10 @@ export function createPoolQuotaRow() {
       meta5h,
       track5h,
       fill5h,
+      fillSafety5h,
+      fillExternal5h,
       fillReserved5h,
+      pace5h,
       rowWk,
       leftWk,
       titleWk,
@@ -126,7 +368,10 @@ export function createPoolQuotaRow() {
       metaWk,
       trackWk,
       fillWk,
+      fillSafetyWk,
+      fillExternalWk,
       fillReservedWk,
+      paceWk,
     },
   };
 }
@@ -157,70 +402,249 @@ function syncQuotaWindowMeter({
   usedVal,
   remVal,
   resetTime,
+  windowMs,
+  isWeekly,
   fallbackMetaText,
+  displayMode,
+  resetFormat,
+  paceMode,
   showReserved,
   rawReservedPct,
   leaseCount,
+  showSafety,
+  rawSafetyPct,
+  showExternal,
+  rawExternalPct,
   metaEl,
   trackEl,
   fillEl,
+  fillSafetyEl,
+  fillExternalEl,
   fillReservedEl,
+  paceEl,
+  ringCard,
+  ringTitle,
+  ringUsageText,
 }) {
+  const isRemaining = displayMode !== 'used';
+  const clampedUsed = hasData ? Math.max(0, Math.min(100, Number(usedVal) || 0)) : 0;
+  const clampedRem = hasData
+    ? Math.max(0, Math.min(100, Number.isFinite(remVal) ? remVal : 100 - clampedUsed))
+    : 0;
+
+  const numSafety = showSafety && hasData ? Number(rawSafetyPct || 0) : 0;
+  const safetyVal =
+    Number.isFinite(numSafety) && numSafety >= 0.05 ? Math.min(clampedUsed, numSafety) : 0;
+
+  const numExternal = showExternal && hasData ? Number(rawExternalPct || 0) : 0;
+  const externalVal =
+    Number.isFinite(numExternal) && numExternal >= 0.05
+      ? Math.min(Math.max(0, clampedUsed - safetyVal), numExternal)
+      : 0;
+
   const numReserved = showReserved && hasData ? Number(rawReservedPct || 0) : 0;
   const rsvVal =
-    Number.isFinite(numReserved) && numReserved >= 0.05 ? Math.min(usedVal, numReserved) : 0;
-  const actualVal = Math.max(0, usedVal - rsvVal);
-  const clampedRem = hasData
-    ? Math.max(0, Math.min(100, Number.isFinite(remVal) ? remVal : 100 - usedVal))
-    : 0;
-  const resetStr = hasData ? formatCountdown(resetTime) : '';
+    Number.isFinite(numReserved) && numReserved >= 0.05
+      ? Math.min(Math.max(0, clampedUsed - safetyVal - externalVal), numReserved)
+      : 0;
 
-  patchText(
-    metaEl,
-    hasData
-      ? t('quota.usedAndLeft', {
-          reset: resetStr,
-          used: formatPctNumber(usedVal),
-          rem: formatPctNumber(clampedRem),
-        })
-      : fallbackMetaText
+  const selfUsedVal = Math.max(0, clampedUsed - safetyVal - externalVal - rsvVal);
+  const nowMs = Date.now();
+  const isIdleReset = hasData && !resetTime && clampedRem >= 99.95;
+  const resetStr = hasData
+    ? isIdleReset
+      ? t('fmt.resetIdle')
+      : formatCountdown(resetTime, nowMs, { format: resetFormat })
+    : '';
+  const altResetStr = hasData ? formatAlternateResetTime(resetTime, nowMs, resetFormat) : '';
+
+  const metaText = hasData
+    ? isRemaining
+      ? t('quota.leftOnly', { reset: resetStr, rem: formatPctNumber(clampedRem) })
+      : t('quota.usedOnly', { reset: resetStr, used: formatPctNumber(clampedUsed) })
+    : fallbackMetaText;
+  patchText(metaEl, metaText);
+
+  const primaryWidth = hasData ? +(isRemaining ? clampedRem : selfUsedVal).toFixed(2) : 0;
+  const availSecondary = Math.max(0, 100 - primaryWidth);
+  const safetyWidth = +Math.min(availSecondary, safetyVal).toFixed(2);
+  const externalWidth = +Math.min(Math.max(0, availSecondary - safetyWidth), externalVal).toFixed(2);
+  const rsvWidth = +Math.min(
+    Math.max(0, availSecondary - safetyWidth - externalWidth),
+    rsvVal
+  ).toFixed(2);
+
+  patchStyleVar(fillEl, '--fill-w', `${primaryWidth}%`);
+  patchStyleVar(fillSafetyEl, '--safety-w', `${safetyWidth}%`);
+  patchStyleVar(fillExternalEl, '--external-w', `${externalWidth}%`);
+  patchStyleVar(fillReservedEl, '--reserved-w', `${rsvWidth}%`);
+
+  patchClasses(fillSafetyEl, { 'is-active': safetyWidth > 0, 'has-sep': primaryWidth > 0 });
+  patchClasses(fillExternalEl, {
+    'is-active': externalWidth > 0,
+    'has-sep': primaryWidth + safetyWidth > 0,
+  });
+  patchClasses(fillReservedEl, {
+    'is-active': rsvWidth > 0,
+    'has-sep': primaryWidth + safetyWidth + externalWidth > 0,
+  });
+
+  const isWarn = clampedUsed >= 70 && clampedUsed < 85;
+  const isDanger = clampedUsed >= 85;
+  patchClasses(fillEl, {
+    'tone-warn': isWarn,
+    'tone-danger': isDanger,
+  });
+
+  // Pace Marker & Burn-Rate Forecast
+  const paceAllowed =
+    hasData &&
+    paceMode !== 'off' &&
+    (paceMode === 'all' || paceMode === 'overpace' || (paceMode === 'weekly' && isWeekly));
+  const paceInfo = paceAllowed
+    ? computeQuotaPaceInfo({
+        hasData,
+        resetTime,
+        windowMs,
+        isRemaining,
+        remVal: clampedRem,
+        usedVal: clampedUsed,
+        nowMs,
+      })
+    : null;
+  const showPace = Boolean(
+    paceInfo && (paceMode !== 'overpace' || paceInfo.isOverPace)
   );
-
-  if (hasData && rsvVal > 0) {
-    const rsvStr = formatPctNumber(rsvVal);
-    const actualStr = formatPctNumber(actualVal);
-    const leases = Math.max(1, Number(leaseCount) || 1);
-    const tipText =
-      leases >= 2
-        ? t('quota.reservedTipMulti', { rsv: rsvStr, leases, actual: actualStr })
-        : t('quota.reservedTip', { rsv: rsvStr, actual: actualStr });
-    patchAttr(metaEl, 'title', tipText);
-    patchAttr(trackEl, 'title', tipText);
-    const remWidth = +clampedRem.toFixed(2);
-    const rsvWidth = +Math.min(Math.max(0, 100 - remWidth), rsvVal).toFixed(2);
-    patchStyleVar(fillEl, '--fill-w', `${remWidth}%`);
-    patchStyleVar(fillReservedEl, '--reserved-w', `${rsvWidth}%`);
-    patchClasses(fillReservedEl, { 'is-active': true, 'has-sep': remWidth > 0 });
+  patchAttr(paceEl, 'hidden', !showPace);
+  if (showPace && paceInfo) {
+    patchStyleVar(paceEl, '--pace-pos', `${paceInfo.markerPct}%`);
+    patchClasses(paceEl, { 'is-overpace': paceInfo.isOverPace });
+    patchAttr(paceEl, 'title', paceInfo.tipText || null);
   } else {
-    patchAttr(metaEl, 'title', null);
-    patchAttr(trackEl, 'title', null);
-    patchStyleVar(fillEl, '--fill-w', `${hasData ? +clampedRem.toFixed(2) : 0}%`);
-    patchStyleVar(fillReservedEl, '--reserved-w', '0%');
-    patchClasses(fillReservedEl, { 'is-active': false, 'has-sep': false });
+    patchClasses(paceEl, { 'is-overpace': false });
+    patchAttr(paceEl, 'title', null);
   }
 
-  patchClasses(fillEl, {
-    'tone-warn': usedVal >= 70 && usedVal < 85,
-    'tone-danger': usedVal >= 85,
-  });
+  // Hover tooltips (compose breakdown + alternate reset clock + pace)
+  const tipParts = [];
+  if (hasData) {
+    if (altResetStr) {
+      tipParts.push(altResetStr);
+    }
+    if (safetyVal > 0 && externalVal === 0 && rsvVal === 0) {
+      tipParts.push(
+        t('quota.safetyTip', {
+          self: formatPctNumber(selfUsedVal),
+          safety: formatPctNumber(safetyVal),
+        })
+      );
+    } else if (externalVal > 0 && rsvVal > 0) {
+      tipParts.push(
+        t('quota.externalReservedTip', {
+          self: formatPctNumber(selfUsedVal),
+          ext: formatPctNumber(externalVal),
+          rsv: formatPctNumber(rsvVal),
+        })
+      );
+      if (safetyVal > 0) {
+        tipParts.push(t('quota.safetyReviewTipSuffix', { pct: formatPctNumber(safetyVal) }));
+      }
+    } else if (externalVal > 0) {
+      tipParts.push(
+        t('quota.externalTip', {
+          self: formatPctNumber(selfUsedVal),
+          ext: formatPctNumber(externalVal),
+        })
+      );
+      if (safetyVal > 0) {
+        tipParts.push(t('quota.safetyReviewTipSuffix', { pct: formatPctNumber(safetyVal) }));
+      }
+    } else if (rsvVal > 0) {
+      const leases = Math.max(1, Number(leaseCount) || 1);
+      tipParts.push(
+        leases >= 2
+          ? t('quota.reservedTipMulti', {
+              rsv: formatPctNumber(rsvVal),
+              leases,
+              actual: formatPctNumber(selfUsedVal + safetyVal),
+            })
+          : t('quota.reservedTip', {
+              rsv: formatPctNumber(rsvVal),
+              actual: formatPctNumber(selfUsedVal + safetyVal),
+            })
+      );
+      if (safetyVal > 0) {
+        tipParts.push(t('quota.safetyReviewTipSuffix', { pct: formatPctNumber(safetyVal) }));
+      }
+    }
+    if (showPace && paceInfo?.tipText) {
+      tipParts.push(paceInfo.tipText);
+    }
+  }
+  const combinedTip = tipParts.length > 0 ? tipParts.join('\n') : null;
+  patchAttr(metaEl, 'title', combinedTip);
+  patchAttr(trackEl, 'title', combinedTip);
+
+  // Sync optional Ring Gauge Card
+  if (ringCard?.refs) {
+    const rr = ringCard.refs;
+    const ringPct = hasData ? (isRemaining ? clampedRem : clampedUsed) : 0;
+    const offset = +(RING_CIRCUMFERENCE * (1 - ringPct / 100)).toFixed(2);
+    rr.fillCircle.setAttribute?.('stroke-dashoffset', String(offset));
+    patchClasses(rr.fillCircle, { 'tone-warn': isWarn, 'tone-danger': isDanger });
+    const safetyArc = +((RING_CIRCUMFERENCE * safetyVal) / 100).toFixed(2);
+    rr.safetyCircle.setAttribute?.(
+      'stroke-dasharray',
+      safetyArc > 0 ? `${safetyArc} ${RING_CIRCUMFERENCE}` : `0 ${RING_CIRCUMFERENCE}`
+    );
+    patchText(rr.pctText, hasData ? `${formatPctNumber(ringPct)}%` : '--');
+    patchText(rr.titleEl, ringTitle || '');
+    patchText(rr.metaEl, hasData ? resetStr : fallbackMetaText);
+    if (ringUsageText) {
+      rr.usageEl.hidden = false;
+      patchText(rr.usageEl, ringUsageText);
+    } else {
+      rr.usageEl.hidden = true;
+      patchText(rr.usageEl, '');
+    }
+    const showOverpaceBadge = Boolean(showPace && paceInfo?.isOverPace && paceInfo.msToDeplete);
+    rr.paceBadgeEl.hidden = !showOverpaceBadge;
+    if (showOverpaceBadge) {
+      patchText(rr.paceBadgeEl, `⚡ ${formatCompactDurationMs(paceInfo.msToDeplete)}`);
+      patchAttr(rr.paceBadgeEl, 'title', paceInfo.tipText || null);
+    }
+    patchAttr(ringCard.el, 'title', combinedTip);
+  }
 }
 
 /**
  * 同步单个配额池行的 5h 及每周窗口状态。
  */
 export function syncPoolQuotaRow(refs, item, idx, rowEl) {
-  const { poolData, poolLabel, fallbackWeekly, isActivePool, isPending, showReserved } = item;
-  patchClasses(rowEl, { 'quota-pool-row': true, 'has-divider': idx > 0 });
+  const {
+    poolData,
+    poolLabel,
+    fallbackWeekly,
+    isActivePool,
+    isPending,
+    showReserved,
+    showSafety,
+    showExternal,
+    displayMode,
+    visualStyle,
+    resetFormat,
+    paceMode,
+  } = item;
+  const isRingMode = visualStyle === 'ring';
+  patchClasses(rowEl, {
+    'quota-pool-row': true,
+    'has-divider': idx > 0,
+    'is-ring-mode': isRingMode,
+  });
+  refs.barWrap.hidden = isRingMode;
+  refs.barWrap.style.display = isRingMode ? 'none' : 'flex';
+  refs.ringGrid.hidden = !isRingMode;
+  refs.ringGrid.style.display = isRingMode ? 'grid' : 'none';
 
   const has5h = poolData?.usedPct != null && poolData?.remainingPct != null;
   const used5hVal = has5h ? Number(poolData.usedPct) : 0;
@@ -246,13 +670,21 @@ export function syncPoolQuotaRow(refs, item, idx, rowEl) {
   refs.row5h.style.display = hide5h ? 'none' : 'flex';
   refs.rowWk.hidden = hideWk;
   refs.rowWk.style.display = hideWk ? 'none' : 'flex';
+  refs.ring5h.el.hidden = hide5h;
+  refs.ring5h.el.style.display = hide5h ? 'none' : 'flex';
+  refs.ringWk.el.hidden = hideWk;
+  refs.ringWk.el.style.display = hideWk ? 'none' : 'flex';
 
   const fallbackMetaText = isPending ? t('quota.loading') : t('quota.failed');
   const allowReserved = Boolean(showReserved && !isPending);
+  const allowSafety = Boolean(showSafety && !isPending);
+  const allowExternal = Boolean(showExternal && !isPending);
 
-  patchText(refs.title5h, `5h (${poolLabel})`);
+  const title5hText = `5h (${poolLabel})`;
+  patchText(refs.title5h, title5hText);
   const c5h = poolData?.cycle5h;
   const est = poolData?.rateEstimate;
+  let usage5hSummary = '';
   if (!isPending && has5h && c5h && (c5h.tokens != null || c5h.costUsd != null)) {
     const tok5h = formatTokens(c5h.tokens || 0);
     const cost5h = formatUsd(c5h.costUsd || 0);
@@ -264,8 +696,9 @@ export function syncPoolQuotaRow(refs, item, idx, rowEl) {
       cost: cost5h,
       calls: calls5h,
     });
+    usage5hSummary = `${tok5h} (${cost5h})`;
     refs.usage5h.hidden = false;
-    patchText(refs.usage5h, `· ${tok5h} (${cost5h})`);
+    patchText(refs.usage5h, `· ${usage5hSummary}`);
     patchAttr(
       refs.left5h,
       'title',
@@ -281,14 +714,29 @@ export function syncPoolQuotaRow(refs, item, idx, rowEl) {
     usedVal: used5hVal,
     remVal: rem5hVal,
     resetTime: poolData?.resetTime,
+    windowMs: QUOTA_5H_WINDOW_MS,
+    isWeekly: false,
     fallbackMetaText,
+    displayMode,
+    resetFormat,
+    paceMode,
     showReserved: allowReserved,
     rawReservedPct: poolData?.reservedPct,
     leaseCount: poolData?.reservedLeaseCount,
+    showSafety: allowSafety,
+    rawSafetyPct: poolData?.safetyReviewPct,
+    showExternal: allowExternal,
+    rawExternalPct: poolData?.externalUsedPct ?? est?.externalUsage?.used5hPct,
     metaEl: refs.meta5h,
     trackEl: refs.track5h,
     fillEl: refs.fill5h,
+    fillSafetyEl: refs.fillSafety5h,
+    fillExternalEl: refs.fillExternal5h,
     fillReservedEl: refs.fillReserved5h,
+    paceEl: refs.pace5h,
+    ringCard: refs.ring5h,
+    ringTitle: title5hText,
+    ringUsageText: usage5hSummary,
   });
 
   const customTitle =
@@ -299,6 +747,7 @@ export function syncPoolQuotaRow(refs, item, idx, rowEl) {
   const cWk = useCustomWeekly
     ? fallbackWeekly
     : poolData?.cycleWeekly || (isActivePool ? fallbackWeekly : null);
+  let usageWkSummary = '';
   if (!isPending && hasWk && cWk && (cWk.tokens != null || cWk.costUsd != null)) {
     const tokWk = formatTokens(cWk.tokens || 0);
     const costWk = formatUsd(cWk.costUsd || 0);
@@ -314,8 +763,9 @@ export function syncPoolQuotaRow(refs, item, idx, rowEl) {
           cost: costWk,
           calls: callsWk,
         });
+    usageWkSummary = `${tokWk} (${costWk})`;
     refs.usageWk.hidden = false;
-    patchText(refs.usageWk, `· ${tokWk} (${costWk})`);
+    patchText(refs.usageWk, `· ${usageWkSummary}`);
     patchAttr(
       refs.leftWk,
       'title',
@@ -331,14 +781,29 @@ export function syncPoolQuotaRow(refs, item, idx, rowEl) {
     usedVal: usedWkVal,
     remVal: remWkVal,
     resetTime: wkResetRaw,
+    windowMs: QUOTA_WEEKLY_WINDOW_MS,
+    isWeekly: true,
     fallbackMetaText,
+    displayMode,
+    resetFormat,
+    paceMode: useCustomWeekly ? 'off' : paceMode,
     showReserved: allowReserved && !useCustomWeekly,
     rawReservedPct: poolData?.weeklyReservedPct,
     leaseCount: poolData?.weeklyReservedLeaseCount,
+    showSafety: allowSafety && !useCustomWeekly,
+    rawSafetyPct: poolData?.weeklySafetyReviewPct,
+    showExternal: allowExternal && !useCustomWeekly,
+    rawExternalPct: poolData?.weeklyExternalUsedPct ?? est?.externalUsage?.usedWeeklyPct,
     metaEl: refs.metaWk,
     trackEl: refs.trackWk,
     fillEl: refs.fillWk,
+    fillSafetyEl: refs.fillSafetyWk,
+    fillExternalEl: refs.fillExternalWk,
     fillReservedEl: refs.fillReservedWk,
+    paceEl: refs.paceWk,
+    ringCard: refs.ringWk,
+    ringTitle: customTitle,
+    ringUsageText: usageWkSummary,
   });
 }
 
@@ -347,7 +812,7 @@ export function quotaPoolRowSig(item, idx) {
   const cWk = item.poolData?.cycleWeekly;
   const est = item.poolData?.rateEstimate;
   const fw = item.fallbackWeekly;
-  return `${getEffectiveLocale()}:${idx}:${item.poolLabel}:${item.isActivePool}:${Boolean(item.isPending)}:${Boolean(item.showReserved)}:${item.minuteTick}:${item.poolData?.usedPct}:${item.poolData?.remainingPct}:${item.poolData?.reservedPct}:${item.poolData?.reservedLeaseCount}:${item.poolData?.resetTime}:${item.poolData?.weeklyUsedPct}:${item.poolData?.weeklyRemainingPct}:${item.poolData?.weeklyReservedPct}:${item.poolData?.weeklyReservedLeaseCount}:${item.poolData?.weeklyResetTime}:${c5h?.tokens}:${c5h?.costUsd}:${c5h?.calls}:${cWk?.tokens}:${cWk?.costUsd}:${cWk?.calls}:${est?.eqFull5hUsd}:${est?.eqFull5hTokens}:${est?.eqFullWeeklyUsd}:${est?.eqFullWeeklyTokens}:${fw?.isOfficial}:${fw?.usedPct}:${fw?.remainingPct}:${fw?.resetTime}:${fw?.title}:${fw?.tokens}:${fw?.costUsd}:${fw?.calls}`;
+  return `${getEffectiveLocale()}:${idx}:${item.poolLabel}:${item.isActivePool}:${Boolean(item.isPending)}:${Boolean(item.showReserved)}:${Boolean(item.showSafety)}:${Boolean(item.showExternal)}:${item.displayMode}:${item.visualStyle}:${item.resetFormat}:${item.paceMode}:${item.currencyKey}:${item.minuteTick}:${item.poolData?.usedPct}:${item.poolData?.remainingPct}:${item.poolData?.reservedPct}:${item.poolData?.reservedLeaseCount}:${item.poolData?.safetyReviewPct}:${item.poolData?.externalUsedPct}:${item.poolData?.resetTime}:${item.poolData?.weeklyUsedPct}:${item.poolData?.weeklyRemainingPct}:${item.poolData?.weeklyReservedPct}:${item.poolData?.weeklyReservedLeaseCount}:${item.poolData?.weeklySafetyReviewPct}:${item.poolData?.weeklyExternalUsedPct}:${item.poolData?.weeklyResetTime}:${c5h?.tokens}:${c5h?.costUsd}:${c5h?.calls}:${cWk?.tokens}:${cWk?.costUsd}:${cWk?.calls}:${est?.eqFull5hUsd}:${est?.eqFull5hTokens}:${est?.eqFullWeeklyUsd}:${est?.eqFullWeeklyTokens}:${fw?.isOfficial}:${fw?.usedPct}:${fw?.remainingPct}:${fw?.resetTime}:${fw?.title}:${fw?.tokens}:${fw?.costUsd}:${fw?.calls}`;
 }
 
 /**
@@ -419,8 +884,7 @@ export function maskAccountLabel(raw) {
 function formatRateEqUsd(val) {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return '--';
-  if (num >= 10) return `$${Math.round(num)}`;
-  return `$${Number(num.toFixed(1))}`;
+  return formatUsd(num);
 }
 
 function formatPoolFullCapRef(eqUsd, eqTok) {
@@ -557,12 +1021,13 @@ function createRateModelCard({
 
 function buildRatePopoverSig(data) {
   const locale = getEffectiveLocale();
+  const cur = getActiveCurrencyInfo();
   const acct = String(data?.account?.email || data?.account?.name || '').trim();
   const pools = Array.isArray(data?.quotas?.pools) ? data.quotas.pools : [];
   const poolSig = pools
     .map((p) => `${p.poolKey || ''}:${p.poolLabel || ''}:${JSON.stringify(p.rateEstimate || null)}`)
     .join('|');
-  return `${locale}|${acct}|${poolSig}`;
+  return `${locale}|${cur.mode}:${cur.code}:${cur.rate}|${acct}|${poolSig}`;
 }
 
 export const QuotaPoolsWidget = defineComponent({
@@ -830,8 +1295,22 @@ export const QuotaPoolsWidget = defineComponent({
       });
     }
 
-    const legendActualTextEl = h('span', { text: t('quota.legendActual') });
+    const legendActualTextEl = h('span', { text: t('quota.legendRemaining') });
+    const legendSafetyTextEl = h('span', { text: t('quota.legendSafety') });
+    const legendExternalTextEl = h('span', { text: t('quota.legendExternal') });
     const legendReservedTextEl = h('span', { text: t('quota.legendReserved') });
+    const legendSafetyItemEl = h('span', { className: 'quota-legend-item', hidden: true }, [
+      h('span', { className: 'quota-legend-line is-safety', 'aria-hidden': 'true' }),
+      legendSafetyTextEl,
+    ]);
+    const legendExternalItemEl = h('span', { className: 'quota-legend-item', hidden: true }, [
+      h('span', { className: 'quota-legend-line is-external', 'aria-hidden': 'true' }),
+      legendExternalTextEl,
+    ]);
+    const legendReservedItemEl = h('span', { className: 'quota-legend-item', hidden: true }, [
+      h('span', { className: 'quota-legend-line is-reserved', 'aria-hidden': 'true' }),
+      legendReservedTextEl,
+    ]);
     const reserveLegendEl = h(
       'div',
       { className: 'quota-reserve-legend', hidden: true },
@@ -840,10 +1319,9 @@ export const QuotaPoolsWidget = defineComponent({
           h('span', { className: 'quota-legend-line is-actual', 'aria-hidden': 'true' }),
           legendActualTextEl,
         ]),
-        h('span', { className: 'quota-legend-item' }, [
-          h('span', { className: 'quota-legend-line is-reserved', 'aria-hidden': 'true' }),
-          legendReservedTextEl,
-        ]),
+        legendSafetyItemEl,
+        legendExternalItemEl,
+        legendReservedItemEl,
       ]
     );
 
@@ -864,8 +1342,24 @@ export const QuotaPoolsWidget = defineComponent({
     syncRatePopoverContent(null);
 
     function update({ data, minuteTick } = {}) {
+      const settings = data?.settings || {};
+      const displayMode = normalizeQuotaDisplayMode(settings.quotaDisplayMode);
+      const visualStyle = normalizeQuotaVisualStyle(settings.quotaVisualStyle);
+      const resetFormat = normalizeQuotaResetTimeFormat(settings.quotaResetTimeFormat);
+      const paceMode = normalizeQuotaPaceMarker(settings.quotaPaceMarker);
+      const showSafety = settings.safetyAuditMonitorEnabled === true;
+      const showExternal = settings.detectExternalQuotaUsage === true;
+      const showReserved = settings.experimentalQuotaReservation !== false;
+      const activeCur = getActiveCurrencyInfo();
+      const currencyKey = `${activeCur.mode}:${activeCur.code}:${activeCur.rate}`;
+
       patchText(titleTextEl, t('module.quotas'));
-      patchText(legendActualTextEl, t('quota.legendActual'));
+      patchText(
+        legendActualTextEl,
+        displayMode === 'used' ? t('quota.legendSelf') : t('quota.legendRemaining')
+      );
+      patchText(legendSafetyTextEl, t('quota.legendSafety'));
+      patchText(legendExternalTextEl, t('quota.legendExternal'));
       patchText(legendReservedTextEl, t('quota.legendReserved'));
       syncRatePopoverContent(data);
       if (!data) {
@@ -882,16 +1376,46 @@ export const QuotaPoolsWidget = defineComponent({
       }
 
       const quotas = data.quotas || {};
-      const showReserved = data.settings?.experimentalQuotaReservation !== false;
-      reserveLegendEl.hidden = !showReserved;
+      const poolsArr = Array.isArray(quotas.pools) ? quotas.pools : [];
+      const anySafety =
+        showSafety &&
+        poolsArr.some(
+          (p) => Number(p?.safetyReviewPct) >= 0.05 || Number(p?.weeklySafetyReviewPct) >= 0.05
+        );
+      const anyExternal =
+        showExternal &&
+        poolsArr.some(
+          (p) =>
+            Number(p?.externalUsedPct ?? p?.rateEstimate?.externalUsage?.used5hPct) >= 0.05 ||
+            Number(p?.weeklyExternalUsedPct ?? p?.rateEstimate?.externalUsage?.usedWeeklyPct) >= 0.05
+        );
+      legendSafetyItemEl.hidden = !anySafety;
+      legendExternalItemEl.hidden = !anyExternal;
+      legendReservedItemEl.hidden = !showReserved;
+      reserveLegendEl.hidden =
+        visualStyle === 'ring' || (!showReserved && !anySafety && !anyExternal);
+
       const effTick = Number.isFinite(minuteTick) ? minuteTick : Math.floor(Date.now() / 30000);
       patchText(tierBadge, formatAccountTierBadge(data.account));
-      patchKeyedList(poolsListEl, buildQuotaPoolItems(quotas, effTick, { showReserved }), {
-        keyFn: (item) => item.key,
-        sigFn: quotaPoolRowSig,
-        createRow: createPoolQuotaRow,
-        updateRow: syncPoolQuotaRow,
-      });
+      patchKeyedList(
+        poolsListEl,
+        buildQuotaPoolItems(quotas, effTick, {
+          showReserved,
+          showSafety,
+          showExternal,
+          displayMode,
+          visualStyle,
+          resetFormat,
+          paceMode,
+          currencyKey,
+        }),
+        {
+          keyFn: (item) => item.key,
+          sigFn: quotaPoolRowSig,
+          createRow: createPoolQuotaRow,
+          updateRow: syncPoolQuotaRow,
+        }
+      );
     }
 
     return {

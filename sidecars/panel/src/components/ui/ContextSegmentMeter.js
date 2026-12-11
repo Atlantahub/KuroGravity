@@ -31,9 +31,22 @@ export const ContextSegmentMeter = defineComponent({
   name: 'ContextSegmentMeter',
   setup({ getProps }) {
     // 固定 10 个位置槽位节点，不通过 appendChild 移动 DOM，防止浏览器中断 CSS transition 动画
-    const slotEls = SEGMENT_DEFS.map((def) =>
-      h('div', { className: `progress-seg ${def.cls}` })
+    const slotEls = SEGMENT_DEFS.map((def, idx) =>
+      h('div', {
+        className: `progress-seg ${def.cls}`,
+        onMouseenter: (ev) => {
+          const cb = getProps?.().onSegmentHover;
+          if (typeof cb === 'function' && slotMetas[idx]?.isActive) {
+            cb(slotMetas[idx], slotEls[idx], ev);
+          }
+        },
+        onMouseleave: () => {
+          const cb = getProps?.().onSegmentLeave;
+          if (typeof cb === 'function') cb();
+        },
+      })
     );
+    const slotMetas = SEGMENT_DEFS.map(() => null);
 
     const trackEl = h(
       'div',
@@ -78,12 +91,14 @@ export const ContextSegmentMeter = defineComponent({
         const hasSep = isActive && seenActive;
         if (isActive) seenActive = true;
         const cls = `progress-seg ${item.def.cls}${isActive ? ' is-active' : ''}${hasSep ? ' has-sep' : ''}`;
+        slotMetas[i] = { key: item.def.key, val: item.val, pct: item.pct, isActive };
         patchAttr(slotEl, 'class', cls);
         patchStyleVar(slotEl, '--seg-w', isActive ? `${item.pct.toFixed(2)}%` : '0%');
+        const hasCustomHover = typeof getProps?.().onSegmentHover === 'function';
         patchAttr(
           slotEl,
           'title',
-          isActive
+          !hasCustomHover && isActive
             ? `${t(item.def.labelKey)} · ${formatTokens(item.val)} (${formatPctNumber(item.pct, { withSymbol: true })})`
             : null
         );

@@ -58,6 +58,7 @@ import { getVisibleMonitorView, uiStore } from '../../store/uiStore.js';
 import { BridgeStatusNotice } from '../../components/settings/BridgeStatusNotice.js';
 import { CollapsibleSection } from '../../components/settings/CollapsibleSection.js';
 import { EditableSlotList } from '../../components/settings/EditableSlotList.js';
+import { StructurePresetBar } from '../../components/settings/StructurePresetBar.js';
 import { buildStructurePreviewTelemetry } from '../../components/settings/structurePreviewMock.js';
 import { CustomNumberInput } from '../../components/ui/CustomNumberInput.js';
 import { CustomSelect } from '../../components/ui/CustomSelect.js';
@@ -68,6 +69,49 @@ import {
   buildCapsuleSlotContext,
 } from '../../components/widgets/CapsuleBarWidget.js';
 import { StepTableWidget } from '../../components/widgets/StepTableWidget.js';
+import {
+  DEFAULT_METRIC_STAGE_RULES,
+  DEFAULT_QUOTA_DISPLAY_MODE,
+  DEFAULT_QUOTA_PACE_MARKER,
+  DEFAULT_QUOTA_RESET_TIME_FORMAT,
+  DEFAULT_QUOTA_VISUAL_STYLE,
+  normalizeMetricStageRules,
+  normalizeQuotaDisplayMode,
+  normalizeQuotaPaceMarker,
+  normalizeQuotaResetTimeFormat,
+  normalizeQuotaVisualStyle,
+  normalizeStructurePresets,
+} from '../../../shared/settings-normalization.mjs';
+
+function getQuotaDisplayModeOptions() {
+  return [
+    { value: 'remaining', label: t('settings.str.quotaDisplayRemaining') },
+    { value: 'used', label: t('settings.str.quotaDisplayUsed') },
+  ];
+}
+
+function getQuotaVisualStyleOptions() {
+  return [
+    { value: 'bar', label: t('settings.str.quotaVisualBar') },
+    { value: 'ring', label: t('settings.str.quotaVisualRing') },
+  ];
+}
+
+function getQuotaResetFormatOptions() {
+  return [
+    { value: 'relative', label: t('settings.str.quotaResetRelative') },
+    { value: 'exact', label: t('settings.str.quotaResetExact') },
+  ];
+}
+
+function getQuotaPaceMarkerOptions() {
+  return [
+    { value: 'off', label: t('settings.str.quotaPaceOff') },
+    { value: 'overpace', label: t('settings.str.quotaPaceOverpace') },
+    { value: 'weekly', label: t('settings.str.quotaPaceWeekly') },
+    { value: 'all', label: t('settings.str.quotaPaceAll') },
+  ];
+}
 
 const STRUCTURE_THIRD_TABS = Object.freeze([
   { key: 'mount', icon: 'dock', labelKey: 'settings.str.tabMount' },
@@ -268,6 +312,12 @@ export const SettingsStructureTab = defineComponent({
     let draftHoverModules = [...DEFAULT_CLIENT_HOVER_MODULES];
     let draftOverviewModules = [...DEFAULT_CLIENT_OVERVIEW_MODULES];
     let draftOverviewMetrics = [...DEFAULT_CLIENT_OVERVIEW_METRICS];
+    let draftQuotaDisplayMode = DEFAULT_QUOTA_DISPLAY_MODE;
+    let draftQuotaVisualStyle = DEFAULT_QUOTA_VISUAL_STYLE;
+    let draftQuotaResetTimeFormat = DEFAULT_QUOTA_RESET_TIME_FORMAT;
+    let draftQuotaPaceMarker = DEFAULT_QUOTA_PACE_MARKER;
+    let draftMetricStageRules = normalizeMetricStageRules(DEFAULT_METRIC_STAGE_RULES);
+    let draftStructurePresets = [];
     let draftShowStepTurnRail = false;
     let draftShowStepAgentBadge = true;
     let draftShowStepSpeedColor = false;
@@ -318,6 +368,10 @@ export const SettingsStructureTab = defineComponent({
           hoverModules: draftHoverModules,
           overviewModules: draftOverviewModules,
           overviewMetrics: draftOverviewMetrics,
+          quotaDisplayMode: draftQuotaDisplayMode,
+          quotaVisualStyle: draftQuotaVisualStyle,
+          quotaResetTimeFormat: draftQuotaResetTimeFormat,
+          quotaPaceMarker: draftQuotaPaceMarker,
           showStepTurnRail: draftShowStepTurnRail,
           showStepAgentBadge: draftShowStepAgentBadge,
           showStepSpeedColor: draftShowStepSpeedColor,
@@ -1092,6 +1146,136 @@ export const SettingsStructureTab = defineComponent({
       hidden: true,
       text: t('settings.str.overviewMetricsInactiveHint'),
     });
+    const quotaDisplayLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.str.quotaDisplayLabel'),
+    });
+    const quotaVisualLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.str.quotaVisualLabel'),
+    });
+    const quotaResetFormatLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.str.quotaResetFormatLabel'),
+    });
+    const quotaPaceLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.str.quotaPaceLabel'),
+    });
+
+    const quotaDisplaySwitch = SegmentedControl({
+      ariaLabel: t('settings.str.quotaDisplayLabel'),
+      modelValue: draftQuotaDisplayMode,
+      options: getQuotaDisplayModeOptions(),
+      onUpdateModelValue: (val) => {
+        draftQuotaDisplayMode = normalizeQuotaDisplayMode(val);
+        syncOverviewSectionMeta();
+        void persistStructurePatch(overviewSection, {
+          quotaDisplayMode: draftQuotaDisplayMode,
+        });
+      },
+    });
+    const quotaVisualSwitch = SegmentedControl({
+      ariaLabel: t('settings.str.quotaVisualLabel'),
+      modelValue: draftQuotaVisualStyle,
+      options: getQuotaVisualStyleOptions(),
+      onUpdateModelValue: (val) => {
+        draftQuotaVisualStyle = normalizeQuotaVisualStyle(val);
+        syncOverviewSectionMeta();
+        props.onLayoutChange?.();
+        void persistStructurePatch(overviewSection, {
+          quotaVisualStyle: draftQuotaVisualStyle,
+        });
+      },
+    });
+    const quotaResetFormatSwitch = SegmentedControl({
+      ariaLabel: t('settings.str.quotaResetFormatLabel'),
+      modelValue: draftQuotaResetTimeFormat,
+      options: getQuotaResetFormatOptions(),
+      onUpdateModelValue: (val) => {
+        draftQuotaResetTimeFormat = normalizeQuotaResetTimeFormat(val);
+        syncOverviewSectionMeta();
+        void persistStructurePatch(overviewSection, {
+          quotaResetTimeFormat: draftQuotaResetTimeFormat,
+        });
+      },
+    });
+    const quotaPaceSelect = CustomSelect({
+      ariaLabel: t('settings.str.quotaPaceLabel'),
+      modelValue: draftQuotaPaceMarker,
+      options: getQuotaPaceMarkerOptions(),
+      onUpdateModelValue: (val) => {
+        draftQuotaPaceMarker = normalizeQuotaPaceMarker(val);
+        syncOverviewSectionMeta();
+        void persistStructurePatch(overviewSection, {
+          quotaPaceMarker: draftQuotaPaceMarker,
+        });
+      },
+    });
+
+    // Global Metric Stage Rules quick-tune row
+    const stageRulesLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.str.stageRulesLabel'),
+    });
+    const stageSpeedGoodLbl = h('span', { className: 'stage-rule-k', text: t('settings.str.stageSpeedGood') });
+    const stageSpeedWarnLbl = h('span', { className: 'stage-rule-k', text: t('settings.str.stageSpeedWarn') });
+    const stageCacheGoodLbl = h('span', { className: 'stage-rule-k', text: t('settings.str.stageCacheGood') });
+    const stageTtftWarnLbl = h('span', { className: 'stage-rule-k', text: t('settings.str.stageTtftWarn') });
+
+    function makeStageRuleInput(val, min, max, step, onCommit) {
+      return h('input', {
+        type: 'number',
+        className: 'stage-rule-input text-mono',
+        value: String(val),
+        min: String(min),
+        max: String(max),
+        step: String(step),
+        onChange: (e) => {
+          const n = Number(e?.target?.value);
+          if (!Number.isFinite(n)) return;
+          onCommit(n);
+        },
+      });
+    }
+    const stageSpeedGoodInput = makeStageRuleInput(draftMetricStageRules.speed.good, 10, 1000, 5, (v) => {
+      draftMetricStageRules = normalizeMetricStageRules({
+        ...draftMetricStageRules,
+        speed: { ...draftMetricStageRules.speed, good: v },
+      });
+      syncOverviewSectionMeta();
+      void persistStructurePatch(overviewSection, { metricStageRules: draftMetricStageRules });
+    });
+    const stageSpeedWarnInput = makeStageRuleInput(draftMetricStageRules.speed.warn, 1, 300, 5, (v) => {
+      draftMetricStageRules = normalizeMetricStageRules({
+        ...draftMetricStageRules,
+        speed: { ...draftMetricStageRules.speed, warn: v },
+      });
+      syncOverviewSectionMeta();
+      void persistStructurePatch(overviewSection, { metricStageRules: draftMetricStageRules });
+    });
+    const stageCacheGoodInput = makeStageRuleInput(draftMetricStageRules.cache.good, 10, 100, 5, (v) => {
+      draftMetricStageRules = normalizeMetricStageRules({
+        ...draftMetricStageRules,
+        cache: { ...draftMetricStageRules.cache, good: v },
+      });
+      syncOverviewSectionMeta();
+      void persistStructurePatch(overviewSection, { metricStageRules: draftMetricStageRules });
+    });
+    const stageTtftWarnInput = makeStageRuleInput(draftMetricStageRules.ttft.warn, 1, 180, 1, (v) => {
+      draftMetricStageRules = normalizeMetricStageRules({
+        ...draftMetricStageRules,
+        ttft: { ...draftMetricStageRules.ttft, warn: v },
+      });
+      syncOverviewSectionMeta();
+      void persistStructurePatch(overviewSection, { metricStageRules: draftMetricStageRules });
+    });
+    const stageRulesGridEl = h('div', { className: 'stage-rules-grid' }, [
+      h('label', { className: 'stage-rule-item' }, [stageSpeedGoodLbl, stageSpeedGoodInput]),
+      h('label', { className: 'stage-rule-item' }, [stageSpeedWarnLbl, stageSpeedWarnInput]),
+      h('label', { className: 'stage-rule-item' }, [stageCacheGoodLbl, stageCacheGoodInput]),
+      h('label', { className: 'stage-rule-item' }, [stageTtftWarnLbl, stageTtftWarnInput]),
+    ]);
 
     const overviewModulesList = EditableSlotList({
       items: draftOverviewModules,
@@ -1145,6 +1329,11 @@ export const SettingsStructureTab = defineComponent({
       onReset: () => {
         draftOverviewModules = [...DEFAULT_CLIENT_OVERVIEW_MODULES];
         draftOverviewMetrics = [...DEFAULT_CLIENT_OVERVIEW_METRICS];
+        draftQuotaDisplayMode = DEFAULT_QUOTA_DISPLAY_MODE;
+        draftQuotaVisualStyle = DEFAULT_QUOTA_VISUAL_STYLE;
+        draftQuotaResetTimeFormat = DEFAULT_QUOTA_RESET_TIME_FORMAT;
+        draftQuotaPaceMarker = DEFAULT_QUOTA_PACE_MARKER;
+        draftMetricStageRules = normalizeMetricStageRules(DEFAULT_METRIC_STAGE_RULES);
         syncOverviewSectionMeta();
         props.onLayoutChange?.();
         void persistStructurePatch(
@@ -1152,6 +1341,11 @@ export const SettingsStructureTab = defineComponent({
           {
             overviewModules: [...DEFAULT_CLIENT_OVERVIEW_MODULES],
             overviewMetrics: [...DEFAULT_CLIENT_OVERVIEW_METRICS],
+            quotaDisplayMode: DEFAULT_QUOTA_DISPLAY_MODE,
+            quotaVisualStyle: DEFAULT_QUOTA_VISUAL_STYLE,
+            quotaResetTimeFormat: DEFAULT_QUOTA_RESET_TIME_FORMAT,
+            quotaPaceMarker: DEFAULT_QUOTA_PACE_MARKER,
+            metricStageRules: normalizeMetricStageRules(DEFAULT_METRIC_STAGE_RULES),
           },
           'settings.resetDone'
         );
@@ -1166,6 +1360,13 @@ export const SettingsStructureTab = defineComponent({
           overviewMetricsHintEl,
           overviewMetricsList.el,
         ]),
+        h('div', { className: 'settings-divider' }),
+        h('div', { className: 'form-row' }, [quotaDisplayLabelEl, quotaDisplaySwitch.el]),
+        h('div', { className: 'form-row' }, [quotaVisualLabelEl, quotaVisualSwitch.el]),
+        h('div', { className: 'form-row' }, [quotaResetFormatLabelEl, quotaResetFormatSwitch.el]),
+        h('div', { className: 'form-row' }, [quotaPaceLabelEl, quotaPaceSelect.el]),
+        h('div', { className: 'settings-divider' }),
+        h('div', { className: 'form-row' }, [stageRulesLabelEl, stageRulesGridEl]),
       ],
     });
 
@@ -1190,6 +1391,30 @@ export const SettingsStructureTab = defineComponent({
       });
       const metricsModuleActive = draftOverviewModules.includes('metrics');
       patchAttr(overviewMetricsHintEl, 'hidden', metricsModuleActive);
+      quotaDisplaySwitch.setProps({
+        ariaLabel: t('settings.str.quotaDisplayLabel'),
+        modelValue: draftQuotaDisplayMode,
+        options: getQuotaDisplayModeOptions(),
+      });
+      quotaVisualSwitch.setProps({
+        ariaLabel: t('settings.str.quotaVisualLabel'),
+        modelValue: draftQuotaVisualStyle,
+        options: getQuotaVisualStyleOptions(),
+      });
+      quotaResetFormatSwitch.setProps({
+        ariaLabel: t('settings.str.quotaResetFormatLabel'),
+        modelValue: draftQuotaResetTimeFormat,
+        options: getQuotaResetFormatOptions(),
+      });
+      quotaPaceSelect.setProps({
+        ariaLabel: t('settings.str.quotaPaceLabel'),
+        modelValue: draftQuotaPaceMarker,
+        options: getQuotaPaceMarkerOptions(),
+      });
+      stageSpeedGoodInput.value = String(draftMetricStageRules.speed.good);
+      stageSpeedWarnInput.value = String(draftMetricStageRules.speed.warn);
+      stageCacheGoodInput.value = String(draftMetricStageRules.cache.good);
+      stageTtftWarnInput.value = String(draftMetricStageRules.ttft.warn);
       overviewSection.refs.setBadge(
         t('settings.str.overviewBadge', {
           modCount: draftOverviewModules.length,
@@ -1198,7 +1423,11 @@ export const SettingsStructureTab = defineComponent({
       );
       const isDefault =
         isSameList(draftOverviewModules, DEFAULT_CLIENT_OVERVIEW_MODULES) &&
-        isSameList(draftOverviewMetrics, DEFAULT_CLIENT_OVERVIEW_METRICS);
+        isSameList(draftOverviewMetrics, DEFAULT_CLIENT_OVERVIEW_METRICS) &&
+        draftQuotaDisplayMode === DEFAULT_QUOTA_DISPLAY_MODE &&
+        draftQuotaVisualStyle === DEFAULT_QUOTA_VISUAL_STYLE &&
+        draftQuotaResetTimeFormat === DEFAULT_QUOTA_RESET_TIME_FORMAT &&
+        draftQuotaPaceMarker === DEFAULT_QUOTA_PACE_MARKER;
       overviewSection.refs.setResetDisabled(isDefault);
       refreshOverviewPreview();
     }
@@ -1539,7 +1768,55 @@ export const SettingsStructureTab = defineComponent({
       props.onLayoutChange?.();
     }
 
+    const structurePresetBar = StructurePresetBar({
+      onLayoutChange: () => props.onLayoutChange?.(),
+      getCurrentSnapshot: () => ({
+        topbarCapsuleSlots: [...draftTopbarSlots],
+        hoverModules: [...draftHoverModules],
+        overviewModules: [...draftOverviewModules],
+        overviewMetrics: [...draftOverviewMetrics],
+        stepTableColumns: [...draftStepColumns],
+        quotaDisplayMode: draftQuotaDisplayMode,
+        quotaVisualStyle: draftQuotaVisualStyle,
+        quotaResetTimeFormat: draftQuotaResetTimeFormat,
+        quotaPaceMarker: draftQuotaPaceMarker,
+      }),
+      onApplyPreset: (patch) => {
+        if (!patch || typeof patch !== 'object') return;
+        draftTopbarSlots = normalizeClientTopbarSlots(patch.topbarCapsuleSlots);
+        draftHoverModules = normalizeClientHoverModules(patch.hoverModules);
+        draftOverviewModules = normalizeClientOverviewModules(patch.overviewModules);
+        draftOverviewMetrics = normalizeClientOverviewMetrics(patch.overviewMetrics);
+        draftStepColumns = normalizeClientStepColumns(patch.stepTableColumns);
+        draftQuotaDisplayMode = normalizeQuotaDisplayMode(patch.quotaDisplayMode);
+        draftQuotaVisualStyle = normalizeQuotaVisualStyle(patch.quotaVisualStyle);
+        draftQuotaResetTimeFormat = normalizeQuotaResetTimeFormat(patch.quotaResetTimeFormat);
+        draftQuotaPaceMarker = normalizeQuotaPaceMarker(patch.quotaPaceMarker);
+        syncMountSectionMeta();
+        syncHoverSectionMeta();
+        syncOverviewSectionMeta();
+        syncStepsSectionMeta();
+        props.onLayoutChange?.();
+        void saveSettingsPatch({
+          topbarCapsuleSlots: draftTopbarSlots,
+          hoverModules: draftHoverModules,
+          overviewModules: draftOverviewModules,
+          overviewMetrics: draftOverviewMetrics,
+          stepTableColumns: draftStepColumns,
+          quotaDisplayMode: draftQuotaDisplayMode,
+          quotaVisualStyle: draftQuotaVisualStyle,
+          quotaResetTimeFormat: draftQuotaResetTimeFormat,
+          quotaPaceMarker: draftQuotaPaceMarker,
+        });
+      },
+      onSavePresets: (nextPresets) => {
+        draftStructurePresets = normalizeStructurePresets(nextPresets);
+        void saveSettingsPatch({ structurePresets: draftStructurePresets });
+      },
+    });
+
     const rootEl = h('div', { className: 'settings-tab-stack' }, [
+      structurePresetBar.el,
       mountSection.el,
       hoverSection.el,
       overviewSection.el,
@@ -1575,6 +1852,13 @@ export const SettingsStructureTab = defineComponent({
       draftHoverModules = normalizeClientHoverModules(settings.hoverModules);
       draftOverviewModules = normalizeClientOverviewModules(settings.overviewModules);
       draftOverviewMetrics = normalizeClientOverviewMetrics(settings.overviewMetrics);
+      draftQuotaDisplayMode = normalizeQuotaDisplayMode(settings.quotaDisplayMode);
+      draftQuotaVisualStyle = normalizeQuotaVisualStyle(settings.quotaVisualStyle);
+      draftQuotaResetTimeFormat = normalizeQuotaResetTimeFormat(settings.quotaResetTimeFormat);
+      draftQuotaPaceMarker = normalizeQuotaPaceMarker(settings.quotaPaceMarker);
+      draftMetricStageRules = normalizeMetricStageRules(settings.metricStageRules);
+      draftStructurePresets = normalizeStructurePresets(settings.structurePresets);
+      structurePresetBar.refs.update(draftStructurePresets);
       draftShowStepTurnRail = settings.showStepTurnRail === true;
       draftShowStepAgentBadge = settings.showStepAgentBadge !== false;
       draftShowStepSpeedColor = settings.showStepSpeedColor === true;
@@ -1619,6 +1903,16 @@ export const SettingsStructureTab = defineComponent({
       patchText(overviewModulesLabelEl, t('settings.str.overviewModulesLabel'));
       patchText(overviewMetricsLabelEl, t('settings.str.overviewMetricsLabel'));
       patchText(overviewMetricsHintEl, t('settings.str.overviewMetricsInactiveHint'));
+      patchText(quotaDisplayLabelEl, t('settings.str.quotaDisplayLabel'));
+      patchText(quotaVisualLabelEl, t('settings.str.quotaVisualLabel'));
+      patchText(quotaResetFormatLabelEl, t('settings.str.quotaResetFormatLabel'));
+      patchText(quotaPaceLabelEl, t('settings.str.quotaPaceLabel'));
+      patchText(stageRulesLabelEl, t('settings.str.stageRulesLabel'));
+      patchText(stageSpeedGoodLbl, t('settings.str.stageSpeedGood'));
+      patchText(stageSpeedWarnLbl, t('settings.str.stageSpeedWarn'));
+      patchText(stageCacheGoodLbl, t('settings.str.stageCacheGood'));
+      patchText(stageTtftWarnLbl, t('settings.str.stageTtftWarn'));
+      structurePresetBar.refs.refreshLabels();
 
       stepsSection.refs.setTitle(t('settings.str.stepsSection'));
       stepsSection.refs.setResetLabel(t('settings.resetBtn'));
@@ -1691,6 +1985,11 @@ export const SettingsStructureTab = defineComponent({
       hoverModulesList.destroy();
       overviewModulesList.destroy();
       overviewMetricsList.destroy();
+      quotaDisplaySwitch.destroy();
+      quotaVisualSwitch.destroy();
+      quotaResetFormatSwitch.destroy();
+      quotaPaceSelect.destroy();
+      structurePresetBar.destroy();
       stepTurnRailToggle.destroy();
       stepAgentBadgeToggle.destroy();
       stepSpeedColorToggle.destroy();

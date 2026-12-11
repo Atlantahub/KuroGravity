@@ -22,9 +22,13 @@ import {
 import { isEnglishLocale, t } from '../i18n/index.js';
 import { OVERVIEW_METRIC_KEYS, TOPBAR_SLOT_KEYS } from '../../shared/settings-normalization.mjs';
 import {
+  evaluatePromptCacheStatus,
   formatCompactCapsuleCost,
   formatCompactCapsuleTtft,
+  formatPromptCacheCountdown,
+  hasAnyAvailableQuotaPool,
   hasArgonWeeklyQuotaPool,
+  hasClaudeQuotaPool,
   resolveCapsuleQuotaSlotPct,
 } from '../../shared/telemetry-display-rules.mjs';
 
@@ -36,16 +40,29 @@ export {
 };
 export const CAPSULE_METRIC_KEYS = TOPBAR_SLOT_KEYS;
 
-export function getCapsuleMetricOptions({ quotas = null, selectedSlots = [] } = {}) {
-  const showArgonWeekly =
-    hasArgonWeeklyQuotaPool(quotas) ||
-    (Array.isArray(selectedSlots) && selectedSlots.includes('argon_weekly'));
-  return CAPSULE_METRIC_KEYS.filter((key) => key !== 'argon_weekly' || showArgonWeekly).map(
-    (key) => ({
-      value: key,
-      label: t(`capMetric.${key}`),
-    })
-  );
+export function getCapsuleMetricOptions({
+  quotas = null,
+  selectedSlots = [],
+  settings = null,
+  includeCacheTtl = true,
+} = {}) {
+  const selectedSet = new Set(Array.isArray(selectedSlots) ? selectedSlots : []);
+  const showArgonWeekly = hasArgonWeeklyQuotaPool(quotas) || selectedSet.has('argon_weekly');
+  const hideClaudeSlots = hasAnyAvailableQuotaPool(quotas) && !hasClaudeQuotaPool(quotas);
+  const showCacheTtl =
+    (includeCacheTtl && settings?.promptCacheAlertEnabled === true) ||
+    selectedSet.has('cache_ttl');
+  return CAPSULE_METRIC_KEYS.filter((key) => {
+    if (key === 'argon_weekly') return showArgonWeekly;
+    if (key === 'cache_ttl') return showCacheTtl;
+    if ((key === 'claude_5h' || key === 'claude_weekly') && hideClaudeSlots) {
+      return selectedSet.has(key);
+    }
+    return true;
+  }).map((key) => ({
+    value: key,
+    label: t(`capMetric.${key}`),
+  }));
 }
 
 export function getOverviewMetricOptions() {
@@ -64,21 +81,25 @@ export function resolveQuotaCapsuleSummary(quotas) {
   const defaultPoolName = isEnglishLocale() ? 'Active Pool' : '当前池';
   const wkTag = isEnglishLocale() ? 'Wk' : '周';
 
-  if (activePool && Number.isFinite(Number(activePool.remainingPct))) {
+  if (activePool && activePool.remainingPct != null && Number.isFinite(Number(activePool.remainingPct))) {
     candidates.push({
       pct: Number(activePool.remainingPct),
       label: activePool.poolLabel || activePool.family || defaultPoolName,
       windowTag: '5h',
     });
   }
-  if (activePool && Number.isFinite(Number(activePool.weeklyRemainingPct))) {
+  if (
+    activePool &&
+    activePool.weeklyRemainingPct != null &&
+    Number.isFinite(Number(activePool.weeklyRemainingPct))
+  ) {
     candidates.push({
       pct: Number(activePool.weeklyRemainingPct),
       label: activePool.poolLabel || activePool.family || defaultPoolName,
       windowTag: wkTag,
     });
   }
-  if (!candidates.length && weekly && Number.isFinite(Number(weekly.remainingPct))) {
+  if (!candidates.length && weekly && weekly.remainingPct != null && Number.isFinite(Number(weekly.remainingPct))) {
     candidates.push({
       pct: Number(weekly.remainingPct),
       label: weekly.poolFamily || (isEnglishLocale() ? 'Weekly' : '周限额'),
@@ -88,10 +109,10 @@ export function resolveQuotaCapsuleSummary(quotas) {
   if (!candidates.length && pools.length > 0) {
     for (const p of pools) {
       const pLabel = p?.poolLabel || p?.family || defaultPoolName;
-      if (p && Number.isFinite(Number(p.remainingPct))) {
+      if (p && p.remainingPct != null && Number.isFinite(Number(p.remainingPct))) {
         candidates.push({ pct: Number(p.remainingPct), label: pLabel, windowTag: '5h' });
       }
-      if (p && Number.isFinite(Number(p.weeklyRemainingPct))) {
+      if (p && p.weeklyRemainingPct != null && Number.isFinite(Number(p.weeklyRemainingPct))) {
         candidates.push({ pct: Number(p.weeklyRemainingPct), label: pLabel, windowTag: wkTag });
       }
     }
@@ -219,6 +240,86 @@ export function resolveCapsuleMetricPresentation(metricKey, slotCtx, ringCircumf
       running: false,
       warn: isWarn,
       danger: isDanger,
+    };
+  }
+
+  if (metricKey === 'cache_ttl') {
+    const ev = slotCtx.hasTelemetry
+      ? evaluatePromptCacheStatus(slotCtx.promptCache, slotCtx.settings)
+      : null;
+    let text = '--';
+    let toneClass = '';
+    let running = false;
+    let warn = false;
+    let danger = false;
+    if (ev && ev.enabled) {
+      if (ev.state === 'warm') {
+        text = `${t('fmt.capsuleCacheTtlPrefix')}${formatPromptCacheCountdown(ev.remainingSec)}`;
+        toneClass = 'tone-good';
+      } else if (ev.state === 'expiring') {
+        text = `${t('fmt.capsuleCacheExpiringPrefix')}${formatPromptCacheCountdown(ev.remainingSec)}`;
+        toneClass = 'tone-warn';
+        warn = true;
+      } else if (ev.state === 'expired') {
+        text = t('capsule.cacheExpired');
+        toneClass = 'tone-danger';
+        danger = true;
+      } else if (ev.state === 'running') {
+        text = t('capsule.cacheRunning');
+        toneClass = 'tone-info';
+        running = true;
+      }
+    }
+    return {
+      hidden: false,
+      metric: 'cache_ttl',
+      segClass: 'wm-cap-slot wm-seg-cache-ttl',
+      textClass: 'wm-slot-text wm-cache-ttl-text',
+      showRing: false,
+      dashOffset: ringCircumference,
+      text,
+      toneClass,
+      running,
+      warn,
+      danger,
+    };
+  }
+
+  if (metricKey === 'stream_tps') {
+    if (!slotCtx.hasTelemetry) {
+      return {
+        hidden: false,
+        metric: 'stream_tps',
+        segClass: 'wm-cap-slot wm-seg-speed',
+        textClass: 'wm-slot-text wm-speed-text',
+        showRing: false,
+        dashOffset: ringCircumference,
+        text: '-- t/s',
+        toneClass: '',
+        running: false,
+        warn: false,
+        danger: false,
+      };
+    }
+    const hasValid = Number.isFinite(slotCtx.streamTps) && slotCtx.streamTps > 0;
+    const toneClass = hasValid ? getSpeedToneClass(slotCtx.streamTps) : '';
+    const tpsText = hasValid
+      ? `${slotCtx.streamTps >= 100 ? Math.round(slotCtx.streamTps) : slotCtx.streamTps.toFixed(1)} t/s`
+      : slotCtx.isRunning
+        ? t('capsule.tpsRunning')
+        : t('capsule.tpsIdle');
+    return {
+      hidden: false,
+      metric: 'stream_tps',
+      segClass: 'wm-cap-slot wm-seg-speed',
+      textClass: 'wm-slot-text wm-speed-text',
+      showRing: false,
+      dashOffset: ringCircumference,
+      text: tpsText,
+      toneClass,
+      running: Boolean(slotCtx.isRunning),
+      warn: false,
+      danger: false,
     };
   }
 
@@ -434,6 +535,23 @@ export function resolveOverviewMetricCell(metricKey, cellCtx = {}) {
   const settings = cellCtx.settings || {};
   const hasSubagents = Boolean(cellCtx.hasSubagents);
   const hasAnySteps = Number(active.stepCount || 0) > 0;
+
+  if (metricKey === 'stream_tps') {
+    const val = active.latestStreamingTokPerSec ?? active.lastKnownStreamingTokPerSec ?? null;
+    const hasSpeed = Number.isFinite(val) && Number(val) > 0;
+    const speedTone = hasAnySteps && hasSpeed ? getSpeedToneClass(val) : '';
+    return {
+      key: 'stream_tps',
+      label: t('ovMetric.stream_tps'),
+      icon: 'dot',
+      iconSize: 10,
+      isPulsing: Boolean(active.isRunning),
+      valueText: formatMetric(val, ' tok/s'),
+      valueClass: speedTone ? `cell-value ${speedTone}` : 'cell-value',
+      subText: resolveModelDisplayInfo(active, settings, { fallback: t('fmt.unknownModel') }).text,
+      subClass: 'cell-sub',
+    };
+  }
 
   if (metricKey === 'tps') {
     const activeModelDisplay = resolveModelDisplayInfo(active, settings, {

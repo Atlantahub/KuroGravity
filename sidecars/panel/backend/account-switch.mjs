@@ -1008,7 +1008,17 @@ export async function handleAccountCredentialAction(
     const saved = await runStore({ action: 'read', email });
     const entrySec = saved.security || resolveKnownVaultSecurity();
     const openedObj = openStoredVaultCredential(saved.credential, email, entrySec);
-    const verified = await verifyCredentialObj(openedObj);
+    let verified = null;
+    try {
+      verified = await verifyCredentialObj(openedObj);
+    } catch (verifyErr) {
+      // Even if native OAuth client extraction is unavailable, isolated agy.exe can still refresh & query quota.
+      if (action === 'quota' && verifyErr?.message === 'oauthClientUnavailable' && openedObj?.token?.refresh_token) {
+        verified = { email, name: '', picture: '', credential: openedObj };
+      } else {
+        throw verifyErr;
+      }
+    }
     if (verified.email !== email) throw new Error('identityMismatch');
 
     const sealedCurrent = sealVaultCredential(verified.credential, email, entrySec);
@@ -1030,7 +1040,27 @@ export async function handleAccountCredentialAction(
         });
         expectedCredForQuota = sealedCurrent.stored;
       }
-      const quotaOut = await getQuota(verified.credential.token.access_token);
+      const quotaOut = await getQuota(verified.credential.token.access_token, {
+        email,
+        credential: verified.credential,
+      });
+      const cliRefreshedCred = quotaOut?.refreshedCredential || null;
+      if (cliRefreshedCred?.token?.access_token && cliRefreshedCred?.token?.refresh_token) {
+        rememberTransientAccessToken(email, cliRefreshedCred);
+        if (cliRefreshedCred.token.refresh_token !== verified.credential.token.refresh_token) {
+          const sealedRefreshed = sealVaultCredential(cliRefreshedCred, email, entrySec);
+          await runStore({
+            action: 'save',
+            email,
+            credential: sealedRefreshed.stored,
+            expectedCredential: expectedCredForQuota,
+            ...(sealedRefreshed.vaultUnlocked
+              ? { vaultUnlocked: true, expectedSecuritySalt: sealedRefreshed.expectedSecuritySalt }
+              : {}),
+          });
+          expectedCredForQuota = sealedRefreshed.stored;
+        }
+      }
       const pools = Array.isArray(quotaOut) ? quotaOut : quotaOut?.pools || [];
       const tierInfo = pools?.tierInfo || quotaOut?.tierInfo || null;
       const tier = pools?.tier || quotaOut?.tier || '';
@@ -1065,6 +1095,7 @@ export async function handleAccountCredentialAction(
         tierId,
         tierName,
         ...(tierInfo?.tierMultiplier ? { tierMultiplier: tierInfo.tierMultiplier } : {}),
+        ...(quotaOut?.source ? { quotaSource: quotaOut.source } : {}),
         name: verified.name || '',
         picture: verified.picture || '',
       };

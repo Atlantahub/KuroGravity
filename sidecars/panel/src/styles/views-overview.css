@@ -455,6 +455,7 @@
 
 /* --- 3. 10 段上下文进度条与配额池填充条 (Context Segment Meter & Quota Progress Bars) --- */
 .progress-track {
+  position: relative;
   width: 100%;
   height: 6px;
   background: var(--surface-track);
@@ -1076,4 +1077,399 @@
   .dual-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* --- Context Window: Prompt Cache TTL Pill & 5-Channel Hover Popover --- */
+.ctx-cache-ttl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs);
+  line-height: 1.45;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--surface-subtle, var(--surface-elevated));
+  color: var(--text-secondary);
+  border: 1px solid var(--border-hairline);
+}
+
+.ctx-cache-ttl-pill[hidden] {
+  display: none !important;
+}
+
+.ctx-cache-ttl-pill.is-warm {
+  background: color-mix(in srgb, var(--metric-ok) 14%, transparent);
+  border-color: color-mix(in srgb, var(--metric-ok) 36%, var(--border-hairline));
+  color: var(--metric-ok);
+}
+
+.ctx-cache-ttl-pill.is-expiring {
+  background: color-mix(in srgb, var(--metric-warn) 16%, transparent);
+  border-color: color-mix(in srgb, var(--metric-warn) 42%, var(--border-hairline));
+  color: var(--metric-warn);
+}
+
+.ctx-cache-ttl-pill.is-expired {
+  background: color-mix(in srgb, var(--metric-danger) 14%, transparent);
+  border-color: color-mix(in srgb, var(--metric-danger) 40%, var(--border-hairline));
+  color: var(--metric-danger);
+}
+
+.ctx-legend-grid.is-single-col {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.legend-item.is-has-detail {
+  cursor: pointer;
+}
+
+.ctx-legend-label.is-has-detail {
+  text-decoration: underline dotted color-mix(in srgb, var(--text-secondary) 62%, transparent);
+  text-underline-offset: 3px;
+}
+
+.ctx-legend-label.is-detail-hover {
+  color: var(--accent-primary);
+  text-decoration-color: var(--accent-primary);
+}
+
+.kg-hover-popover {
+  position: fixed;
+  z-index: 2147483640;
+  min-width: 220px;
+  max-width: 340px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated, var(--surface-panel));
+  color: var(--text-primary);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+  pointer-events: auto;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.kg-hover-popover[hidden] {
+  display: none !important;
+}
+
+.ctx-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.ctx-tip-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ctx-tip-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ctx-tip-count {
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs);
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+}
+
+.ctx-tip-metric {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.ctx-tip-summary {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.ctx-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 7px;
+  max-height: 228px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ctx-detail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--border-hairline) 75%, transparent);
+}
+
+.ctx-detail-row:last-child {
+  border-bottom: none;
+}
+
+.ctx-detail-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ctx-detail-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ctx-detail-name {
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-detail-tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.5;
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+}
+
+.ctx-detail-tok {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.ctx-detail-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+/* ============================================================================
+ * Phase 3: Quota 4-Segment Meter, Pace Hairline, Ring Gauge View
+ * ============================================================================ */
+.quota-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quota-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.progress-fill-safety {
+  height: 100%;
+  width: var(--safety-w, 0%);
+  background: var(--metric-warn);
+  opacity: 0.88;
+  flex-shrink: 0;
+  transition: width var(--dur-normal) var(--ease-fast);
+}
+
+.progress-fill-safety.is-active {
+  min-width: 3px;
+}
+
+.progress-fill-safety.is-active.has-sep {
+  margin-left: 1px;
+}
+
+.progress-fill-external {
+  height: 100%;
+  width: var(--external-w, 0%);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--text-muted) 68%, transparent) 0 2px,
+    color-mix(in srgb, var(--text-muted) 24%, transparent) 2px 5px
+  );
+  flex-shrink: 0;
+  transition: width var(--dur-normal) var(--ease-fast);
+}
+
+.progress-fill-external.is-active {
+  min-width: 4px;
+}
+
+.progress-fill-external.is-active.has-sep {
+  margin-left: 1px;
+}
+
+.quota-pace-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--pace-pos, 0%);
+  width: 1.5px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--text-primary) 72%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--surface-panel) 65%, transparent);
+  z-index: 3;
+  pointer-events: auto;
+}
+
+.quota-pace-marker.is-overpace {
+  width: 2px;
+  background: var(--metric-warn);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--metric-warn) 75%, transparent);
+}
+
+.quota-pace-marker[hidden] {
+  display: none;
+}
+
+.quota-legend-line.is-safety {
+  background: var(--metric-warn);
+}
+
+.quota-legend-line.is-external {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--text-muted) 0 4px,
+    transparent 4px 6.5px
+  );
+}
+
+.quota-ring-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+
+.quota-ring-grid[hidden] {
+  display: none;
+}
+
+.quota-ring-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: color-mix(in srgb, var(--surface-elevated) 72%, transparent);
+  min-width: 0;
+}
+
+.quota-ring-gauge {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.quota-ring-svg {
+  transform: rotate(-90deg);
+}
+
+.quota-ring-track {
+  fill: none;
+  stroke: var(--surface-track);
+  stroke-width: 4.5;
+}
+
+.quota-ring-fill {
+  fill: none;
+  stroke: var(--accent-primary);
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset var(--dur-normal) var(--ease-fast);
+}
+
+.quota-ring-fill.tone-warn {
+  stroke: var(--metric-warn);
+}
+
+.quota-ring-fill.tone-danger {
+  stroke: var(--metric-danger);
+}
+
+.quota-ring-safety {
+  fill: none;
+  stroke: var(--metric-warn);
+  stroke-width: 2.5;
+  opacity: 0.85;
+}
+
+.quota-ring-pct {
+  position: absolute;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1;
+}
+
+.quota-ring-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.quota-ring-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.quota-ring-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quota-ring-meta {
+  font-size: var(--fs-2xs);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quota-ring-usage {
+  font-size: 10px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quota-ring-pace {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--metric-warn);
+  background: var(--metric-warn-soft);
 }

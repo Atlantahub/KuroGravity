@@ -2,6 +2,25 @@
  * @fileoverview 跨 Backend / Frontend / CLI 共用的纯展示阈值、紧凑格式化、第三方配额分池与精确整数缩放规则。
  */
 
+import {
+  DEFAULT_METRIC_STAGE_RULES,
+  normalizeMetricStageRules,
+  normalizePromptCacheAlertEnabled,
+  normalizePromptCacheMinContextPct,
+  normalizePromptCacheWarnBeforeSec,
+  resolvePromptCacheTtlSec,
+} from './settings-normalization.mjs';
+
+let runtimeMetricStageRules = normalizeMetricStageRules(DEFAULT_METRIC_STAGE_RULES);
+
+export function setMetricStageRulesRuntime(rawRules) {
+  runtimeMetricStageRules = normalizeMetricStageRules(rawRules);
+}
+
+export function getMetricStageRulesRuntime() {
+  return runtimeMetricStageRules;
+}
+
 export const THIRD_PARTY_POOL_RE =
   /3p|claude|anthropic|fable|gpt|openai|oss|sonnet|opus|haiku|third[-_\s]?party/i;
 
@@ -18,21 +37,22 @@ export function isThirdPartyPoolText(text) {
 /**
  * 输出速度四档语义色阶分类（`'muted'|'good'|'info'|'warn'|'danger'`）。
  */
-export function classifySpeedTier(tokPerSec) {
+export function classifySpeedTier(tokPerSec, rulesOverride = null) {
   if (tokPerSec == null || !Number.isFinite(Number(tokPerSec)) || Number(tokPerSec) <= 0) {
     return 'muted';
   }
+  const rules = (rulesOverride ? normalizeMetricStageRules(rulesOverride) : runtimeMetricStageRules).speed;
   const v = Number(tokPerSec);
-  if (v >= 60) return 'good';
-  if (v >= 35) return 'info';
-  if (v >= 20) return 'warn';
+  if (v >= rules.good) return 'good';
+  if (v >= rules.info) return 'info';
+  if (v >= rules.warn) return 'warn';
   return 'danger';
 }
 
 /**
  * 缓存命中率四档语义色阶分类（`'muted'|'good'|'info'|'warn'|'danger'`）。
  */
-export function classifyCacheTier(cacheHitPct, promptTokens = null) {
+export function classifyCacheTier(cacheHitPct, promptTokens = null, rulesOverride = null) {
   if (cacheHitPct == null || !Number.isFinite(Number(cacheHitPct))) {
     return 'muted';
   }
@@ -40,9 +60,10 @@ export function classifyCacheTier(cacheHitPct, promptTokens = null) {
   if (promptTokens != null && Number(promptTokens) <= 0 && v <= 0) {
     return 'muted';
   }
-  if (v >= 85) return 'good';
-  if (v >= 65) return 'info';
-  if (v >= 30) return 'warn';
+  const rules = (rulesOverride ? normalizeMetricStageRules(rulesOverride) : runtimeMetricStageRules).cache;
+  if (v >= rules.good) return 'good';
+  if (v >= rules.info) return 'info';
+  if (v >= rules.warn) return 'warn';
   return 'danger';
 }
 
@@ -60,13 +81,14 @@ export function classifyStepCostTier(costUsd) {
 /**
  * 首字延迟告警色阶分类（`'muted'|''|'warn'|'danger'`）。
  */
-export function classifyTtftTier(ttftSec) {
+export function classifyTtftTier(ttftSec, rulesOverride = null) {
   if (ttftSec == null || !Number.isFinite(Number(ttftSec)) || Number(ttftSec) < 0) {
     return 'muted';
   }
+  const rules = (rulesOverride ? normalizeMetricStageRules(rulesOverride) : runtimeMetricStageRules).ttft;
   const v = Number(ttftSec);
-  if (v >= 30) return 'danger';
-  if (v >= 18) return 'warn';
+  if (v >= rules.danger) return 'danger';
+  if (v >= rules.warn) return 'warn';
   return '';
 }
 
@@ -96,10 +118,48 @@ export function formatCompactCapsuleTtft(ttftSec) {
   return `${Math.round(val)}s`;
 }
 
+function readPool5hRemainingPct(pool) {
+  if (!pool || typeof pool !== 'object') return null;
+  const raw = pool.remainingPct;
+  return raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
+
 function readPoolWeeklyRemainingPct(pool) {
   if (!pool || typeof pool !== 'object') return null;
   const raw = pool.weeklyRemainingPct ?? pool.remainingWeeklyPct;
   return raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
+
+function isClaudePoolObject(pool) {
+  if (!pool || typeof pool !== 'object') return false;
+  if (pool.poolKey === 'Claude & GPT' || pool.family === 'Claude & GPT') return true;
+  return isThirdPartyPoolText(pool.poolKey || pool.poolLabel || pool.family || '');
+}
+
+function hasPoolQuotaNumbers(pool) {
+  if (!pool || typeof pool !== 'object' || pool.isAvailable === false) return false;
+  return readPool5hRemainingPct(pool) != null || readPoolWeeklyRemainingPct(pool) != null;
+}
+
+export function hasAnyAvailableQuotaPool(quotas) {
+  if (!quotas || typeof quotas !== 'object') return false;
+  const pools = Array.isArray(quotas.pools) ? quotas.pools : [];
+  if (pools.some(hasPoolQuotaNumbers)) return true;
+  if (hasPoolQuotaNumbers(quotas.activePool)) return true;
+  if (readPool5hRemainingPct(quotas.weekly) != null) return true;
+  return false;
+}
+
+export function hasClaudeQuotaPool(quotas) {
+  if (!quotas || typeof quotas !== 'object') return false;
+  const pools = Array.isArray(quotas.pools) ? quotas.pools : [];
+  if (pools.some((p) => isClaudePoolObject(p) && hasPoolQuotaNumbers(p))) {
+    return true;
+  }
+  if (isClaudePoolObject(quotas.activePool) && hasPoolQuotaNumbers(quotas.activePool)) {
+    return true;
+  }
+  return false;
 }
 
 function isArgonPoolObject(pool) {
@@ -143,19 +203,22 @@ export function resolveCapsuleQuotaSlotPct(quotas, slotKey) {
 
   if (slotKey === 'quota_auto') {
     const candidates = [];
-    if (activePool && Number.isFinite(Number(activePool.remainingPct))) {
-      candidates.push(Number(activePool.remainingPct));
+    const active5h = readPool5hRemainingPct(activePool);
+    if (active5h != null) {
+      candidates.push(active5h);
     }
     const activeWk = readPoolWeeklyRemainingPct(activePool);
     if (activeWk != null) {
       candidates.push(activeWk);
     }
-    if (!candidates.length && weekly && Number.isFinite(Number(weekly.remainingPct))) {
-      candidates.push(Number(weekly.remainingPct));
+    const weeklyFallback = readPool5hRemainingPct(weekly);
+    if (!candidates.length && weeklyFallback != null) {
+      candidates.push(weeklyFallback);
     }
     if (!candidates.length && pools.length > 0) {
       for (const p of pools) {
-        if (p && Number.isFinite(Number(p.remainingPct))) candidates.push(Number(p.remainingPct));
+        const p5h = readPool5hRemainingPct(p);
+        if (p5h != null) candidates.push(p5h);
         const pWk = readPoolWeeklyRemainingPct(p);
         if (pWk != null) candidates.push(pWk);
       }
@@ -282,4 +345,137 @@ export function scaleBucketsExact(buckets, keys, targetTotal) {
     }
   }
   return out;
+}
+
+export function formatPromptCacheCountdown(totalSeconds) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  if (sec < 60) return `${sec}s`;
+  const mins = Math.floor(sec / 60);
+  const remSec = sec % 60;
+  if (mins < 60) {
+    return remSec > 0 ? `${mins}m${String(remSec).padStart(2, '0')}s` : `${mins}m`;
+  }
+  const hrs = Math.floor(mins / 60);
+  const remMin = mins % 60;
+  return remMin > 0 ? `${hrs}h${String(remMin).padStart(2, '0')}m` : `${hrs}h`;
+}
+
+export function formatPromptCacheContextSummary(contextPct, contextTokens = 0) {
+  const pctNum = Number(contextPct);
+  const tokNum = Math.max(0, Number(contextTokens || 0));
+  const hasPct = Number.isFinite(pctNum) && pctNum > 0;
+  const pctStr = hasPct ? `${Math.round(pctNum)}%` : '';
+  const tokStr = tokNum > 0 ? formatCompactTokens(tokNum) : '';
+  if (pctStr && tokStr) return `${pctStr} (${tokStr})`;
+  return pctStr || tokStr || '0%';
+}
+
+export function evaluatePromptCacheStatus(promptCache, settings = null, nowMs = Date.now()) {
+  const enabled = normalizePromptCacheAlertEnabled(settings?.promptCacheAlertEnabled);
+  const minContextPct = normalizePromptCacheMinContextPct(settings?.promptCacheMinContextPct);
+  const configuredWarnSec = normalizePromptCacheWarnBeforeSec(settings?.promptCacheWarnBeforeSec);
+  const contextTokens = Math.max(0, Number(promptCache?.contextTokens || 0));
+  const contextLimitTokens = Math.max(0, Number(promptCache?.contextLimitTokens || 0));
+  const rawPct = Number(promptCache?.contextPct);
+  const contextPct =
+    Number.isFinite(rawPct) && rawPct > 0
+      ? Math.round(rawPct * 10) / 10
+      : contextLimitTokens > 0 && contextTokens > 0
+        ? Math.round((contextTokens / contextLimitTokens) * 1000) / 10
+        : 0;
+  const base = {
+    enabled,
+    state: 'disabled',
+    toneClass: '',
+    tier: 'muted',
+    ttlSec: 0,
+    ttlSource: 'disabled',
+    warnBeforeSec: configuredWarnSec,
+    minContextPct,
+    elapsedSec: 0,
+    remainingSec: 0,
+    shouldAlert: false,
+    cycleKey: '',
+    lastTouchMs: 0,
+    cascadeId: String(promptCache?.cascadeId || ''),
+    title: String(promptCache?.title || ''),
+    hasRunningSubagents: Boolean(promptCache?.hasRunningSubagents),
+    waitingApproval: Boolean(promptCache?.waitingApproval),
+    contextTokens,
+    contextPct,
+    modelLabel: String(promptCache?.modelLabel || ''),
+    modelFamily: String(promptCache?.modelFamily || 'Other'),
+    modelGroupId: String(promptCache?.modelGroupId || ''),
+  };
+
+  if (!enabled) return base;
+  if (!promptCache || typeof promptCache !== 'object') {
+    return { ...base, state: 'idle_empty' };
+  }
+
+  const lastTouchMs = Number(promptCache.lastTouchMs || 0);
+  const resolvedTtl = resolvePromptCacheTtlSec(promptCache, settings);
+  const ttlSec = resolvedTtl.ttlSec;
+  const effectiveWarnSec =
+    ttlSec > 0 ? Math.min(configuredWarnSec, Math.max(15, ttlSec - 10)) : configuredWarnSec;
+  const common = {
+    ...base,
+    ttlSec,
+    ttlSource: resolvedTtl.source,
+    warnBeforeSec: effectiveWarnSec,
+    lastTouchMs: lastTouchMs > 0 ? Math.floor(lastTouchMs) : 0,
+    modelFamily: resolvedTtl.family,
+    cycleKey:
+      promptCache.cascadeId && lastTouchMs > 0
+        ? `${String(promptCache.cascadeId).toLowerCase()}:${Math.floor(lastTouchMs)}`
+        : '',
+  };
+
+  if (ttlSec <= 0) return { ...common, state: 'model_disabled' };
+  if (promptCache.isMainRunning === true) {
+    return { ...common, state: 'running', toneClass: 'tone-info', tier: 'info' };
+  }
+  if (!(lastTouchMs > 0)) return { ...common, state: 'idle_empty' };
+  if (promptCache.lastStepIsCompaction === true) return { ...common, state: 'compacted' };
+  if (minContextPct > 0 && common.contextPct < minContextPct) {
+    return { ...common, state: 'below_threshold' };
+  }
+
+  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const elapsedSec = Math.max(0, Math.floor((safeNow - lastTouchMs) / 1000));
+  const remainingSec = ttlSec - elapsedSec;
+
+  if (remainingSec <= 0) {
+    return {
+      ...common,
+      state: 'expired',
+      toneClass: 'tone-danger',
+      tier: 'danger',
+      elapsedSec,
+      remainingSec: 0,
+      shouldAlert: false,
+    };
+  }
+
+  if (remainingSec <= effectiveWarnSec) {
+    return {
+      ...common,
+      state: 'expiring',
+      toneClass: 'tone-warn',
+      tier: 'warn',
+      elapsedSec,
+      remainingSec,
+      shouldAlert: !common.hasRunningSubagents && !common.waitingApproval,
+    };
+  }
+
+  return {
+    ...common,
+    state: 'warm',
+    toneClass: 'tone-good',
+    tier: 'good',
+    elapsedSec,
+    remainingSec,
+    shouldAlert: false,
+  };
 }

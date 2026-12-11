@@ -31,6 +31,22 @@ import {
 import { ThemeColorPicker } from '../../components/settings/ThemeColorPicker.js';
 import { CustomSelect } from '../../components/ui/CustomSelect.js';
 import { SegmentedControl } from '../../components/ui/SegmentedControl.js';
+import { ToggleSwitch } from '../../components/ui/ToggleSwitch.js';
+import {
+  CURRENCY_META,
+  DISPLAY_CURRENCIES,
+  normalizeDisplayCurrency,
+} from '../../../shared/settings-normalization.mjs';
+
+function getDisplayCurrencyOptions() {
+  return [
+    { value: 'auto', label: t('settings.gen.currencyAuto') },
+    ...DISPLAY_CURRENCIES.filter((code) => code !== 'auto' && CURRENCY_META[code]).map((code) => {
+      const m = CURRENCY_META[code];
+      return { value: code, label: `${m.code} (${m.symbol})` };
+    }),
+  ];
+}
 
 function getLanguageOptions() {
   return [
@@ -73,11 +89,13 @@ export const SettingsGeneralTab = defineComponent({
   name: 'SettingsGeneralTab',
   setup({ props, onCleanup }) {
     let draftLanguage = 'auto';
+    let draftDisplayCurrency = 'auto';
     let draftThemeAccent = 'host';
     let draftFontScale = 'md';
     let draftModernUi = true;
     let latestSettings = null;
     let latestCloudStatus = null;
+    let latestFxRates = null;
     let appearanceTimer = null;
     let appearanceSaveSeq = 0;
     let cloudTimer = null;
@@ -176,6 +194,10 @@ export const SettingsGeneralTab = defineComponent({
       className: 'form-label',
       text: t('settings.suite.innerFlameLabel'),
     });
+    const suiteComposerSnowLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.suite.composerSnowLabel'),
+    });
     const suiteI18nLabelEl = h('span', {
       className: 'form-label',
       text: t('settings.suite.i18nLabel'),
@@ -210,6 +232,7 @@ export const SettingsGeneralTab = defineComponent({
       patchAttr(suiteEffectIntensityRow, 'hidden', !showParams);
       patchAttr(suiteEffectRangeRow, 'hidden', !showParams);
       patchAttr(suiteInnerFlameRow, 'hidden', !themeOn);
+      patchAttr(suiteComposerSnowRow, 'hidden', !themeOn);
     }
 
     function applySuiteStatus(status) {
@@ -243,6 +266,11 @@ export const SettingsGeneralTab = defineComponent({
       suiteInnerFlameSwitch.setProps({
         ariaLabel: t('settings.suite.innerFlameLabel'),
         modelValue: cfg.innerFlameEnabled !== false ? 'on' : 'off',
+        options: getSuiteOnOffOptions(),
+      });
+      suiteComposerSnowSwitch.setProps({
+        ariaLabel: t('settings.suite.composerSnowLabel'),
+        modelValue: cfg.composerSnowEnabled === true ? 'on' : 'off',
         options: getSuiteOnOffOptions(),
       });
       syncSuiteParamRows(themeOn, effect);
@@ -404,6 +432,27 @@ export const SettingsGeneralTab = defineComponent({
       },
     });
 
+    const suiteComposerSnowSwitch = SegmentedControl({
+      ariaLabel: t('settings.suite.composerSnowLabel'),
+      modelValue: 'off',
+      options: getSuiteOnOffOptions(),
+      onUpdateModelValue: async (val) => {
+        const enabled = val !== 'off';
+        suiteComposerSnowSwitch.setValue(enabled ? 'on' : 'off');
+        showSuiteFeedback(t('settings.saving'), 0);
+        try {
+          const res = await postSuiteAction({ action: 'setConfig', composerSnowEnabled: enabled });
+          applySuiteStatus(res);
+          showSuiteFeedback(
+            t('settings.suite.reloadedMsg', { count: res?.reloadedCount ?? 0 }),
+            2000
+          );
+        } catch (err) {
+          showSuiteFeedback(err?.message || t('settings.saveFailed'), 2800);
+        }
+      },
+    });
+
     const suiteI18nSwitch = SegmentedControl({
       ariaLabel: t('settings.suite.i18nLabel'),
       modelValue: 'on',
@@ -473,6 +522,10 @@ export const SettingsGeneralTab = defineComponent({
       suiteInnerFlameLabelEl,
       suiteInnerFlameSwitch.el,
     ]);
+    const suiteComposerSnowRow = h('div', { className: 'form-row' }, [
+      suiteComposerSnowLabelEl,
+      suiteComposerSnowSwitch.el,
+    ]);
 
     const kuromiSuitePanel = h('section', { className: 'panel' }, [
       h('div', { className: 'panel-header' }, [
@@ -489,6 +542,7 @@ export const SettingsGeneralTab = defineComponent({
       suiteEffectIntensityRow,
       suiteEffectRangeRow,
       suiteInnerFlameRow,
+      suiteComposerSnowRow,
       h('div', { className: 'form-row' }, [suiteI18nLabelEl, suiteI18nSwitch.el]),
       h('div', { className: 'cloud-actions-row' }, [suiteReloadBtn]),
     ]);
@@ -496,6 +550,14 @@ export const SettingsGeneralTab = defineComponent({
     // --- Card 1: 界面与外观 ---
     const appearanceTitleEl = h('span', { text: t('settings.gen.appearanceTitle') });
     const langLabelEl = h('span', { className: 'form-label', text: t('settings.gen.language') });
+    const currencyLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.gen.currencyLabel'),
+    });
+    const currencyHintEl = h('span', {
+      className: 'settings-hint-text',
+      text: t('settings.gen.fxFallback'),
+    });
     const accentLabelEl = h('span', {
       className: 'form-label',
       text: t('settings.gen.themeAccent'),
@@ -527,6 +589,30 @@ export const SettingsGeneralTab = defineComponent({
         showAppearanceFeedback(t('settings.saving'), 0);
         try {
           await saveSettingsPatch({ language: nextLang });
+          if (saveToken === appearanceSaveSeq) {
+            showAppearanceFeedback(t('settings.saved'), 1500);
+          }
+        } catch {
+          if (latestSettings) renderSettings(latestSettings);
+          if (saveToken === appearanceSaveSeq) {
+            showAppearanceFeedback(t('settings.saveFailed'), 2500);
+          }
+        }
+      },
+    });
+
+    const currencySelect = CustomSelect({
+      ariaLabel: t('settings.gen.currencyLabel'),
+      modelValue: draftDisplayCurrency,
+      options: getDisplayCurrencyOptions(),
+      onUpdateModelValue: async (val) => {
+        const nextCur = normalizeDisplayCurrency(val);
+        draftDisplayCurrency = nextCur;
+        currencySelect.setProps({ modelValue: nextCur });
+        const saveToken = ++appearanceSaveSeq;
+        showAppearanceFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch({ displayCurrency: nextCur });
           if (saveToken === appearanceSaveSeq) {
             showAppearanceFeedback(t('settings.saved'), 1500);
           }
@@ -633,6 +719,7 @@ export const SettingsGeneralTab = defineComponent({
         appearanceStatusText,
       ]),
       h('div', { className: 'form-row' }, [langLabelEl, languageSwitch.el]),
+      h('div', { className: 'form-row' }, [currencyLabelEl, currencySelect.el, currencyHintEl]),
       h('div', { className: 'form-row' }, [accentLabelEl, themeColorPicker.el]),
       h('div', { className: 'form-row' }, [fontLabelEl, fontScaleSwitch.el, fontHintEl]),
       h('div', { className: 'form-row' }, [modernUiLabelEl, modernUiSwitch.el, modernUiHintEl]),
@@ -707,6 +794,7 @@ export const SettingsGeneralTab = defineComponent({
         void loadSuiteStatus();
       }
       draftLanguage = normalizeI18nLanguage(settings.language);
+      draftDisplayCurrency = normalizeDisplayCurrency(settings.displayCurrency);
       draftThemeAccent = normalizeClientThemeAccent(settings.themeAccent);
       draftFontScale = normalizeClientFontScale(settings.fontScale);
       draftModernUi = resolveSettingsModernUi(settings);
@@ -714,6 +802,11 @@ export const SettingsGeneralTab = defineComponent({
       languageSwitch.setProps({
         modelValue: draftLanguage,
         options: getLanguageOptions(),
+      });
+      currencySelect.setProps({
+        ariaLabel: t('settings.gen.currencyLabel'),
+        modelValue: draftDisplayCurrency,
+        options: getDisplayCurrencyOptions(),
       });
       themeColorPicker.refs.setValue(draftThemeAccent);
       fontScaleSwitch.setProps({
@@ -723,6 +816,21 @@ export const SettingsGeneralTab = defineComponent({
       modernUiSwitch.setProps({
         modelValue: draftModernUi ? 'on' : 'off',
       });
+    }
+
+    function renderFxStatus(fxRates) {
+      if (fxRates && typeof fxRates === 'object') {
+        latestFxRates = fxRates;
+      }
+      const fx = latestFxRates;
+      if (fx && fx.source === 'live' && Number(fx.updatedAtMs) > 0) {
+        const d = new Date(Number(fx.updatedAtMs));
+        const pad = (n) => String(n).padStart(2, '0');
+        const ts = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        patchText(currencyHintEl, t('settings.gen.fxLive', { time: ts }));
+      } else {
+        patchText(currencyHintEl, t('settings.gen.fxFallback'));
+      }
     }
 
     function renderCloudStatus(cs) {
@@ -751,6 +859,7 @@ export const SettingsGeneralTab = defineComponent({
       patchText(suiteEffectRangeLabelEl, t('settings.suite.runningEffectRangeLabel'));
       suiteEffectRangeControl.setAriaLabel(t('settings.suite.runningEffectRangeLabel'));
       patchText(suiteInnerFlameLabelEl, t('settings.suite.innerFlameLabel'));
+      patchText(suiteComposerSnowLabelEl, t('settings.suite.composerSnowLabel'));
       patchText(suiteI18nLabelEl, t('settings.suite.i18nLabel'));
       if (!suiteReloadBtn.hasAttribute('disabled')) {
         patchText(suiteReloadBtnText, t('settings.suite.reloadBtn'));
@@ -774,11 +883,18 @@ export const SettingsGeneralTab = defineComponent({
           modelValue: 'on',
           options: getSuiteOnOffOptions(),
         });
+        suiteComposerSnowSwitch.setProps({
+          ariaLabel: t('settings.suite.composerSnowLabel'),
+          modelValue: 'off',
+          options: getSuiteOnOffOptions(),
+        });
         suiteI18nSwitch.setProps({ modelValue: 'on', options: getSuiteOnOffOptions() });
         patchText(suiteModeBadgeEl, t('settings.suite.modeCdp'));
       }
       patchText(appearanceTitleEl, t('settings.gen.appearanceTitle'));
       patchText(langLabelEl, t('settings.gen.language'));
+      patchText(currencyLabelEl, t('settings.gen.currencyLabel'));
+      renderFxStatus(latestFxRates);
       patchText(accentLabelEl, t('settings.gen.themeAccent'));
       patchText(fontLabelEl, t('settings.gen.fontScale'));
       patchText(fontHintEl, t('settings.gen.fontHint'));
@@ -792,6 +908,11 @@ export const SettingsGeneralTab = defineComponent({
       languageSwitch.setProps({
         modelValue: draftLanguage,
         options: getLanguageOptions(),
+      });
+      currencySelect.setProps({
+        ariaLabel: t('settings.gen.currencyLabel'),
+        modelValue: draftDisplayCurrency,
+        options: getDisplayCurrencyOptions(),
       });
       themeColorPicker.refs.refreshLabels();
       fontScaleSwitch.setProps({
@@ -816,8 +937,10 @@ export const SettingsGeneralTab = defineComponent({
       suitePresetSelect.destroy();
       suiteEffectSelect.destroy();
       suiteInnerFlameSwitch.destroy();
+      suiteComposerSnowSwitch.destroy();
       suiteI18nSwitch.destroy();
       languageSwitch.destroy();
+      currencySelect.destroy();
       themeColorPicker.destroy();
       fontScaleSwitch.destroy();
       modernUiSwitch.destroy();
@@ -827,11 +950,13 @@ export const SettingsGeneralTab = defineComponent({
       el: rootEl,
       refs: {
         languageSwitch,
+        currencySelect,
         themeColorPicker,
         fontScaleSwitch,
         modernUiSwitch,
         syncPricingBtn,
         renderSettings,
+        renderFxStatus,
         renderCloudStatus,
         refreshLabels,
         loadSuiteStatus,
