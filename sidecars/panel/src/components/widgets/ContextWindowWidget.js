@@ -494,10 +494,10 @@ export const ContextWindowWidget = defineComponent({
         'is-expiring': ev.state === 'expiring',
         'is-expired': ev.state === 'expired',
       });
-      const shouldTick = ev.state === 'warm' || ev.state === 'expiring';
+      const shouldTick = (ev.state === 'warm' || ev.state === 'expiring') && isVisibleFn();
       if (shouldTick && !cacheTickTimer) {
         cacheTickTimer = setInterval(() => {
-          if (!latestData) {
+          if (!latestData || !isVisibleFn()) {
             stopCacheTicker();
             return;
           }
@@ -914,9 +914,16 @@ export const ContextWindowWidget = defineComponent({
       ctxSegmentBar.destroy();
     });
 
+    function resumeTicker() {
+      if (!latestData || !isVisibleFn()) return;
+      const curScope = resolveScopedConversation(latestData, 'all', getCtxAgentId());
+      const curMain = !curScope.ctxAgent || Boolean(curScope.ctxAgent.isMain);
+      syncPromptCachePill(latestData, { isMainScope: curMain });
+    }
+
     return {
       el: ctxPanel,
-      refs: { update, ctxSegmentBar, ctxCachePillEl },
+      refs: { update, ctxSegmentBar, ctxCachePillEl, pauseTicker: stopCacheTicker, resumeTicker },
     };
   },
 });

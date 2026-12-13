@@ -525,6 +525,18 @@ export function createStandaloneWebServer(options = {}) {
           );
           return;
         }
+        if (pathname === '/api/agy-cli/detect') {
+          sendResponse(
+            res,
+            403,
+            'application/json; charset=utf-8',
+            JSON.stringify({
+              ok: false,
+              error: 'agy CLI detection is disabled in standalone web mode',
+            })
+          );
+          return;
+        }
         if (pathname === '/api/export-file' || pathname === '/api/reveal-file') {
           sendResponse(
             res,
@@ -592,6 +604,41 @@ export function createStandaloneWebServer(options = {}) {
               JSON.stringify({
                 ok: false,
                 error: 'Host I18n mutations are only allowed from loopback clients',
+              })
+            );
+            return;
+          }
+          if (
+            pathname === '/api/settings' &&
+            data &&
+            typeof data === 'object' &&
+            typeof data.__agarmorAction === 'string' &&
+            !isLoopbackClient
+          ) {
+            sendResponse(
+              res,
+              403,
+              'application/json; charset=utf-8',
+              JSON.stringify({
+                ok: false,
+                error: 'Agarmor proxy mutations are only allowed from loopback clients',
+              })
+            );
+            return;
+          }
+          if (
+            pathname === '/api/settings' &&
+            data &&
+            typeof data === 'object' &&
+            (typeof data.__agyCliAction === 'string' || Object.prototype.hasOwnProperty.call(data, 'agyCliPath'))
+          ) {
+            sendResponse(
+              res,
+              403,
+              'application/json; charset=utf-8',
+              JSON.stringify({
+                ok: false,
+                error: 'agy CLI path configuration is disabled in standalone web mode',
               })
             );
             return;

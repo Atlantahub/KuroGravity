@@ -13,6 +13,7 @@ import {
 
 export const CAPSULE_HOST_ID = 'ag-usage-monitor-capsule';
 export const TOPBAR_ACTIONS_HOST_ID = 'ag-usage-monitor-topbar-actions';
+export const TOPBAR_ARMOR_HOST_ID = 'ag-usage-monitor-topbar-armor';
 export const PORTAL_HOST_ID = 'ag-usage-monitor-portal';
 
 /**
@@ -235,6 +236,7 @@ function getInFlowHostChildren(container, capsuleNode, portalNode) {
     if (
       ch.id === CAPSULE_HOST_ID ||
       ch.id === TOPBAR_ACTIONS_HOST_ID ||
+      ch.id === TOPBAR_ARMOR_HOST_ID ||
       ch.id === PORTAL_HOST_ID
     ) {
       continue;
@@ -462,6 +464,7 @@ function collectComposerBottomButtons(container, editorEl, editorRect, capsuleNo
     if (
       btn.id === CAPSULE_HOST_ID ||
       btn.id === TOPBAR_ACTIONS_HOST_ID ||
+      btn.id === TOPBAR_ARMOR_HOST_ID ||
       btn.id === PORTAL_HOST_ID ||
       capsuleNode?.contains?.(btn) ||
       portalNode?.contains?.(btn)

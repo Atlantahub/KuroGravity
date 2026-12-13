@@ -583,6 +583,132 @@ function qrEstimateModelWeightedPct(st, deltaModelCosts, totalDeltaCostUsd, fall
   return weightedPct + unattributedCost * fallbackRate;
 }
 
+const QR_MAX_NORMAL_MODEL_RATE_PCT_PER_USD = 35;
+const QR_SINGLE_SESSION_UNCONFIRMED_MAX_PCT = 12;
+
+/**
+ * 检测当前增量花费是否主要由尚未在该桶完成单模型校准（samples < 2）的新模型产生。
+ * 当同池从低倍率模型（如 Neon / Hydrogen）切到高倍率模型（如 Carbon 3x~7x）时，
+ * 防止沿用旧模型池费率将正常高倍率实扣误判为并发预占租约或外部家庭组消耗。
+ */
+function qrInspectUncalibratedModelDelta(st, deltaModelCosts, totalDeltaCostUsd) {
+  if (!st || !deltaModelCosts || typeof deltaModelCosts !== 'object' || totalDeltaCostUsd < 0.04) {
+    return { hasUncalibratedSpend: false, uncalibratedShare: 0 };
+  }
+  const modelRates = st.modelRates && typeof st.modelRates === 'object' ? st.modelRates : {};
+  let attributed = 0;
+  let uncalibratedCost = 0;
+  for (const [mKey, costDelta] of Object.entries(deltaModelCosts)) {
+    if (!Number.isFinite(costDelta) || costDelta <= 0) continue;
+    attributed += costDelta;
+    const samples = Number(modelRates[mKey]?.rateSamples || 0);
+    if (samples < 2) {
+      uncalibratedCost += costDelta;
+    }
+  }
+  if (attributed <= 0 || uncalibratedCost <= 0) {
+    return { hasUncalibratedSpend: false, uncalibratedShare: 0 };
+  }
+  const share = uncalibratedCost / Math.max(totalDeltaCostUsd, attributed);
+  const hasOtherModelHistory = Object.keys(modelRates).length > 0 || (st.rateSamples || 0) < 2;
+  return {
+    hasUncalibratedSpend: share >= 0.5 && hasOtherModelHistory,
+    uncalibratedShare: share,
+  };
+}
+
+/**
+ * 自愈清理因跨倍率新模型未校准而累积的虚假单会话未确认租约雪崩或误归因外部消耗。
+ */
+function qrHealUncalibratedModelSnowball(st) {
+  if (!st || typeof st !== 'object') return false;
+  const safeUsed = Number(st.lastOfficialUsedPct);
+  const safeCost = Number(st.lastCycleCostUsd);
+  if (
+    !Number.isFinite(safeUsed) ||
+    safeUsed < 1 ||
+    !Number.isFinite(safeCost) ||
+    safeCost < 0.4 ||
+    (st.lastUnpricedCalls || 0) > 0
+  ) {
+    return false;
+  }
+  const modelCosts = st.lastModelCostsUsd && typeof st.lastModelCostsUsd === 'object' ? st.lastModelCostsUsd : {};
+  let dominantModel = '';
+  let dominantCost = 0;
+  let sumModelCost = 0;
+  for (const [mKey, cVal] of Object.entries(modelCosts)) {
+    const n = Number(cVal) || 0;
+    if (n <= 0) continue;
+    sumModelCost += n;
+    if (n > dominantCost) {
+      dominantCost = n;
+      dominantModel = mKey;
+    }
+  }
+  if (!dominantModel || sumModelCost <= 0 || dominantCost / Math.max(safeCost, sumModelCost) < 0.92) {
+    return false;
+  }
+  const existingMr = st.modelRates?.[dominantModel];
+  if (existingMr && (existingMr.rateSamples || 0) >= 2) {
+    return false;
+  }
+  const impliedRate = safeUsed / dominantCost;
+  if (!Number.isFinite(impliedRate) || impliedRate < 0.05 || impliedRate > QR_MAX_NORMAL_MODEL_RATE_PCT_PER_USD) {
+    return false;
+  }
+  const curPoolRate = Number(st.ratePctPerUsd);
+  if (Number.isFinite(curPoolRate) && curPoolRate >= impliedRate * 0.68) {
+    return false;
+  }
+
+  const leases = Array.isArray(st.activeLeases) ? st.activeLeases : [];
+  let unconfirmedSingleCount = 0;
+  let unconfirmedSingleSum = 0;
+  for (const l of leases) {
+    if (!l?.confirmed && (l?.sessionCount || 1) <= 1) {
+      unconfirmedSingleCount += 1;
+      unconfirmedSingleSum += Math.max(0, Number(l?.remainingPct) || 0);
+    }
+  }
+  const curExt = Number(st.externalUsedPct) || 0;
+  const hasSpuriousExt = curExt > 0 && (Number(st.externalEvents) || 0) <= 2;
+  if (unconfirmedSingleCount === 0 && !hasSpuriousExt) {
+    return false;
+  }
+
+  if (unconfirmedSingleCount > 0) {
+    st.activeLeases = leases.filter((l) => Boolean(l?.confirmed) || (l?.sessionCount || 1) > 1);
+  }
+  if (hasSpuriousExt) {
+    st.externalUsedPct = 0;
+    st.hasExternalUsage = false;
+    st.externalEvents = 0;
+    st.lastExternalUsageAtMs = 0;
+  }
+
+  const clampedImplied = qrClampRate(impliedRate);
+  if (clampedImplied !== null) {
+    const mr = qrGetOrCreateModelRate(st, dominantModel, st.lastQuotaTs || Date.now());
+    mr.rateWindow = [clampedImplied, clampedImplied, clampedImplied];
+    mr.ratePctPerUsd = clampedImplied;
+    mr.rateSamples = 3;
+    if ((st.rateSamples || 0) < 3) {
+      st.rateWindow = [clampedImplied, clampedImplied, clampedImplied];
+      st.ratePctPerUsd = clampedImplied;
+      st.rateSamples = 3;
+    }
+  }
+  qrResetSlopeAnchor(
+    st,
+    qrComputeNetLocalUsedPct(st, safeUsed),
+    safeCost,
+    st.lastCycleCalls || 0,
+    st.lastUnpricedCalls || 0
+  );
+  return true;
+}
+
 function qrResolveBucketDisplayRate(st, win) {
   if (!st || typeof st !== 'object') return null;
   const cleanWin = Array.isArray(st.rateWindow) ? st.rateWindow : [];
@@ -836,6 +962,12 @@ function qrComputeBucketDeltaPreview(st, { officialUsedPct, resetTimeMs, quotaFe
       }
     }
   }
+  if (
+    qrInspectUncalibratedModelDelta(st, effectiveDeltaModelCosts, effectiveDeltaCost)
+      .hasUncalibratedSpend
+  ) {
+    return null;
+  }
   const expectedDeltaPct = qrEstimateModelWeightedPct(
     st,
     effectiveDeltaModelCosts,
@@ -928,7 +1060,7 @@ function qrSanitizePersistedBucket(raw, { preserveRate = true } = {}) {
         ? qrClampRate(Number(raw.ratePctPerUsd))
         : null
     : null;
-  return {
+  const bucket = {
     resetTimeMs: Math.max(0, Number(raw.resetTimeMs) || 0),
     lastQuotaTs: Math.max(0, Number(raw.lastQuotaTs) || 0),
     lastOfficialUsedPct: lastOfficial,
@@ -968,6 +1100,10 @@ function qrSanitizePersistedBucket(raw, { preserveRate = true } = {}) {
     externalUsedPct: Math.max(0, Number(raw.externalUsedPct) || 0),
     externalEvents: Math.max(0, Math.floor(Number(raw.externalEvents) || 0)),
   };
+  if (preserveRate) {
+    qrHealUncalibratedModelSnowball(bucket);
+  }
+  return bucket;
 }
 
 /**
@@ -1629,7 +1765,56 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
         !isPostRefundReplicaBounce &&
         !hasLocalPoolActivity &&
         deltaOfficial >= QR_EXTERNAL_MIN_IDLE_DELTA_PCT;
-      const detectedWithRate = rate !== null && excessPct >= QR_MIN_JUMP_EXCESS_PCT;
+      const uncalModelInfo = qrInspectUncalibratedModelDelta(
+        st,
+        effectiveDeltaModelCosts,
+        effectiveDeltaCost
+      );
+      const isPlausibleUncalibratedModelStep =
+        uncalModelInfo.hasUncalibratedSpend &&
+        deltaUnpriced === 0 &&
+        effectiveDeltaCost >= 0.04 &&
+        deltaOfficial / effectiveDeltaCost <= QR_MAX_NORMAL_MODEL_RATE_PCT_PER_USD;
+
+      // 单会话下若已有未确认租约，但后续付费步持续按更高斜率上涨且零吸收，说明费率被低估而非并发预占叠加
+      let collapsedSnowballLeases = false;
+      if (
+        !isPlausibleUncalibratedModelStep &&
+        rate !== null &&
+        excessPct >= QR_MIN_JUMP_EXCESS_PCT &&
+        safeSess10m <= 1 &&
+        rawDeltaCost >= 0.04 &&
+        deltaUnpriced === 0 &&
+        deltaOfficial / rawDeltaCost <= QR_MAX_NORMAL_MODEL_RATE_PCT_PER_USD
+      ) {
+        let unconfirmedSingleSum = 0;
+        let maxUnabsorbedSteps = 0;
+        for (const lease of st.activeLeases) {
+          if (!lease.confirmed && (lease.sessionCount || 1) <= 1) {
+            lease.unabsorbedNormalSteps = (lease.unabsorbedNormalSteps || 0) + 1;
+            lease.unabsorbedExpectedPct = (lease.unabsorbedExpectedPct || 0) + expectedDeltaPct;
+            unconfirmedSingleSum += Math.max(0, Number(lease.remainingPct) || 0);
+            if (lease.unabsorbedNormalSteps > maxUnabsorbedSteps) {
+              maxUnabsorbedSteps = lease.unabsorbedNormalSteps;
+            }
+          }
+        }
+        if (
+          maxUnabsorbedSteps >= 2 ||
+          unconfirmedSingleSum + excessPct > QR_SINGLE_SESSION_UNCONFIRMED_MAX_PCT
+        ) {
+          st.activeLeases = st.activeLeases.filter(
+            (l) => Boolean(l.confirmed) || (l.sessionCount || 1) > 1
+          );
+          collapsedSnowballLeases = true;
+        }
+      }
+
+      const detectedWithRate =
+        rate !== null &&
+        !isPlausibleUncalibratedModelStep &&
+        !collapsedSnowballLeases &&
+        excessPct >= QR_MIN_JUMP_EXCESS_PCT;
       const detectedColdStart =
         rate === null &&
         deltaOfficial >= QR_COLD_START_JUMP_PCT &&
@@ -1705,25 +1890,34 @@ export function createQuotaReservationTracker({ loadState = null, saveState = nu
 
         const outsideBounceCooldown =
           st.lastBounceAtMs === 0 || nowMs - st.lastBounceAtMs >= QR_RATE_BOUNCE_COOLDOWN_MS;
-        if (
+        const canCalibrateCleanStep =
           !rejectedLease &&
-          st.activeLeases.length === 0 &&
           outsideBounceCooldown &&
           !pendingValid &&
           rawDeltaCost >= 0.04 &&
           deltaUnpriced === 0 &&
           deltaOfficial > 0.005 &&
-          deltaOfficial < QR_MIN_JUMP_EXCESS_PCT
-        ) {
-          // 纯净未租约且无近期副本抖动的单步消耗：进入滚动中位数费率校准池；纯单模型步同步校准该模型费率
+          deltaOfficial / rawDeltaCost <= QR_MAX_NORMAL_MODEL_RATE_PCT_PER_USD;
+        if (canCalibrateCleanStep && st.activeLeases.length === 0) {
+          // 纯净未租约且无近期副本抖动的单步消耗（不设 0.35% 硬上限，兼容高倍率模型单步 >0.35% 实扣）
           qrRecordRateSample(st, deltaOfficial / rawDeltaCost);
-          if (isPureSingleModelStep) {
-            const mr = qrGetOrCreateModelRate(st, dominantModelKey, nowMs);
-            qrRecordRateSample(mr, deltaOfficial / dominantModelDeltaUsd);
-            mr.lastSeenMs = nowMs;
-          }
         }
-        eventKind = rejectedLease ? 'lease_rejected' : 'normal';
+        if (
+          canCalibrateCleanStep &&
+          isPureSingleModelStep &&
+          deltaOfficial / dominantModelDeltaUsd <= QR_MAX_NORMAL_MODEL_RATE_PCT_PER_USD &&
+          (st.activeLeases.length === 0 ||
+            (st.modelRates?.[dominantModelKey]?.rateSamples || 0) < 2)
+        ) {
+          const mr = qrGetOrCreateModelRate(st, dominantModelKey, nowMs);
+          qrRecordRateSample(mr, deltaOfficial / dominantModelDeltaUsd);
+          mr.lastSeenMs = nowMs;
+        }
+        eventKind = collapsedSnowballLeases
+          ? 'lease_rejected'
+          : rejectedLease
+            ? 'lease_rejected'
+            : 'normal';
       }
       clearPendingCost();
     } else if (rawDeltaCost > 0) {

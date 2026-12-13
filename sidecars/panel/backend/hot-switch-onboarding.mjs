@@ -1,17 +1,19 @@
 /**
  * @fileoverview 热切换账号后消除 Antigravity 初次引导确认弹窗的宿主注入表达式生成器。
  *
- * 采用“方案 C（源头预写 + 20 秒一次性兜底自动点击继续）”策略：
- * 1. 源头预写：在切号前/后通过 React Fiber 定位宿主 `storageService`，提前写入
- *    `agy.onboarding.lastLoginUsername` 与 `agy.onboarding.welcomeModalSeen`（保留原有
- *    `agy.onboarding.lastLoginIsGcpTos`，避免误覆盖 GCP 企业号状态）。
- * 2. 短时兜底：激活一个最多存活 20 秒（命中销毁）的 `MutationObserver` 窗口，
- *    一旦出现 `[data-testid="post-onboarding-terms-body"]`（覆盖普通版与 GCP 版），
- *    先临时透明消除闪烁并直接点击底部「继续 / Continue」完成原生提交；
- *    不改动任何遥测或邮件订阅复选框，若超时或失败必还原模态框可见性，永不藏死界面。
+ * 根因防护设计（消除“切号几分钟后延迟弹出「开始前的最后一步」”竞态）：
+ * 1. 禁止在前端 React `userStatus` 原子（`rB.email`）尚未刷新为新邮箱前强行把
+ *    `agy.onboarding.lastLoginUsername` 预写成 `targetEmail`：否则 `storageService.onDidChange`
+ *    会立刻触发 `storage(targetEmail) !== rB(oldEmail)`（`account_changed`），在 `t=0s` 提前弹出旧号弹窗，
+ *    而自动点击「继续」又会让 React `onAccept()` 把 `oldEmail` 重新写回 `storageService` 并销毁守卫；
+ *    等 5~6 分钟后前端 `rB.email` 真正轮询刷新为 `targetEmail` 时，再次触发 `oldEmail !== targetEmail` 裸弹窗。
+ * 2. 长周期多轮守卫（默认 30 分钟）：仅在弹窗已关闭且 `storageService` 中的 `lastLoginUsername`
+ *    真正收敛为 `targetEmail` 后才销毁观察器；若中途消除了过渡态弹窗，重置重试计数继续驻留守卫。
+ * 3. 切号完成后主动派发轻量 `focus` 事件催促前端提前同步最新账号状态，全程零复选框篡改、失败必还原可见性。
  */
 
-const DEFAULT_GUARD_WINDOW_MS = 20000;
+const DEFAULT_GUARD_WINDOW_MS = 30 * 60 * 1000;
+const MAX_GUARD_WINDOW_MS = 60 * 60 * 1000;
 
 /**
  * 构造在 Antigravity 主窗口 / 聊天页面执行的自包含热切号引导抑制脚本。
@@ -27,7 +29,7 @@ export function buildHotSwitchOnboardingSuppressionExpr(
   const cleanEmail = String(targetEmail || '').trim().toLowerCase();
   const parsedWindowMs = Number(guardWindowMs);
   const safeGuardMs = Number.isFinite(parsedWindowMs)
-    ? Math.max(200, Math.min(120000, Math.round(parsedWindowMs)))
+    ? Math.max(200, Math.min(MAX_GUARD_WINDOW_MS, Math.round(parsedWindowMs)))
     : DEFAULT_GUARD_WINDOW_MS;
 
   return `(() => {
@@ -97,28 +99,25 @@ export function buildHotSwitchOnboardingSuppressionExpr(
       const storage = findStorageService();
       let prewritten = false;
       let prevEmail = null;
-      if (storage && targetEmail) {
+      if (storage) {
         try {
           prevEmail = storage.get('agy.onboarding.lastLoginUsername') ?? null;
-          const prevIsGcpTos = storage.get('agy.onboarding.lastLoginIsGcpTos');
-          storage.store('agy.onboarding.lastLoginUsername', targetEmail);
-          try { storage.remove('jetski.onboarding.lastLoginUsername'); } catch {}
-          if (prevIsGcpTos === undefined || prevIsGcpTos === null || prevIsGcpTos === '') {
-            storage.store('agy.onboarding.lastLoginIsGcpTos', 'false');
-            try { storage.remove('jetski.onboarding.lastLoginIsGcpTos'); } catch {}
-          }
+          const normPrev = String(prevEmail || '').trim().toLowerCase();
+          // 仅预置 welcomeModalSeen，不提前篡改非空且与 targetEmail 不同的 lastLoginUsername，杜绝触发旧号反向回写竞态
           if (storage.get('agy.onboarding.welcomeModalSeen') !== 'true') {
             storage.store('agy.onboarding.welcomeModalSeen', 'true');
             try { storage.remove('jetski.onboarding.welcomeModalSeen'); } catch {}
+            prewritten = true;
           }
-          if (typeof storage.flush === 'function') {
+          if (targetEmail && normPrev === targetEmail) {
+            prewritten = true;
+          }
+          if (prewritten && typeof storage.flush === 'function') {
             try { storage.flush(); } catch {}
           }
-          prewritten = true;
         } catch {}
       }
 
-      // 若之前已有未结束的热切号守卫，先彻底清理再重装，防止观察器叠加泄漏
       try {
         const prevGuard = window[GUARD_KEY];
         if (prevGuard && typeof prevGuard.cleanup === 'function') {
@@ -129,10 +128,11 @@ export function buildHotSwitchOnboardingSuppressionExpr(
       const hiddenStyles = new Map();
       let closed = false;
       let retryCount = 0;
-      const MAX_RETRIES = 6;
+      const MAX_RETRIES = 8;
       let verifyTimer = null;
       let expireTimer = null;
       let throttleTimer = null;
+      const focusTimers = [];
       let observer = null;
 
       function hideModalRoot(el) {
@@ -210,7 +210,20 @@ export function buildHotSwitchOnboardingSuppressionExpr(
         return null;
       }
 
+      function isTargetEmailSettledInStorage() {
+        if (!targetEmail) return true;
+        const ss = findStorageService() || storage;
+        if (!ss || typeof ss.get !== 'function') return false;
+        try {
+          const cur = String(ss.get('agy.onboarding.lastLoginUsername') || '').trim().toLowerCase();
+          return cur === targetEmail;
+        } catch {
+          return false;
+        }
+      }
+
       const guardApi = {
+        targetEmail,
         cleanup(dismissed = false) {
           if (closed) return;
           closed = true;
@@ -225,6 +238,9 @@ export function buildHotSwitchOnboardingSuppressionExpr(
           if (throttleTimer !== null) {
             clearTimeout(throttleTimer);
             throttleTimer = null;
+          }
+          while (focusTimers.length > 0) {
+            clearTimeout(focusTimers.pop());
           }
           if (observer) {
             try { observer.disconnect(); } catch {}
@@ -248,7 +264,7 @@ export function buildHotSwitchOnboardingSuppressionExpr(
       function handleWelcomeModal() {
         const welcomeEl = document.querySelector('[data-testid="post-onboarding-welcome-modal"]');
         if (!welcomeEl) return false;
-        const ss = findStorageService();
+        const ss = findStorageService() || storage;
         if (ss) {
           try {
             ss.store('agy.onboarding.welcomeModalSeen', 'true');
@@ -257,6 +273,7 @@ export function buildHotSwitchOnboardingSuppressionExpr(
           } catch {}
         }
         const welcomeRoot = findModalRoot(welcomeEl);
+        hideModalRoot(welcomeRoot);
         const btns = Array.from((welcomeRoot || welcomeEl).querySelectorAll('button'));
         const dismissBtn = btns.find((btn) => {
           if (!btn || typeof btn.click !== 'function' || btn.disabled) return false;
@@ -276,12 +293,18 @@ export function buildHotSwitchOnboardingSuppressionExpr(
           if (closed) return;
           const stillThere = document.querySelector('[data-testid="post-onboarding-terms-body"]');
           if (!stillThere) {
-            guardApi.cleanup(true);
+            hiddenStyles.clear();
+            retryCount = 0;
+            // 仅当 storageService 已真正写入 targetEmail 时才卸载守卫；否则保持驻留以拦截后续延迟刷新的新号弹窗
+            if (isTargetEmailSettledInStorage()) {
+              guardApi.cleanup(true);
+            }
             return;
           }
           retryCount += 1;
           if (retryCount >= MAX_RETRIES) {
-            guardApi.cleanup(false);
+            restoreHidden();
+            retryCount = 0;
             return;
           }
           scanAndAct();
@@ -308,7 +331,11 @@ export function buildHotSwitchOnboardingSuppressionExpr(
 
       window[GUARD_KEY] = guardApi;
       const immediateHit = scanAndAct();
-      if (immediateHit && !document.querySelector('[data-testid="post-onboarding-terms-body"]')) {
+      if (
+        immediateHit &&
+        !document.querySelector('[data-testid="post-onboarding-terms-body"]') &&
+        isTargetEmailSettledInStorage()
+      ) {
         immediateDismissed = true;
         guardApi.cleanup(true);
       }
@@ -322,9 +349,18 @@ export function buildHotSwitchOnboardingSuppressionExpr(
             throttleTimer = setTimeout(() => {
               throttleTimer = null;
               scanAndAct();
-            }, 30);
+            }, 24);
           });
           observer.observe(rootNode, { childList: true, subtree: true });
+        }
+        for (const delayMs of [350, 1800, 5000]) {
+          const ft = setTimeout(() => {
+            if (closed) return;
+            try {
+              window.dispatchEvent?.(new Event('focus'));
+            } catch {}
+          }, delayMs);
+          focusTimers.push(ft);
         }
         expireTimer = setTimeout(() => {
           guardApi.cleanup(false);

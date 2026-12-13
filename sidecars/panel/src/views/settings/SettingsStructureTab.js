@@ -83,6 +83,12 @@ import {
   normalizeStructurePresets,
 } from '../../../shared/settings-normalization.mjs';
 
+function isFieldFocused(el) {
+  if (!el) return false;
+  const root = el.getRootNode?.();
+  return (root && root.activeElement === el) || (typeof document !== 'undefined' && document.activeElement === el);
+}
+
 function getQuotaDisplayModeOptions() {
   return [
     { value: 'remaining', label: t('settings.str.quotaDisplayRemaining') },
@@ -926,7 +932,7 @@ export const SettingsStructureTab = defineComponent({
         options: getPopoverWidthModeOptions(),
       });
       patchAttr(popoverWidthNumWrap, 'hidden', draftPopoverWidthMode !== 'custom');
-      if (document?.activeElement !== popoverWidthStepper.refs.textField) {
+      if (!isFieldFocused(popoverWidthStepper.refs.textField)) {
         popoverWidthStepper.setProps({
           modelValue: draftPopoverWidth,
           ariaLabel: t('settings.str.popoverWidthLabel'),
@@ -1411,10 +1417,18 @@ export const SettingsStructureTab = defineComponent({
         modelValue: draftQuotaPaceMarker,
         options: getQuotaPaceMarkerOptions(),
       });
-      stageSpeedGoodInput.value = String(draftMetricStageRules.speed.good);
-      stageSpeedWarnInput.value = String(draftMetricStageRules.speed.warn);
-      stageCacheGoodInput.value = String(draftMetricStageRules.cache.good);
-      stageTtftWarnInput.value = String(draftMetricStageRules.ttft.warn);
+      if (!isFieldFocused(stageSpeedGoodInput)) {
+        stageSpeedGoodInput.value = String(draftMetricStageRules.speed.good);
+      }
+      if (!isFieldFocused(stageSpeedWarnInput)) {
+        stageSpeedWarnInput.value = String(draftMetricStageRules.speed.warn);
+      }
+      if (!isFieldFocused(stageCacheGoodInput)) {
+        stageCacheGoodInput.value = String(draftMetricStageRules.cache.good);
+      }
+      if (!isFieldFocused(stageTtftWarnInput)) {
+        stageTtftWarnInput.value = String(draftMetricStageRules.ttft.warn);
+      }
       overviewSection.refs.setBadge(
         t('settings.str.overviewBadge', {
           modCount: draftOverviewModules.length,
@@ -1427,7 +1441,8 @@ export const SettingsStructureTab = defineComponent({
         draftQuotaDisplayMode === DEFAULT_QUOTA_DISPLAY_MODE &&
         draftQuotaVisualStyle === DEFAULT_QUOTA_VISUAL_STYLE &&
         draftQuotaResetTimeFormat === DEFAULT_QUOTA_RESET_TIME_FORMAT &&
-        draftQuotaPaceMarker === DEFAULT_QUOTA_PACE_MARKER;
+        draftQuotaPaceMarker === DEFAULT_QUOTA_PACE_MARKER &&
+        JSON.stringify(draftMetricStageRules) === JSON.stringify(DEFAULT_METRIC_STAGE_RULES);
       overviewSection.refs.setResetDisabled(isDefault);
       refreshOverviewPreview();
     }
@@ -1659,7 +1674,7 @@ export const SettingsStructureTab = defineComponent({
       const mockData = buildDraftTelemetry();
       const mockSteps = mockData.activeConversation?.recentSteps || [];
       const previewCols =
-        document?.activeElement === stepTokenComboInput &&
+        isFieldFocused(stepTokenComboInput) &&
         String(rawStepTokenComboText || '').trim() &&
         !draftStepColumns.includes('tokens_custom')
           ? normalizeClientStepColumns(
@@ -1701,7 +1716,7 @@ export const SettingsStructureTab = defineComponent({
       stepFilterToolbarToggle.setProps({
         modelValue: draftShowStepFilterToolbar ? 'on' : 'off',
       });
-      if (document?.activeElement !== stepTokenComboInput) {
+      if (!isFieldFocused(stepTokenComboInput)) {
         stepTokenComboInput.value = rawStepTokenComboText;
       }
       stepColumnsList.refs.setProps({

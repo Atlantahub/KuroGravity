@@ -152,8 +152,8 @@ html[data-kuromi-theme="on"][data-theme-preset="claude"][data-standalone="true"]
 
 [data-kuromi-theme="on"][data-theme-preset="claude"] .progress-fill:not(.tone-warn):not(.tone-danger),
 :host([data-kuromi-theme="on"][data-theme-preset="claude"]) .progress-fill:not(.tone-warn):not(.tone-danger),
-[data-kuromi-theme="on"][data-theme-preset="claude"] .wm-account-quota-fill,
-:host([data-kuromi-theme="on"][data-theme-preset="claude"]) .wm-account-quota-fill {
+[data-kuromi-theme="on"][data-theme-preset="claude"] .wm-account-quota-fill:not(.is-warn):not(.is-danger),
+:host([data-kuromi-theme="on"][data-theme-preset="claude"]) .wm-account-quota-fill:not(.is-warn):not(.is-danger) {
   background: linear-gradient(90deg, #b54d28 0%, #d97757 68%, #f0a37e 100%) !important;
   box-shadow: none !important;
 }
@@ -290,6 +290,7 @@ html[data-kuromi-theme="on"][data-theme-preset="claude"][data-standalone="true"]
 
 :host(.wm-capsule-host[data-kuromi-theme="on"][data-theme-preset="claude"]) .wm-capsule-btn,
 :host(.wm-capsule-host[data-kuromi-theme="on"][data-theme-preset="claude"]) .wm-multi-btn,
+:host(.wm-capsule-host[data-kuromi-theme="on"][data-theme-preset="claude"]) .wm-armor-btn,
 :host(.wm-capsule-host[data-kuromi-theme="on"][data-theme-preset="claude"]) .wm-topbar-restart-btn {
   border-radius: 6px !important;
 }
@@ -483,7 +484,7 @@ html[data-kuromi-theme="on"][data-theme-preset="claude"][data-standalone="true"]
 
 [data-kuromi-theme="on"][data-theme-preset="claude"] .acc-toolbar,
 [data-kuromi-theme="on"][data-theme-preset="claude"] .acc-card,
-[data-kuromi-theme="on"][data-theme-preset="claude"] .acc-add-card,
+[data-kuromi-theme="on"][data-theme-preset="claude"] .acc-add-panel,
 [data-kuromi-theme="on"][data-theme-preset="claude"] .acc-autoswitch-card,
 [data-kuromi-theme="on"][data-theme-preset="claude"] .acc-cli-card {
   border-radius: 8px;

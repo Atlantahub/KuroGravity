@@ -57,6 +57,7 @@ import { loadSuiteConfig } from './suite-manager.mjs';
 import { recordAccountQuotaSnapshot } from './account-quota-history.mjs';
 import { updatePoolQuotaReservationEstimates } from './quota-reservation.mjs';
 import { getDefaultCloudCodeProxyStatus } from './cloudcode-proxy.mjs';
+import { getAgarmorProxyStatus, getCachedAgarmorProxyStatus } from './agarmor-status.mjs';
 import { getDefaultWindowBridgeStatus } from './window-bridge.mjs';
 import {
   aggregateConsumptionPresetBundle,
@@ -1741,6 +1742,10 @@ function buildActiveConversationAssembly({
       findLastValidStepTps(allCombinedEnrichedSteps) ??
       latestMetricAgent.lastKnownTokPerSec ??
       null;
+    const combinedLastKnownStreamingTokPerSec =
+      findLastValidStepStreamingTps(allCombinedEnrichedSteps) ??
+      latestMetricAgent.lastKnownStreamingTokPerSec ??
+      null;
 
     aggregatedTelemetry = {
       agentId: 'all',
@@ -1765,6 +1770,8 @@ function buildActiveConversationAssembly({
       stepCount: allCombinedEnrichedSteps.length,
       latestTokPerSec: latestMetricAgent.latestTokPerSec,
       lastKnownTokPerSec: combinedLastKnownTokPerSec,
+      latestStreamingTokPerSec: latestMetricAgent.latestStreamingTokPerSec ?? null,
+      lastKnownStreamingTokPerSec: combinedLastKnownStreamingTokPerSec,
       latestTtftSec: latestMetricAgent.latestTtftSec,
       lastKnownTtftSec: combinedLastKnownTtftSec,
       latestSpeedReason: latestMetricAgent.latestSpeedReason,
@@ -2356,7 +2363,7 @@ export async function buildTelemetryPayloadInternal(
   if (dynamicModelMap && dynamicModelMap.size > 0) {
     const dynParts = [];
     for (const [k, v] of dynamicModelMap.entries()) {
-      dynParts.push(`${k}=${v?.id || v?.model || v?.label || ''}`);
+      dynParts.push(`${k}=${v?.modelId || v?.id || v?.model || ''}:${v?.label || ''}`);
     }
     dynamicMapSig = dynParts.sort().join('|');
   }
@@ -2739,22 +2746,41 @@ export async function buildTelemetryPayloadInternal(
       if (!sp) continue;
       if (sp.pct5h > 0) {
         p.safetyReviewPct = sp.pct5h;
-        if (Number(p.externalUsedPct || 0) > 0) {
-          p.externalUsedPct = +Math.max(0, Number(p.externalUsedPct) - sp.pct5h).toFixed(2);
+        const baseExt5h = Number(p.externalUsedPct ?? p.rateEstimate?.externalUsage?.used5hPct ?? 0);
+        if (baseExt5h > 0) {
+          const nextExt5h = +Math.max(0, baseExt5h - sp.pct5h).toFixed(2);
+          p.externalUsedPct = nextExt5h;
+          if (p.rateEstimate?.externalUsage) {
+            p.rateEstimate.externalUsage = {
+              ...p.rateEstimate.externalUsage,
+              used5hPct: nextExt5h,
+            };
+          }
         }
       }
       if (sp.pctWk > 0) {
         p.weeklySafetyReviewPct = sp.pctWk;
-        if (Number(p.weeklyExternalUsedPct || 0) > 0) {
-          p.weeklyExternalUsedPct = +Math.max(
-            0,
-            Number(p.weeklyExternalUsedPct) - sp.pctWk
-          ).toFixed(2);
+        const baseExtWk = Number(
+          p.weeklyExternalUsedPct ?? p.rateEstimate?.externalUsage?.usedWeeklyPct ?? 0
+        );
+        if (baseExtWk > 0) {
+          const nextExtWk = +Math.max(0, baseExtWk - sp.pctWk).toFixed(2);
+          p.weeklyExternalUsedPct = nextExtWk;
+          if (p.rateEstimate?.externalUsage) {
+            p.rateEstimate.externalUsage = {
+              ...p.rateEstimate.externalUsage,
+              usedWeeklyPct: nextExtWk,
+            };
+          }
         }
       }
     }
   }
   const fxRates = getFxRatesSnapshot({ triggerBackgroundRefresh: !isRemote });
+  const agarmorProxy =
+    !isRemote && lsRuntimeEndpoint.addr !== 'test.invalid'
+      ? await getAgarmorProxyStatus({ force: Boolean(forceQuotaRefresh) })
+      : null;
 
   const finalPayload = {
     timestamp: new Date().toISOString(),
@@ -2770,6 +2796,7 @@ export async function buildTelemetryPayloadInternal(
     uiBundleVersion,
     windowBridge: getDefaultWindowBridgeStatus(),
     cloudCodeProxy: getDefaultCloudCodeProxyStatus(),
+    agarmorProxy,
     cliStatusLine: getCliStatusLineRuntimeStatus(),
     settings,
     suiteThemeEnabled: loadSuiteConfig().themeEnabled !== false,
@@ -3072,11 +3099,18 @@ function tryBuildFastConversationPayload(requestedConvId, filterOpts = {}) {
     endpoint,
   });
 
+  if (!endpoint && lsRuntimeEndpoint.addr !== 'test.invalid') {
+    void getAgarmorProxyStatus({ force: false });
+  }
+
   return {
     scope: 'conversation',
     timestamp: new Date().toISOString(),
     endpoint: snap.basePayload.endpoint,
     uiBundleVersion: snap.basePayload.uiBundleVersion || computeRuntimeCodeVersion(),
+    agarmorProxy: !endpoint
+      ? getCachedAgarmorProxyStatus() || snap.basePayload.agarmorProxy || null
+      : null,
     account: snap.basePayload.account,
     activeCascadeId,
     activeConversation,
@@ -3351,7 +3385,7 @@ export function buildCliStatusSnapshot(finalPayload, updatedAtMs = Date.now()) {
       sessionAnomalyCount += Number(a.count);
     }
   }
-  const lastStepAnomaly = activeSteps.length > 0 ? activeSteps[activeSteps.length - 1]?.anomaly : null;
+  const lastStepAnomaly = activeSteps.length > 0 ? activeSteps[0]?.anomaly : null;
   if (lastStepAnomaly && Number(lastStepAnomaly.count) > 0) {
     latestAnomaly = {
       primaryKind: String(lastStepAnomaly.primaryKind || 'error'),
@@ -3361,12 +3395,22 @@ export function buildCliStatusSnapshot(finalPayload, updatedAtMs = Date.now()) {
     };
   }
 
+  const isRealUserWaitAct = (act) => {
+    if (!act) return false;
+    if (act.waitingApproval || act.actionKey === 'ask_user') return true;
+    if (act.phase !== 'waiting') return false;
+    return (
+      act.actionKey !== 'waiting_subagent' &&
+      act.actionKey !== 'waiting_swarm' &&
+      act.actionKey !== 'swarm_wait'
+    );
+  };
   const waitingCascadeIds = runningList
     .filter(
       (item) =>
-        item?.mainActivity?.phase === 'waiting' ||
+        isRealUserWaitAct(item?.mainActivity) ||
         (Array.isArray(item?.subagents) &&
-          item.subagents.some((sub) => sub?.isRunning && sub?.liveActivity?.phase === 'waiting'))
+          item.subagents.some((sub) => sub?.isRunning && isRealUserWaitAct(sub?.liveActivity)))
     )
     .map((item) => String(item?.cascadeId || '').toLowerCase())
     .filter(Boolean);

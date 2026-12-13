@@ -22,11 +22,16 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
       typeof slice?.suiteThemeEnabled === 'boolean'
         ? slice.suiteThemeEnabled
         : telemetryStore.getState().telemetry?.suiteThemeEnabled;
+    const themePreset =
+      typeof slice?.suiteThemePreset === 'string'
+        ? slice.suiteThemePreset
+        : telemetryStore.getState().telemetry?.suiteThemePreset;
     setI18nLanguage(settings?.language);
     if (typeof document !== 'undefined' && document.documentElement) {
       applyAppearanceToRoot(document.documentElement, settings, {
         includeFontScale: true,
         themeEnabled,
+        themePreset,
       });
     }
   };
@@ -36,6 +41,7 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
     (st) => ({
       settings: st.telemetry?.settings,
       suiteThemeEnabled: st.telemetry?.suiteThemeEnabled,
+      suiteThemePreset: st.telemetry?.suiteThemePreset,
     }),
     syncDocAppearance
   );

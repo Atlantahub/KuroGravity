@@ -1157,8 +1157,10 @@ export const DEFAULT_METRIC_STAGE_RULES = Object.freeze({
 export function normalizeMetricStageRules(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const clampNum = (v, def, min, max) => {
+    const safeDef = Math.min(max, Math.max(min, def));
     const n = Number(v);
-    return Number.isFinite(n) && n >= min && n <= max ? +n.toFixed(1) : def;
+    if (!Number.isFinite(n)) return +safeDef.toFixed(1);
+    return +Math.min(max, Math.max(min, n)).toFixed(1);
   };
   const sp = src.speed && typeof src.speed === 'object' ? src.speed : {};
   const speedWarn = clampNum(sp.warn, DEFAULT_METRIC_STAGE_RULES.speed.warn, 1, 500);

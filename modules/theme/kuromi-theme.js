@@ -28,13 +28,15 @@
   const PLUGIN_VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '1.6.1';
+      : '2.0.0';
   window.__AGY_CODEX_THEME_VERSION__ = PLUGIN_VERSION;
 
-  const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'off']);
+  const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'frosted-rays-v2', 'off']);
   const RUNNING_EFFECT = VALID_RUNNING_EFFECTS.has(window.__KUROMI_RUNNING_EFFECT__)
     ? window.__KUROMI_RUNNING_EFFECT__
     : 'webgl-flame';
+  const IS_FROSTED_RAYS = RUNNING_EFFECT === 'frosted-rays' || RUNNING_EFFECT === 'frosted-rays-v2';
+  const FROSTED_RAYS_VARIANT = RUNNING_EFFECT === 'frosted-rays-v2' ? 1.0 : 0.0;
   const THEME_PRESET = window.__KUROMI_THEME_PRESET__ === 'claude' ? 'claude' : 'kuromi';
   window.__AGY_CODEX_THEME_PRESET__ = THEME_PRESET;
   const clampRunningNum = (val, min, max, fallback) => {
@@ -57,10 +59,11 @@
   const STYLE_ID = 'agy-codex-theme-styles';
   const INACTIVE_PAUSE_STYLE_ID = 'agy-kuromi-inactive-pause-style';
   const INACTIVE_PAUSE_CSS =
-    'body[data-kuromi-window-inactive="1"] *, body[data-kuromi-window-inactive="1"] *::before, body[data-kuromi-window-inactive="1"] *::after { animation-play-state: paused !important; }';
+    'body[data-kuromi-window-inactive="1"]::before, body[data-kuromi-window-inactive="1"]::after, body[data-kuromi-window-inactive="1"] *, body[data-kuromi-window-inactive="1"] *::before, body[data-kuromi-window-inactive="1"] *::after { animation-play-state: paused !important; }';
   const OUTER_FLAME_CANVAS_ID = 'agy-kuromi-outer-flame-canvas';
   const OUTER_PARTICLE_CANVAS_ID = 'agy-kuromi-outer-particle-canvas';
   const OUTER_VOICE_CANVAS_ID = 'agy-kuromi-voice-glow-canvas';
+  const OUTER_FROSTED_CANVAS_ID = 'agy-kuromi-frosted-rays-canvas';
   const COMPOSER_SNOW_CANVAS_ID = 'agy-kuromi-composer-snow-canvas';
   const COMPOSER_SNOWCAP_ID = 'agy-kuromi-composer-snowcap';
   const COMPOSER_FROST_ID = 'agy-kuromi-composer-frost';
@@ -112,6 +115,11 @@
   let outerVoiceProgram = null;
   let outerVoiceUniforms = null;
   let outerVoice2dCtx = null;
+  let outerFrostedCanvas = null;
+  let outerFrostedGl = null;
+  let outerFrostedProgram = null;
+  let outerFrostedUniforms = null;
+  let outerFrosted2dCtx = null;
   let appleRimEl = null;
   let voiceRingEl = null;
   let outerFlameRaf = 0;
@@ -227,7 +235,7 @@
   function applyTitleBarOverlay(options, rawHeightOverride = 0) {
     try {
       const api = window.electronNative;
-      if (api && typeof api.setTitleBarOverlay === 'function') {
+      if (api && api.customWindowControls !== true && typeof api.setTitleBarOverlay === 'function') {
         const rawH = rawHeightOverride > 0 ? rawHeightOverride : resolveTopRightTitleBarInfo().height;
         const height = rawH >= 29 && rawH <= 64 ? rawH - 1 : rawH >= 24 && rawH <= 64 ? rawH : undefined;
         void api.setTitleBarOverlay(height ? { ...options, height } : { ...options });
@@ -496,11 +504,25 @@
       return sh;
     };
 
+    const replaceCanvasFor2dFallback = (oldCanvas) => {
+      try {
+        gl.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+      } catch {}
+      const fresh = document.createElement('canvas');
+      fresh.id = oldCanvas.id;
+      fresh.setAttribute('aria-hidden', 'true');
+      if (oldCanvas.parentElement) oldCanvas.parentElement.replaceChild(fresh, oldCanvas);
+      outerFlameCanvas = fresh;
+      return fresh.getContext?.('2d') || null;
+    };
+
     const vs = compile(gl.VERTEX_SHADER, vsSrc);
     const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
     if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
       resetOuterFlameGlHandles();
-      outerFlame2dCtx = canvas.getContext?.('2d') || null;
+      outerFlame2dCtx = replaceCanvasFor2dFallback(canvas);
       return;
     }
 
@@ -510,8 +532,10 @@
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
       resetOuterFlameGlHandles();
-      outerFlame2dCtx = canvas.getContext?.('2d') || null;
+      outerFlame2dCtx = replaceCanvasFor2dFallback(canvas);
       return;
     }
 
@@ -559,6 +583,12 @@
         } catch {}
         resetOuterFlameGlHandles();
         stopOuterFlameLoop();
+      });
+      canvas.addEventListener?.('webglcontextrestored', () => {
+        if (outerFlameCanvas === canvas && outerFlameDesired) {
+          initOuterFlameWebGL(canvas);
+          ensureOuterFlameLoop();
+        }
       });
     }
     if (!canvas.parentElement) {
@@ -1578,12 +1608,26 @@
       return sh;
     };
 
+    const replaceVoiceCanvasFor2dFallback = (oldCanvas) => {
+      try {
+        gl.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+      } catch {}
+      const fresh = document.createElement('canvas');
+      fresh.id = oldCanvas.id;
+      fresh.setAttribute('aria-hidden', 'true');
+      fresh.dataset.renderer = 'fallback';
+      if (oldCanvas.parentElement) oldCanvas.parentElement.replaceChild(fresh, oldCanvas);
+      outerVoiceCanvas = fresh;
+      return fresh.getContext?.('2d') || null;
+    };
+
     const vs = compile(gl.VERTEX_SHADER, vsSrc);
     const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
     if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
       resetOuterVoiceGlHandles();
-      outerVoice2dCtx = canvas.getContext?.('2d') || null;
-      canvas.dataset.renderer = 'fallback';
+      outerVoice2dCtx = replaceVoiceCanvasFor2dFallback(canvas);
       return;
     }
 
@@ -1593,9 +1637,10 @@
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
       resetOuterVoiceGlHandles();
-      outerVoice2dCtx = canvas.getContext?.('2d') || null;
-      canvas.dataset.renderer = 'fallback';
+      outerVoice2dCtx = replaceVoiceCanvasFor2dFallback(canvas);
       return;
     }
 
@@ -1644,6 +1689,12 @@
         } catch {}
         resetOuterVoiceGlHandles();
         stopOuterFlameLoop();
+      });
+      canvas.addEventListener?.('webglcontextrestored', () => {
+        if (outerVoiceCanvas === canvas && outerFlameDesired) {
+          initOuterVoiceWebGL(canvas);
+          ensureOuterFlameLoop();
+        }
       });
     }
     if (!canvas.parentElement) {
@@ -1741,6 +1792,493 @@
     return ring;
   }
 
+  function resetOuterFrostedGlHandles() {
+    outerFrostedGl = null;
+    outerFrostedProgram = null;
+    outerFrostedUniforms = null;
+  }
+
+  function initOuterFrostedWebGL(canvas) {
+    if (!canvas) return;
+    let gl = null;
+    try {
+      gl =
+        canvas.getContext?.('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' })
+        || canvas.getContext?.('experimental-webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false })
+        || null;
+    } catch {
+      gl = null;
+    }
+    if (!gl) {
+      resetOuterFrostedGlHandles();
+      try {
+        outerFrosted2dCtx = canvas.getContext?.('2d') || null;
+      } catch {
+        outerFrosted2dCtx = null;
+      }
+      canvas.dataset.renderer = 'fallback';
+      return;
+    }
+
+    const vsSrc = `
+      attribute vec2 a_pos;
+      varying vec2 v_uv;
+      void main() {
+        v_uv = a_pos * 0.5 + 0.5;
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+
+    const fsSrc = `
+      precision highp float;
+      varying vec2 v_uv;
+      uniform vec2 u_res;
+      uniform vec2 u_cssSize;
+      uniform float u_dpr;
+      uniform float u_time;
+      uniform float u_intensity;
+      uniform float u_rangePx;
+      uniform float u_isDark;
+      uniform float u_fade;
+      uniform float u_variant;
+      uniform vec2 u_cardCenter;
+      uniform vec2 u_cardHalf;
+      uniform float u_cardRadius;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.31, 311.73));
+        p += dot(p, p + 34.57);
+        return fract(p.x * p.y);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p = p * 2.02 + vec2(19.3, 11.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      float sdRoundedBox(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + vec2(r);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+      }
+
+      // Asymmetric frosted-glass caustic ribbon: crisp leading refraction edge + silky frosted trailing scatter
+      float causticRibbon(vec2 p, vec2 origin, vec2 dir, float wSharp, float wSoft, float reach) {
+        vec2 d = p - origin;
+        float along = dot(d, dir);
+        float perp = dot(d, vec2(-dir.y, dir.x));
+        float s = max(0.0, along);
+        float spread = 1.0 + s * 0.45;
+        float side = perp >= 0.0
+          ? exp(-pow(perp / max(0.025, wSharp * spread), 1.85))
+          : exp(-pow(-perp / max(0.04, wSoft * spread), 1.38));
+        float axial = smoothstep(-0.32, 0.10, along) * exp(-s / max(0.18, reach));
+        return side * axial;
+      }
+
+      void main() {
+        if (u_fade <= 0.001) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
+        vec2 pxPos = v_uv * u_cssSize;
+        float H = max(140.0, u_cssSize.y);
+        float W = max(260.0, u_cssSize.x);
+        float cardTopY = u_cardCenter.y + u_cardHalf.y;
+        float cardBotY = max(0.0, u_cardCenter.y - u_cardHalf.y);
+        float cardW = max(240.0, u_cardHalf.x * 2.0);
+        float t = u_time;
+
+        // Normalized composer-relative horizontal coord (-1..+1 spans slightly wider than composer, NOT raw 100% viewport corners)
+        float spanW = max(cardW * 0.72, min(W * 0.46, cardW * 0.92));
+        float x = (pxPos.x - u_cardCenter.x) / max(220.0, spanW);
+        float yNorm = pxPos.y / max(120.0, cardTopY + 56.0);
+
+        // Strict vertical ceiling anchored to composer top edge:
+        // At default range=220 -> visible mist stays <= 16-22px above composer top border (0% before chat text!)
+        float aboveCardPx = pxPos.y - cardTopY;
+        float ceilingPx = mix(16.0, 62.0, clamp((u_rangePx - 140.0) / 220.0, 0.0, 1.0));
+        float aboveMask = (1.0 - smoothstep(-8.0, ceilingPx, aboveCardPx)) *
+          exp(-max(0.0, aboveCardPx) / max(8.0, ceilingPx * 0.40));
+        // Soft canvas-top safety feather
+        float topSafe = 1.0 - smoothstep(0.84, 1.0, v_uv.y);
+
+        // Sculpted horizontal envelope: keeps outer 15-20% viewport corners cleanly dark/neutral (ZERO IPS backlight bleed!)
+        float horizVignette = exp(-pow(abs(x) / 1.18, 2.45));
+        float vpEdgeSafe = smoothstep(0.0, 0.14, v_uv.x) * smoothstep(1.0, 0.86, v_uv.x);
+        float horizMask = horizVignette * mix(0.35, 1.0, vpEdgeSafe);
+
+        // Subtle organic frosted-acrylic fluid drift
+        vec2 warp = vec2(
+          fbm(vec2(x * 1.5 + t * 0.05, yNorm * 1.8 - t * 0.03)) - 0.5,
+          fbm(vec2(x * 1.5 - t * 0.04, yNorm * 1.8 + t * 0.04) + vec2(4.2, 1.9)) - 0.5
+        ) * 0.055;
+        vec2 pw = vec2(x, yNorm) + warp;
+
+        // Steep vertical bottom-hug focus: 80%+ of luminance sits cleanly below & tightly flanking the composer
+        float belowHug = exp(-max(0.0, pxPos.y - (cardBotY + 18.0)) / max(42.0, u_cardHalf.y * 1.32));
+        float horizonLine = exp(-pow(pxPos.y / 22.0, 1.55));
+        float cardRimDist = u_cardHalf.x > 1.0
+          ? max(0.0, sdRoundedBox(pxPos - u_cardCenter, u_cardHalf, u_cardRadius))
+          : 999.0;
+        float tightRimHalo = exp(-cardRimDist / 16.0) * (1.0 - smoothstep(0.0, ceilingPx * 0.75, aboveCardPx));
+
+        vec3 col;
+        float aBase;
+
+        if (u_variant < 0.5) {
+          // === V1: Serene Centered Frosted Sapphire Pool (Restrained, Velvety, Low-Exposure Luxury) ===
+          float sway = 0.12 * sin(t * 0.22);
+          float pulse = 0.90 + 0.10 * sin(t * 0.42);
+
+          // Single sculpted centered elliptical cushion cradling composer underside & flanks
+          vec2 dPool = (pw - vec2(sway, 0.18)) * vec2(0.92, 1.65);
+          float pool = exp(-dot(dPool, dPool) * 1.45) * pulse;
+
+          // Focused luminous core right beneath composer bottom center
+          vec2 dCore = (pw - vec2(sway * 0.6, 0.06)) * vec2(1.22, 2.40);
+          float core = exp(-dot(dCore, dCore) * 1.85) * (0.88 + 0.12 * cos(t * 0.36 + 0.8));
+
+          float mistTex = 0.90 + 0.14 * fbm(vec2(pw.x * 2.2 - t * 0.05, pw.y * 2.4 + t * 0.03));
+          float energy = clamp((pool * 0.68 + core * 0.62 + tightRimHalo * 0.28 + horizonLine * 0.32 * horizVignette) * mistTex * belowHug, 0.0, 1.25);
+
+          if (u_isDark > 0.5) {
+            // Deep jewel-tone exponential curve: midnight indigo -> royal sapphire -> razor-thin glacier-ice specular rim
+            vec3 midnightIndigo = vec3(0.045, 0.095, 0.265);
+            vec3 velvetSapphire = vec3(0.115, 0.345, 0.885);
+            vec3 glacierIce = vec3(0.560, 0.835, 0.995);
+
+            col = mix(midnightIndigo, velvetSapphire, smoothstep(0.06, 0.62, energy));
+            col = mix(col, glacierIce, smoothstep(0.58, 1.15, energy) * 0.48 + tightRimHalo * 0.18);
+            // Restrained exposure (no chalky IPS backlight bleed!)
+            aBase = clamp(
+              (pow(smoothstep(0.02, 0.82, energy), 1.28) * 0.46 + tightRimHalo * 0.16 + horizonLine * core * 0.14) * aboveMask * horizMask,
+              0.0,
+              0.56
+            );
+          } else {
+            // Clean airy ice-sapphire centered pool beneath composer, spotless white outer corners
+            vec3 paleSky = vec3(0.360, 0.625, 0.985);
+            vec3 sapphireCore = vec3(0.195, 0.475, 0.945);
+            col = mix(paleSky, sapphireCore, smoothstep(0.20, 0.90, core + horizonLine * 0.35));
+            aBase = clamp(
+              (pow(smoothstep(0.03, 0.80, energy), 1.18) * 0.22 + tightRimHalo * 0.08) * aboveMask * horizMask,
+              0.0,
+              0.28
+            );
+          }
+        } else {
+          // === V2: Centered Symmetric 32-deg Frosted Opalescent Prism Sheen (Cyan -> Ice -> Periwinkle -> Amethyst) ===
+          vec2 diagDir = normalize(vec2(0.54, 0.84)); // ~32 deg crisp architectural slant
+          float glide = 0.16 * sin(t * 0.24);
+
+          // Left-compensated origins so at composer mid-height (yNorm ~ 0.52) the 3 diagonal bands sit symmetrically at [-0.48, +0.02, +0.52]
+          float r1 = causticRibbon(pw, vec2(-0.84 + glide * 0.65, -0.06), diagDir, 0.125, 0.30, 1.18) * (0.90 + 0.10 * sin(t * 0.44));
+          float r2 = causticRibbon(pw, vec2(-0.34 + glide,        -0.05), diagDir, 0.135, 0.32, 1.24) * (0.94 + 0.06 * cos(t * 0.38 + 1.1));
+          float r3 = causticRibbon(pw, vec2( 0.16 + glide * 0.68, -0.06), diagDir, 0.125, 0.30, 1.16) * (0.86 + 0.10 * sin(t * 0.46 + 2.2));
+
+          // Soft silky specular glass refraction ridges along the leading edge of each diagonal fold
+          float e1 = causticRibbon(pw, vec2(-0.82 + glide * 0.65, -0.06), diagDir, 0.042, 0.090, 1.08);
+          float e2 = causticRibbon(pw, vec2(-0.32 + glide,        -0.05), diagDir, 0.045, 0.095, 1.14);
+          float e3 = causticRibbon(pw, vec2( 0.18 + glide * 0.68, -0.06), diagDir, 0.040, 0.088, 1.04);
+
+          // Continuous subtle frosted-glass base bed centered behind composer (eliminates pitch-black trenches between diagonal folds)
+          vec2 dBed = (pw - vec2(0.0, 0.14)) * vec2(0.88, 1.72);
+          float frostedBed = exp(-dot(dBed, dBed) * 1.42) * belowHug;
+
+          // Subtle fluted frosted-glass micro-refraction shimmer along diagonal axis
+          float flute = 0.92 + 0.08 * sin((pxPos.x * 0.10 - pxPos.y * 0.06) + t * 0.32);
+
+          float ribbonBody = clamp((r1 * 0.88 + r2 * 1.00 + r3 * 0.82) * flute, 0.0, 1.32);
+          float ribbonEdge = clamp(e1 * 0.72 + e2 * 0.88 + e3 * 0.66, 0.0, 1.05);
+
+          // Symmetrically centered opalescent spectral phase:
+          // Left flank: Glacier Cyan -> Center: Periwinkle Indigo -> Right flank: Soft Cool Amethyst
+          float specT = clamp(0.50 + pw.x * 0.48 - (pw.y - 0.35) * 0.12 + 0.05 * sin(t * 0.22), 0.0, 1.0);
+
+          if (u_isDark > 0.5) {
+            vec3 glacierCyan = vec3(0.175, 0.725, 0.955);
+            vec3 periwinkle  = vec3(0.365, 0.425, 0.960);
+            vec3 coolAmethyst = vec3(0.615, 0.475, 0.965);
+            vec3 iceSpecular = vec3(0.840, 0.920, 0.995);
+
+            vec3 prismCol = specT < 0.5
+              ? mix(glacierCyan, periwinkle, specT * 2.0)
+              : mix(periwinkle, coolAmethyst, (specT - 0.5) * 2.0);
+
+            // Deep cohesive indigo-amethyst frosted glass bed beneath the caustic folds
+            vec3 deepBase = mix(vec3(0.040, 0.085, 0.235), vec3(0.085, 0.068, 0.235), specT);
+            float combined = clamp(ribbonBody * 0.74 + frostedBed * 0.42 + ribbonEdge * 0.26, 0.0, 1.28);
+            col = mix(deepBase, prismCol, smoothstep(0.08, 0.72, combined));
+            // Restrained silky ice-specular glint along diagonal caustic ridges (no harsh whitish brush slashes)
+            col = mix(col, iceSpecular, clamp(ribbonEdge * 0.34 + tightRimHalo * 0.18, 0.0, 0.46));
+
+            aBase = clamp(
+              (pow(smoothstep(0.03, 0.84, combined), 1.22) * 0.46 + frostedBed * 0.14 + ribbonEdge * belowHug * 0.11 + tightRimHalo * 0.14) *
+                (0.48 + 0.52 * belowHug) * aboveMask * horizMask,
+              0.0,
+              0.56
+            );
+          } else {
+            // Light mode: symmetrically centered translucent aqua / periwinkle / soft-lilac diagonal frosted glass bands
+            vec3 aquaLight = vec3(0.115, 0.655, 0.910);
+            vec3 indigoLight = vec3(0.360, 0.415, 0.945);
+            vec3 lilacLight = vec3(0.585, 0.455, 0.935);
+            vec3 glassGlint = vec3(0.955, 0.975, 1.000);
+
+            vec3 prismCol = specT < 0.5
+              ? mix(aquaLight, indigoLight, specT * 2.0)
+              : mix(indigoLight, lilacLight, (specT - 0.5) * 2.0);
+
+            col = mix(prismCol, glassGlint, clamp(ribbonEdge * 0.30, 0.0, 0.36));
+            aBase = clamp(
+              (pow(smoothstep(0.08, 0.86, ribbonBody), 1.28) * 0.22 + frostedBed * 0.05 + ribbonEdge * 0.11 + tightRimHalo * 0.06) *
+                (0.45 + 0.55 * belowHug) * aboveMask * horizMask,
+              0.0,
+              0.32
+            );
+          }
+        }
+
+        // Ultra-fine STATIC frosted satin micro-grain strictly inside the visible glow (zero flickering, zero dark-area dirt)
+        vec2 grainPx = floor(gl_FragCoord.xy);
+        float triGrain = hash21(grainPx) + hash21(grainPx + vec2(37.17, 19.43)) - 1.0;
+        float grainMask = smoothstep(0.03, 0.26, aBase) * aboveMask;
+        if (u_isDark > 0.5) {
+          col = max(vec3(0.0), col + vec3(triGrain * 0.028 * grainMask));
+        } else {
+          col = clamp(col + vec3(triGrain * 0.015 * grainMask), vec3(0.0), vec3(1.0));
+          aBase = clamp(aBase + triGrain * 0.005 * grainMask, 0.0, 0.38);
+        }
+
+        // Clean composer rounded-box cutout
+        float cutout = 1.0;
+        if (u_cardHalf.x > 1.0 && u_cardHalf.y > 1.0) {
+          float sdf = sdRoundedBox(pxPos - u_cardCenter, u_cardHalf, u_cardRadius);
+          cutout = smoothstep(-0.5, 2.0, sdf);
+        }
+
+        float intensityGain = pow(clamp(u_intensity, 0.3, 1.6), 0.78);
+        float a = clamp(aBase * topSafe * cutout * u_fade * intensityGain, 0.0, mix(0.40, 0.66, u_isDark));
+
+        gl_FragColor = vec4(col * a, a);
+      }
+    `;
+
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+
+    const replaceFrostedCanvasFor2dFallback = (oldCanvas) => {
+      try {
+        gl.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+      } catch {}
+      const fresh = document.createElement('canvas');
+      fresh.id = oldCanvas.id;
+      fresh.setAttribute('aria-hidden', 'true');
+      fresh.dataset.renderer = 'fallback';
+      if (oldCanvas.parentElement) oldCanvas.parentElement.replaceChild(fresh, oldCanvas);
+      outerFrostedCanvas = fresh;
+      return fresh.getContext?.('2d') || null;
+    };
+
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      resetOuterFrostedGlHandles();
+      outerFrosted2dCtx = replaceFrostedCanvasFor2dFallback(canvas);
+      return;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      resetOuterFrostedGlHandles();
+      outerFrosted2dCtx = replaceFrostedCanvasFor2dFallback(canvas);
+      return;
+    }
+
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+    const posLoc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+    outerFrostedGl = gl;
+    outerFrostedProgram = prog;
+    outerFrosted2dCtx = null;
+    outerFrostedUniforms = {
+      res: gl.getUniformLocation(prog, 'u_res'),
+      cssSize: gl.getUniformLocation(prog, 'u_cssSize'),
+      dpr: gl.getUniformLocation(prog, 'u_dpr'),
+      time: gl.getUniformLocation(prog, 'u_time'),
+      intensity: gl.getUniformLocation(prog, 'u_intensity'),
+      rangePx: gl.getUniformLocation(prog, 'u_rangePx'),
+      isDark: gl.getUniformLocation(prog, 'u_isDark'),
+      fade: gl.getUniformLocation(prog, 'u_fade'),
+      variant: gl.getUniformLocation(prog, 'u_variant'),
+      cardCenter: gl.getUniformLocation(prog, 'u_cardCenter'),
+      cardHalf: gl.getUniformLocation(prog, 'u_cardHalf'),
+      cardRadius: gl.getUniformLocation(prog, 'u_cardRadius'),
+    };
+    canvas.dataset.renderer = 'webgl';
+  }
+
+  function ensureOuterFrostedCanvas() {
+    const body = document.body;
+    if (!body) return null;
+    let canvas = outerFrostedCanvas || document.getElementById(OUTER_FROSTED_CANVAS_ID);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.id = OUTER_FROSTED_CANVAS_ID;
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.addEventListener?.('webglcontextlost', (e) => {
+        try {
+          e?.preventDefault?.();
+        } catch {}
+        resetOuterFrostedGlHandles();
+        stopOuterFlameLoop();
+      });
+      canvas.addEventListener?.('webglcontextrestored', () => {
+        if (outerFrostedCanvas === canvas && outerFlameDesired) {
+          initOuterFrostedWebGL(canvas);
+          ensureOuterFlameLoop();
+        }
+      });
+    }
+    if (!canvas.parentElement) {
+      body.appendChild(canvas);
+    }
+    outerFrostedCanvas = canvas;
+    if (!outerFrostedGl && !outerFrosted2dCtx) {
+      initOuterFrostedWebGL(canvas);
+    }
+    return canvas;
+  }
+
+  function resizeOuterFrostedCanvas() {
+    if (!outerFrostedCanvas) return;
+    const dpr = Math.min(2.0, window.devicePixelRatio || 1);
+    const w = Math.max(280, Math.min(2048, Math.round(outerFlameGeom.width * dpr)));
+    const h = Math.max(200, Math.min(1440, Math.round(outerFlameGeom.height * dpr)));
+    if (outerFrostedCanvas.width !== w || outerFrostedCanvas.height !== h) {
+      outerFrostedCanvas.width = w;
+      outerFrostedCanvas.height = h;
+      if (outerFrostedGl) {
+        outerFrostedGl.viewport(0, 0, w, h);
+      }
+    }
+  }
+
+  function renderOuterFrostedFrame(timeSec) {
+    if (!outerFrostedCanvas) return;
+    const isLight = isLightTheme();
+    const dpr = Math.min(1.6, window.devicePixelRatio || 1);
+    if (outerFrostedGl && outerFrostedProgram && outerFrostedUniforms) {
+      const gl = outerFrostedGl;
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (outerFlameFade <= 0.004) return;
+      gl.useProgram(outerFrostedProgram);
+      gl.uniform2f(outerFrostedUniforms.res, outerFrostedCanvas.width, outerFrostedCanvas.height);
+      gl.uniform2f(outerFrostedUniforms.cssSize, outerFlameGeom.width, outerFlameGeom.height);
+      gl.uniform1f(outerFrostedUniforms.dpr, dpr);
+      gl.uniform1f(outerFrostedUniforms.time, timeSec);
+      gl.uniform1f(outerFrostedUniforms.intensity, RUNNING_EFFECT_INTENSITY);
+      gl.uniform1f(outerFrostedUniforms.rangePx, RUNNING_EFFECT_RANGE);
+      gl.uniform1f(outerFrostedUniforms.isDark, isLight ? 0.0 : 1.0);
+      gl.uniform1f(outerFrostedUniforms.fade, outerFlameFade);
+      gl.uniform1f(outerFrostedUniforms.variant, FROSTED_RAYS_VARIANT);
+      gl.uniform2f(outerFrostedUniforms.cardCenter, outerFlameGeom.cardCx, outerFlameGeom.cardCy);
+      gl.uniform2f(outerFrostedUniforms.cardHalf, outerFlameGeom.cardHx, outerFlameGeom.cardHy);
+      gl.uniform1f(outerFrostedUniforms.cardRadius, outerFlameGeom.cardRadius);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    } else if (outerFrosted2dCtx) {
+      const ctx = outerFrosted2dCtx;
+      const w = outerFrostedCanvas.width;
+      const h = outerFrostedCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (outerFlameFade <= 0.004) return;
+      const sx = w / Math.max(1, outerFlameGeom.width);
+      const sy = h / Math.max(1, outerFlameGeom.height);
+      const cx = (outerFlameGeom.cardCx || outerFlameGeom.width * 0.5) * sx;
+      const alpha = Math.min(0.82, (isLight ? 0.38 : 0.64) * RUNNING_EFFECT_INTENSITY * outerFlameFade);
+      ctx.save();
+      const beams = [
+        { ox: cx + Math.sin(timeSec * 0.3) * 14 * sx, ang: -0.22 + Math.sin(timeSec * 0.31) * 0.05, spread: 0.36, reach: h * 0.94, warm: true },
+        { ox: cx - w * 0.24, ang: -0.52 + Math.cos(timeSec * 0.27) * 0.05, spread: 0.30, reach: h * 0.68, warm: false },
+        { ox: cx + w * 0.24, ang: 0.50 + Math.sin(timeSec * 0.29) * 0.05, spread: 0.32, reach: h * 0.72, warm: false },
+      ];
+      for (const b of beams) {
+        ctx.save();
+        ctx.translate(b.ox, h + 16 * sy);
+        ctx.rotate(b.ang);
+        const grad = ctx.createLinearGradient(0, 0, 0, -b.reach);
+        grad.addColorStop(0, `rgba(60, 140, 255, ${alpha * 0.85})`);
+        grad.addColorStop(0.45, b.warm ? `rgba(170, 178, 200, ${alpha * 0.55})` : `rgba(48, 122, 245, ${alpha * 0.5})`);
+        grad.addColorStop(0.78, b.warm ? `rgba(220, 212, 200, ${alpha * 0.34})` : `rgba(36, 94, 210, ${alpha * 0.16})`);
+        grad.addColorStop(1, 'rgba(36, 94, 210, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.06, 0);
+        ctx.lineTo(-w * b.spread, -b.reach);
+        ctx.lineTo(w * b.spread, -b.reach);
+        ctx.lineTo(w * 0.06, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      if (outerFlameGeom.cardHx > 1 && outerFlameGeom.cardHy > 1 && typeof ctx.roundRect === 'function') {
+        const rx = (outerFlameGeom.cardCx - outerFlameGeom.cardHx) * sx;
+        const ry = (outerFlameGeom.height - (outerFlameGeom.cardCy + outerFlameGeom.cardHy)) * sy;
+        const rw = outerFlameGeom.cardHx * 2 * sx;
+        const rh = outerFlameGeom.cardHy * 2 * sy;
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, outerFlameGeom.cardRadius * Math.min(sx, sy));
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
   function renderAllOuterCanvasEffects(dt, timeSec) {
     if (RUNNING_EFFECT === 'webgl-flame') {
       renderOuterFlameFrame(timeSec);
@@ -1748,6 +2286,8 @@
       renderOuterEmbers(dt, timeSec);
     } else if (RUNNING_EFFECT === 'voice-glow') {
       renderOuterVoiceFrame(timeSec);
+    } else if (IS_FROSTED_RAYS) {
+      renderOuterFrostedFrame(timeSec);
     }
   }
 
@@ -1792,6 +2332,7 @@
       if (outerFlameCanvas) outerFlameCanvas.style.visibility = 'hidden';
       if (outerParticleCanvas) outerParticleCanvas.style.visibility = 'hidden';
       if (outerVoiceCanvas) outerVoiceCanvas.style.visibility = 'hidden';
+      if (outerFrostedCanvas) outerFrostedCanvas.style.visibility = 'hidden';
       if (composerSnowCanvas) composerSnowCanvas.style.visibility = 'hidden';
     } else {
       syncInactivePauseStyle(false);
@@ -1799,6 +2340,7 @@
       if (outerFlameCanvas) outerFlameCanvas.style.visibility = '';
       if (outerParticleCanvas) outerParticleCanvas.style.visibility = '';
       if (outerVoiceCanvas) outerVoiceCanvas.style.visibility = '';
+      if (outerFrostedCanvas) outerFrostedCanvas.style.visibility = '';
       if (composerSnowCanvas) composerSnowCanvas.style.visibility = '';
       if (pendingDomSyncOnWake) {
         pendingDomSyncOnWake = false;
@@ -1822,7 +2364,8 @@
     const needsCanvasLoop =
       RUNNING_EFFECT === 'webgl-flame' ||
       RUNNING_EFFECT === 'embers' ||
-      RUNNING_EFFECT === 'voice-glow';
+      RUNNING_EFFECT === 'voice-glow' ||
+      IS_FROSTED_RAYS;
     if (outerFlameLastDrawTs && ts - outerFlameLastDrawTs < minFrameMs) {
       if (needsCanvasLoop && (outerFlameDesired || outerFlameFade > 0.005) && typeof requestAnimationFrame === 'function') {
         outerFlameRaf = requestAnimationFrame(tickOuterFlame);
@@ -1854,7 +2397,8 @@
     const needsCanvasLoop =
       RUNNING_EFFECT === 'webgl-flame' ||
       RUNNING_EFFECT === 'embers' ||
-      RUNNING_EFFECT === 'voice-glow';
+      RUNNING_EFFECT === 'voice-glow' ||
+      IS_FROSTED_RAYS;
     if (!needsCanvasLoop) {
       stopOuterFlameLoop();
       return;
@@ -1943,9 +2487,15 @@
       visibleBottom = Math.min(vh, cardRect.bottom + 16);
     }
     const bottomPx = Math.max(0, Math.round(vh - visibleBottom));
-    const desiredHeight = Math.round(RUNNING_EFFECT_RANGE * 1.48);
-    const maxStageHeight = Math.max(340, Math.round(vh * 0.62));
-    const heightPx = Math.round(Math.min(maxStageHeight, Math.max(220, desiredHeight)));
+    const isFrostedRays = IS_FROSTED_RAYS;
+    const cardTopFromBottom = cardRect && cardRect.top >= 0 ? Math.max(110, Math.round(visibleBottom - cardRect.top)) : 120;
+    const desiredHeight = isFrostedRays
+      ? Math.round(cardTopFromBottom + Math.max(54, Math.min(110, Math.round(RUNNING_EFFECT_RANGE * 0.36))))
+      : Math.round(RUNNING_EFFECT_RANGE * 1.48);
+    const maxStageHeight = isFrostedRays
+      ? Math.max(200, Math.round(vh * 0.36))
+      : Math.max(340, Math.round(vh * 0.62));
+    const heightPx = Math.round(Math.min(maxStageHeight, Math.max(isFrostedRays ? 176 : 220, desiredHeight)));
     const cardHx = Math.max(0, (cardRect?.width || 0) * 0.5);
     const cardHy = Math.max(0, (cardRect?.height || 0) * 0.5);
     const cardCx = cardHx > 0 ? (cardRect.left + cardHx) - leftPx : widthPx * 0.5;
@@ -1990,6 +2540,8 @@
         resizeOuterParticleCanvas();
       } else if (RUNNING_EFFECT === 'voice-glow') {
         resizeOuterVoiceCanvas();
+      } else if (IS_FROSTED_RAYS) {
+        resizeOuterFrostedCanvas();
       }
       return true;
     } catch {
@@ -2143,32 +2695,21 @@
         }
       }
       if (!settingsRoot) {
-        const navCandidates = document.querySelectorAll('aside, nav, div');
-        for (const el of navCandidates) {
-          if (el.closest?.('.agy-inset-shell [role="navigation"]')) continue;
-          const rect = el.getBoundingClientRect?.();
-          if (!rect || rect.width < 150 || rect.width > 330 || rect.height < 320) continue;
-          if (rect.left > 160) continue;
-          const txt = String(el.textContent || '');
-          const hasSettingsLabels =
-            (txt.includes('通用') && (txt.includes('外观') || txt.includes('快捷键') || txt.includes('应用设置'))) ||
-            (/\bGeneral\b/.test(txt) && (/\bAppearance\b/.test(txt) || /\bShortcuts\b/.test(txt)));
-          if (!hasSettingsLabels) continue;
-          const parent = el.parentElement;
-          if (!parent || parent === body || parent === document.documentElement) continue;
-          let siblingMain = null;
-          for (const sib of parent.children) {
-            if (sib === el) continue;
-            const sr = sib.getBoundingClientRect?.();
-            if (sr && sr.width >= 320 && sr.height >= 320) {
-              siblingMain = sib;
-              break;
+        // 仅在 2.39.0 原生设置侧栏存在时绑定设置容器，避免在普通聊天页全量扫描所有 div 引发强制回流
+        const explicitSidebar = document.querySelector('[data-testid="settings-sidebar"]');
+        if (explicitSidebar && !explicitSidebar.closest?.('.agy-inset-shell [role="navigation"]')) {
+          const parent = explicitSidebar.parentElement;
+          if (parent && parent !== body && parent !== document.documentElement) {
+            for (const sib of parent.children) {
+              if (sib === explicitSidebar) continue;
+              const sr = sib.getBoundingClientRect?.();
+              if (sr && sr.width >= 320 && sr.height >= 320) {
+                settingsRoot = parent;
+                settingsNav = explicitSidebar;
+                settingsMain = sib;
+                break;
+              }
             }
-          }
-          if (siblingMain) {
-            settingsRoot = parent;
-            settingsNav = el;
-            settingsMain = siblingMain;
           }
         }
       }
@@ -2692,11 +3233,14 @@
           ensureOuterVoiceCanvas();
           resizeOuterVoiceCanvas();
           ensureVoiceRingOverlay();
+        } else if (IS_FROSTED_RAYS) {
+          ensureOuterFrostedCanvas();
+          resizeOuterFrostedCanvas();
         }
         ensureOuterFlameLoop();
       } else {
         body.removeAttribute('data-kuromi-outer-effect');
-        if (outerFlameCanvas || outerParticleCanvas || outerVoiceCanvas) {
+        if (outerFlameCanvas || outerParticleCanvas || outerVoiceCanvas || outerFrostedCanvas) {
           ensureOuterFlameLoop();
         }
       }
@@ -2713,12 +3257,17 @@
       if (composerSnowActive) {
         applyComposerSnowGeometry(body, chatStage, composerCard);
         ensureComposerSnowcap();
-        renderComposerSnowcap(
-          composerSnowLevel,
-          composerSnowGeom.capWidth,
-          isLightTheme(),
-          composerSnowMelting
-        );
+        const snowLight = isLightTheme();
+        const capKey = `${Math.round(composerSnowLevel * 100)}:${Math.round(composerSnowGeom.capWidth)}:${snowLight ? 1 : 0}:${composerSnowMelting ? 1 : 0}`;
+        if (capKey !== lastDrawnSnowCapKey) {
+          lastDrawnSnowCapKey = capKey;
+          renderComposerSnowcap(
+            composerSnowLevel,
+            composerSnowGeom.capWidth,
+            snowLight,
+            composerSnowMelting
+          );
+        }
         ensureComposerSnowCanvas();
         resizeComposerSnowCanvas();
         ensureComposerSnowLoop();
@@ -2813,8 +3362,10 @@
         const hr = headerEl.getBoundingClientRect?.();
         const headerBg = getComputedStyle(headerEl).backgroundColor || '';
         if (hr && hr.height >= 24 && hr.height <= 64) {
-          // 显式兼容 Antigravity 2.39+ 自绘窗口按钮占位块及其同级悬浮按钮集群
-          const reserves = document.querySelectorAll('[data-testid="window-controls-reserve"]');
+          // 显式兼容 Antigravity 2.39+ 自绘窗口按钮占位块、legacy 菜单栏占位及右侧渐变遮罩
+          const reserves = document.querySelectorAll(
+            '[data-testid="window-controls-reserve"], [data-testid="legacy-window-controls-reserve"], [data-testid="right-cluster-fade"]'
+          );
           for (const reserve of reserves) {
             nextChromeWrappers.add(reserve);
             const cluster = reserve.parentElement;
@@ -2837,7 +3388,12 @@
 
           const btns = document.querySelectorAll('button, [role="button"]');
           for (const btn of btns) {
-            if (!btn || btn.closest?.('#ag-usage-monitor-capsule, #ag-usage-monitor-topbar-actions, #ag-usage-monitor-portal, #agy-kuromi-suite-stage')) {
+            if (
+              !btn ||
+              btn.closest?.(
+                '#ag-usage-monitor-capsule, #ag-usage-monitor-topbar-actions, #ag-usage-monitor-topbar-armor, #ag-usage-monitor-portal, #agy-kuromi-suite-stage, [data-window-controls], [data-testid="custom-window-controls"]'
+              )
+            ) {
               continue;
             }
             if (btn.getAttribute?.('data-testid') === 'new-conversation-button') continue;
@@ -3224,6 +3780,8 @@
         -webkit-backdrop-filter: blur(14px) !important;
       }
       [data-testid="window-controls-reserve"],
+      [data-testid="legacy-window-controls-reserve"],
+      [data-testid="right-cluster-fade"],
       .agy-inset-shell > .absolute.right-0:has([data-testid="window-controls-reserve"]),
       .agy-inset-shell > .absolute.right-0:has([data-testid="window-controls-reserve"]) > :not(button):not([role="button"]),
       .agy-inset-shell > .absolute.right-0:has([data-testid="toggle-aux-sidebar"]) > :not(button):not([role="button"]),
@@ -3325,7 +3883,7 @@
       [role="navigation"] .pl-5:has(.agy-sidebar-row) ~ .pl-5:has(> button) {
         padding-left: 0 !important;
       }
-      [role="navigation"] .pl-5:has(.agy-sidebar-row) .agy-sidebar-row,
+      [role="navigation"] .pl-5:has(.agy-sidebar-row) .agy-sidebar-row:not([data-pill-rail="true"]),
       [role="navigation"] .pl-5:has(.agy-sidebar-row) ~ .pl-5 > button {
         padding-left: 28px !important;
       }
@@ -3625,6 +4183,8 @@
       body.theme-light:not(.dark):not(.theme-dark) [role="menu"],
       body.theme-light:not(.dark):not(.theme-dark) [role="listbox"],
       body.theme-light:not(.dark):not(.theme-dark) [role="dialog"]:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark) [data-base-ui-portal] .agy-overlay,
+      body.theme-light:not(.dark):not(.theme-dark) [data-select-popup],
       body.theme-light:not(.dark):not(.theme-dark) [data-radix-popper-content-wrapper] > div {
         border-radius: 14px !important;
         border-color: rgba(42, 30, 72, 0.12) !important;
@@ -4186,6 +4746,10 @@
       body.dark [role="menu"],
       body.theme-dark [role="listbox"],
       body.dark [role="listbox"],
+      body.theme-dark [data-base-ui-portal] .agy-overlay,
+      body.dark [data-base-ui-portal] .agy-overlay,
+      body.theme-dark [data-select-popup],
+      body.dark [data-select-popup],
       body.theme-dark [data-radix-popper-content-wrapper] > div,
       body.dark [data-radix-popper-content-wrapper] > div {
         background-color: #1c1826 !important;
@@ -4846,7 +5410,8 @@
 
       #agy-kuromi-outer-flame-canvas,
       #agy-kuromi-outer-particle-canvas,
-      #agy-kuromi-voice-glow-canvas {
+      #agy-kuromi-voice-glow-canvas,
+      #agy-kuromi-frosted-rays-canvas {
         position: fixed !important;
         left: var(--kuromi-flame-left, 0px) !important;
         width: var(--kuromi-flame-width, 100vw) !important;
@@ -4862,19 +5427,23 @@
 
       body[data-kuromi-outer-flame="1"] #agy-kuromi-outer-flame-canvas,
       body[data-kuromi-outer-flame="1"] #agy-kuromi-outer-particle-canvas,
-      body[data-kuromi-outer-flame="1"] #agy-kuromi-voice-glow-canvas {
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-voice-glow-canvas,
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-frosted-rays-canvas {
         opacity: 1 !important;
       }
 
       body.theme-dark #agy-kuromi-outer-flame-canvas,
       body.dark #agy-kuromi-outer-flame-canvas,
       body.theme-dark #agy-kuromi-voice-glow-canvas,
-      body.dark #agy-kuromi-voice-glow-canvas {
+      body.dark #agy-kuromi-voice-glow-canvas,
+      body.theme-dark #agy-kuromi-frosted-rays-canvas,
+      body.dark #agy-kuromi-frosted-rays-canvas {
         mix-blend-mode: screen !important;
       }
 
       body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-outer-flame-canvas,
-      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-voice-glow-canvas {
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-voice-glow-canvas,
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-frosted-rays-canvas {
         mix-blend-mode: normal !important;
       }
 
@@ -5029,7 +5598,17 @@
         opacity: min(1, calc(0.46 * var(--kuromi-effect-intensity, 1)));
       }
 
-      /* 11.1 深色主题库洛米火焰：暗紫曜石 + 电光紫罗兰焰 + 玫粉高光火芯 */
+      /* 11.1 库洛米运行态输入框边界光晕（补齐浅色主题 + 深色主题） */
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        z-index: 13 !important;
+        border-color: rgba(147, 51, 234, 0.56) !important;
+        box-shadow:
+          inset 0 -16px 26px -10px rgba(168, 85, 247, 0.24),
+          0 8px 24px -8px rgba(147, 51, 234, 0.28),
+          0 0 0 1px rgba(236, 72, 153, 0.22) !important;
+      }
+
       body.theme-dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
       body.dark [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
       body.theme-dark [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
@@ -5133,6 +5712,72 @@
       }
       body[data-kuromi-outer-effect="voice-glow"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
         opacity: 0 !important;
+        animation: none !important;
+      }
+
+      /* 磨砂光束动效启用时，输入框转为深空磨砂琉璃微光描边，与扇形钴蓝暖银光束统一 */
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="frosted-rays"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(140, 196, 255, 0.22) !important;
+        backdrop-filter: blur(20px) saturate(1.25) !important;
+        -webkit-backdrop-filter: blur(20px) saturate(1.25) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(196, 226, 255, 0.14),
+          inset 0 -1px 0 rgba(59, 130, 246, 0.22),
+          0 12px 32px -8px rgba(2, 6, 18, 0.78),
+          0 2px 18px -4px rgba(37, 99, 235, 0.24) !important;
+      }
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(165, 195, 255, 0.24) !important;
+        backdrop-filter: blur(20px) saturate(1.30) !important;
+        -webkit-backdrop-filter: blur(20px) saturate(1.30) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(214, 224, 255, 0.18),
+          inset 0 -1px 0 rgba(125, 211, 252, 0.24),
+          0 12px 32px -8px rgba(3, 6, 20, 0.80),
+          0 2px 20px -4px rgba(99, 102, 241, 0.26) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(59, 130, 246, 0.22) !important;
+        backdrop-filter: blur(16px) saturate(1.18) !important;
+        -webkit-backdrop-filter: blur(16px) saturate(1.18) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.90),
+          0 10px 26px -10px rgba(37, 99, 235, 0.16) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(99, 102, 241, 0.24) !important;
+        backdrop-filter: blur(16px) saturate(1.22) !important;
+        -webkit-backdrop-filter: blur(16px) saturate(1.22) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.92),
+          0 10px 28px -10px rgba(99, 102, 241, 0.18) !important;
+      }
+      body[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+        opacity: 0 !important;
+        background-image: none !important;
         animation: none !important;
       }
       ${buildComposerSnowStyles()}
@@ -5403,6 +6048,8 @@
         border-bottom: 1px solid rgba(245, 240, 230, 0.07) !important;
       }
       [data-testid="window-controls-reserve"],
+      [data-testid="legacy-window-controls-reserve"],
+      [data-testid="right-cluster-fade"],
       .agy-inset-shell > .absolute.right-0:has([data-testid="window-controls-reserve"]),
       .agy-inset-shell > .absolute.right-0:has([data-testid="window-controls-reserve"]) > :not(button):not([role="button"]),
       .agy-inset-shell > .absolute.right-0:has([data-testid="toggle-aux-sidebar"]) > :not(button):not([role="button"]),
@@ -5538,7 +6185,7 @@
       [role="navigation"] .pl-5:has(.agy-sidebar-row) ~ .pl-5:has(> button) {
         padding-left: 0 !important;
       }
-      [role="navigation"] .pl-5:has(.agy-sidebar-row) .agy-sidebar-row,
+      [role="navigation"] .pl-5:has(.agy-sidebar-row) .agy-sidebar-row:not([data-pill-rail="true"]),
       [role="navigation"] .pl-5:has(.agy-sidebar-row) ~ .pl-5 > button {
         padding-left: 28px !important;
       }
@@ -5860,6 +6507,8 @@
       body.theme-light:not(.dark):not(.theme-dark) [role="menu"],
       body.theme-light:not(.dark):not(.theme-dark) [role="listbox"],
       body.theme-light:not(.dark):not(.theme-dark) [role="dialog"]:not([data-has-browser-hole="true"]),
+      body.theme-light:not(.dark):not(.theme-dark) [data-base-ui-portal] .agy-overlay,
+      body.theme-light:not(.dark):not(.theme-dark) [data-select-popup],
       body.theme-light:not(.dark):not(.theme-dark) [data-radix-popper-content-wrapper] > div {
         background-color: #f6efe3 !important;
         border-radius: 8px !important;
@@ -5886,6 +6535,10 @@
       body.dark [role="listbox"],
       body.theme-dark [role="dialog"]:not([data-has-browser-hole="true"]),
       body.dark [role="dialog"]:not([data-has-browser-hole="true"]),
+      body.theme-dark [data-base-ui-portal] .agy-overlay,
+      body.dark [data-base-ui-portal] .agy-overlay,
+      body.theme-dark [data-select-popup],
+      body.dark [data-select-popup],
       body.theme-dark [data-radix-popper-content-wrapper] > div,
       body.dark [data-radix-popper-content-wrapper] > div {
         background-color: #1b1a18 !important;
@@ -5935,7 +6588,9 @@
         border-right: 1px solid rgba(245, 240, 230, 0.08) !important;
       }
       body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [aria-selected="true"],
-      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [data-active="true"] {
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [data-active="true"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] [aria-current="page"],
+      body.theme-light:not(.dark):not(.theme-dark) [data-kuromi-settings-nav="1"] .bg-sidebar-secondary {
         background: #f6efe3 !important;
         color: #201a14 !important;
         box-shadow: inset 2px 0 0 0 #b8502b, inset 0 0 0 1px rgba(54, 38, 22, 0.10) !important;
@@ -5943,7 +6598,11 @@
       body.theme-dark [data-kuromi-settings-nav="1"] [aria-selected="true"],
       body.dark [data-kuromi-settings-nav="1"] [aria-selected="true"],
       body.theme-dark [data-kuromi-settings-nav="1"] [data-active="true"],
-      body.dark [data-kuromi-settings-nav="1"] [data-active="true"] {
+      body.dark [data-kuromi-settings-nav="1"] [data-active="true"],
+      body.theme-dark [data-kuromi-settings-nav="1"] [aria-current="page"],
+      body.dark [data-kuromi-settings-nav="1"] [aria-current="page"],
+      body.theme-dark [data-kuromi-settings-nav="1"] .bg-sidebar-secondary,
+      body.dark [data-kuromi-settings-nav="1"] .bg-sidebar-secondary {
         background: #1e1d1b !important;
         color: #f2efe9 !important;
         box-shadow: inset 2px 0 0 0 #d97757, inset 0 0 0 1px rgba(245, 240, 230, 0.08) !important;
@@ -6039,7 +6698,8 @@
 
       #agy-kuromi-outer-flame-canvas,
       #agy-kuromi-outer-particle-canvas,
-      #agy-kuromi-voice-glow-canvas {
+      #agy-kuromi-voice-glow-canvas,
+      #agy-kuromi-frosted-rays-canvas {
         position: fixed !important;
         left: var(--kuromi-flame-left, 0px) !important;
         width: var(--kuromi-flame-width, 100vw) !important;
@@ -6054,17 +6714,21 @@
       }
       body[data-kuromi-outer-flame="1"] #agy-kuromi-outer-flame-canvas,
       body[data-kuromi-outer-flame="1"] #agy-kuromi-outer-particle-canvas,
-      body[data-kuromi-outer-flame="1"] #agy-kuromi-voice-glow-canvas {
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-voice-glow-canvas,
+      body[data-kuromi-outer-flame="1"] #agy-kuromi-frosted-rays-canvas {
         opacity: 1 !important;
       }
       body.theme-dark #agy-kuromi-outer-flame-canvas,
       body.dark #agy-kuromi-outer-flame-canvas,
       body.theme-dark #agy-kuromi-voice-glow-canvas,
-      body.dark #agy-kuromi-voice-glow-canvas {
+      body.dark #agy-kuromi-voice-glow-canvas,
+      body.theme-dark #agy-kuromi-frosted-rays-canvas,
+      body.dark #agy-kuromi-frosted-rays-canvas {
         mix-blend-mode: screen !important;
       }
       body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-outer-flame-canvas,
-      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-voice-glow-canvas {
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-voice-glow-canvas,
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-frosted-rays-canvas {
         mix-blend-mode: normal !important;
       }
 
@@ -6287,6 +6951,70 @@
         opacity: 0 !important;
         animation: none !important;
       }
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="frosted-rays"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(140, 196, 255, 0.22) !important;
+        backdrop-filter: blur(20px) saturate(1.25) !important;
+        -webkit-backdrop-filter: blur(20px) saturate(1.25) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(196, 226, 255, 0.14),
+          inset 0 -1px 0 rgba(59, 130, 246, 0.22),
+          0 12px 32px -8px rgba(2, 6, 18, 0.78),
+          0 2px 18px -4px rgba(37, 99, 235, 0.24) !important;
+      }
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(165, 195, 255, 0.24) !important;
+        backdrop-filter: blur(20px) saturate(1.30) !important;
+        -webkit-backdrop-filter: blur(20px) saturate(1.30) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(214, 224, 255, 0.18),
+          inset 0 -1px 0 rgba(125, 211, 252, 0.24),
+          0 12px 32px -8px rgba(3, 6, 20, 0.80),
+          0 2px 20px -4px rgba(99, 102, 241, 0.26) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(59, 130, 246, 0.22) !important;
+        backdrop-filter: blur(16px) saturate(1.18) !important;
+        -webkit-backdrop-filter: blur(16px) saturate(1.18) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.90),
+          0 10px 26px -10px rgba(37, 99, 235, 0.16) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
+        border-color: rgba(99, 102, 241, 0.24) !important;
+        backdrop-filter: blur(16px) saturate(1.22) !important;
+        -webkit-backdrop-filter: blur(16px) saturate(1.22) !important;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.92),
+          0 10px 28px -10px rgba(99, 102, 241, 0.18) !important;
+      }
+      body[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
+      body[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+        opacity: 0 !important;
+        background-image: none !important;
+        animation: none !important;
+      }
       ${buildComposerSnowStyles()}
     `;
   }
@@ -6373,6 +7101,7 @@
   }
 
   window.__AGY_CODEX_THEME_CLEANUP__ = (isReload = false) => {
+    document.removeEventListener?.('DOMContentLoaded', start);
     window.removeEventListener?.('resize', scheduleKuromiResizeSync);
     window.removeEventListener?.('blur', onWindowBlur);
     window.removeEventListener?.('focus', onWindowFocus);
@@ -6426,11 +7155,19 @@
     outerEmbers = [];
     outerEmbersTheme = null;
     outerVoice2dCtx = null;
+    outerFrosted2dCtx = null;
+    try {
+      outerFlameGl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+    } catch {}
     try {
       outerVoiceGl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
     } catch {}
+    try {
+      outerFrostedGl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+    } catch {}
     resetOuterFlameGlHandles();
     resetOuterVoiceGlHandles();
+    resetOuterFrostedGlHandles();
     try {
       outerFlameCanvas?.remove?.();
     } catch {}
@@ -6446,6 +7183,11 @@
     } catch {}
     outerVoiceCanvas = null;
     document.getElementById(OUTER_VOICE_CANVAS_ID)?.remove?.();
+    try {
+      outerFrostedCanvas?.remove?.();
+    } catch {}
+    outerFrostedCanvas = null;
+    document.getElementById(OUTER_FROSTED_CANVAS_ID)?.remove?.();
     try {
       composerSnowCanvas?.remove?.();
     } catch {}
@@ -6493,7 +7235,9 @@
     document.body?.removeAttribute('data-kuromi-theme-preset');
     syncInactivePauseStyle(false);
     document.body?.removeAttribute('data-kuromi-window-inactive');
-    document.body?.removeAttribute('data-kuromi-chat-live');
+    if (!isReload) {
+      document.body?.removeAttribute('data-kuromi-chat-live');
+    }
     document.body?.removeAttribute('data-kuromi-outer-flame');
     document.body?.removeAttribute('data-kuromi-outer-effect');
     document.body?.removeAttribute('data-kuromi-composer-snow');

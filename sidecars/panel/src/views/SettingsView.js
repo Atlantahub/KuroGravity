@@ -53,7 +53,10 @@ export const SettingsView = defineComponent({
     const generalTab = SettingsGeneralTab({ onLayoutChange: refreshScroll });
     const structureTab = SettingsStructureTab({ onLayoutChange: refreshScroll });
     const accountTab = AccountManagerSection({ onLayoutChange: refreshScroll });
-    const otherTab = SettingsOtherTab({ onLayoutChange: refreshScroll });
+    const otherTab = SettingsOtherTab({
+      onLayoutChange: refreshScroll,
+      sections: ['model', 'experimental', 'baseline', 'maint', 'migration'],
+    });
 
     let showingAccount = false;
     let preloadedAccountOnce = false;

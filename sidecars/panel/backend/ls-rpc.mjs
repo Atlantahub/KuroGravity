@@ -206,13 +206,18 @@ export function getContextModelCatalog(endpoint = null) {
 }
 
 async function postLsRpcOnce(baseUrl, csrfToken, method, body, timeoutMs) {
-  return fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/${method}`, {
+  const urlStr = `${baseUrl}/exa.language_server_pb.LanguageServerService/${method}`;
+  const bodyText = JSON.stringify(body);
+  if (urlStr.startsWith('https://') && isStrictLoopbackUrl(urlStr)) {
+    return postLoopbackHttpsJson(urlStr, csrfToken || '', bodyText, timeoutMs);
+  }
+  return fetch(urlStr, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'x-codeium-csrf-token': csrfToken || '',
     },
-    body: JSON.stringify(body),
+    body: bodyText,
     signal: AbortSignal.timeout(timeoutMs),
   });
 }
@@ -443,7 +448,7 @@ export async function getOfficialQuotaSummary(forceRefresh = false, accountName 
   }
 
   // Fallback for local active host: query official `agy usage --json` when LS RPC is unavailable.
-  if (!endpoint?.isRemote) {
+  if (!endpoint?.isRemote && lsRuntimeEndpoint.addr !== 'test.invalid') {
     try {
       const cliRes = await queryActiveQuotaSummaryViaAgyCli({ expectedEmail: accountName });
       if (generation !== qCache.accountGeneration) return {};

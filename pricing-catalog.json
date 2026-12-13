@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "2026.12.09.2",
-  "updatedAt": "2026-12-09T14:15:00+09:00",
-  "latestPluginVersion": "1.5.5",
-  "releaseUrl": "https://github.com/yuhuan-dev/antigravity-usage-monitor/releases/latest",
-  "downloadUrl": "https://github.com/yuhuan-dev/antigravity-usage-monitor/releases/latest/download/usage-monitor.zip",
-  "archiveFallbackUrl": "https://codeload.github.com/yuhuan-dev/antigravity-usage-monitor/zip/refs/heads/main",
+  "catalogVersion": "2026.12.14.1",
+  "updatedAt": "2026-12-14T05:40:00+08:00",
+  "latestPluginVersion": "2.0.0",
+  "releaseUrl": "https://github.com/Atlantahub/KuroGravity/releases/latest",
+  "downloadUrl": "",
+  "archiveFallbackUrl": "https://codeload.github.com/Atlantahub/KuroGravity/zip/refs/heads/main",
   "pricing": {
     "gemini-pro-orchestrator": { "input": 2.00, "cache": 0.10, "output": 10.0, "short": "orch-carbon", "family": "Gemini", "phases": [{ "until": "2026-12-01T00:00:00Z", "input": 2.00, "cache": 0.10, "output": 10.0 }, { "from": "2026-12-01T00:00:00Z", "input": 4.00, "cache": 0.20, "output": 20.0 }] },
     "orchestrator-carbon": { "input": 2.00, "cache": 0.10, "output": 10.0, "short": "orch-carbon", "family": "Gemini", "phases": [{ "until": "2026-12-01T00:00:00Z", "input": 2.00, "cache": 0.10, "output": 10.0 }, { "from": "2026-12-01T00:00:00Z", "input": 4.00, "cache": 0.20, "output": 20.0 }] },

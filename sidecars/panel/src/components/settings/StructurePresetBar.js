@@ -101,6 +101,8 @@ export const StructurePresetBar = defineComponent({
           e.preventDefault?.();
           commitSavePreset();
         } else if (e?.key === 'Escape') {
+          e.preventDefault?.();
+          e.stopPropagation?.();
           saveFormOpen = false;
           syncSaveForm();
         }

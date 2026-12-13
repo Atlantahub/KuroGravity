@@ -95,7 +95,7 @@ async function resolveHttpProxy() {
   return cachedProxyUrl;
 }
 
-async function proxyAwareFetch(urlStr, options = {}) {
+async function proxyAwareFetch(urlStr, options = {}, _redirectDepth = 0) {
   const proxy = await resolveHttpProxy();
   if (!proxy) return fetch(urlStr, options);
 
@@ -118,16 +118,41 @@ async function proxyAwareFetch(urlStr, options = {}) {
     if (bodyBuf) headers['Content-Length'] = String(bodyBuf.length);
   }
 
-  return new Promise((resolve, reject) => {
+  const extSignal = options.signal || null;
+  const response = await new Promise((resolve, reject) => {
+    if (extSignal?.aborted) {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      return reject(err);
+    }
     let settled = false;
+    let activeSocket = null;
+    let activeReq = null;
+    const destroyActive = () => {
+      try { activeReq?.destroy(); } catch {}
+      try { activeSocket?.destroy(); } catch {}
+      try { connectReq?.destroy(); } catch {}
+    };
+    const onAbort = () => {
+      destroyActive();
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      done(reject, err);
+    };
     const done = (fn, val) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (extSignal) {
+        try { extSignal.removeEventListener('abort', onAbort); } catch {}
+      }
       fn(val);
     };
+    if (extSignal) {
+      extSignal.addEventListener('abort', onAbort, { once: true });
+    }
     const timer = setTimeout(() => {
-      try { connectReq.destroy(); } catch {}
+      destroyActive();
       done(reject, new Error('timeout'));
     }, 6500);
 
@@ -141,8 +166,13 @@ async function proxyAwareFetch(urlStr, options = {}) {
     });
 
     connectReq.on('connect', (res, socket) => {
+      activeSocket = socket;
+      if (settled) {
+        try { socket.destroy(); } catch {}
+        return;
+      }
       if (res.statusCode !== 200) {
-        socket.destroy();
+        try { socket.destroy(); } catch {}
         return done(reject, new Error(`proxyConnect_${res.statusCode}`));
       }
       const req = https.request(
@@ -163,7 +193,7 @@ async function proxyAwareFetch(urlStr, options = {}) {
             const text = rawBuf.toString('utf8');
             const status = Number(resp.statusCode || 0);
             const rawHeaders = resp.headers || {};
-            const headers = {
+            const respHeaders = {
               ...rawHeaders,
               get(name) {
                 const k = String(name || '').toLowerCase();
@@ -174,23 +204,50 @@ async function proxyAwareFetch(urlStr, options = {}) {
             done(resolve, {
               ok: status >= 200 && status < 300,
               status,
-              headers,
+              headers: respHeaders,
               arrayBuffer: async () =>
                 rawBuf.buffer.slice(rawBuf.byteOffset, rawBuf.byteOffset + rawBuf.byteLength),
               text: async () => text,
               json: async () => JSON.parse(text),
             });
           });
-          resp.on('error', (err) => done(reject, err));
+          resp.on('error', (err) => {
+            destroyActive();
+            done(reject, err);
+          });
         }
       );
-      req.on('error', (err) => done(reject, err));
+      activeReq = req;
+      req.on('error', (err) => {
+        destroyActive();
+        done(reject, err);
+      });
       if (bodyBuf) req.write(bodyBuf);
       req.end();
     });
-    connectReq.on('error', (err) => done(reject, err));
+    connectReq.on('error', (err) => {
+      destroyActive();
+      done(reject, err);
+    });
     connectReq.end();
   });
+
+  if (
+    options.redirect !== 'manual' &&
+    _redirectDepth < 3 &&
+    [301, 302, 303, 307, 308].includes(response.status)
+  ) {
+    const loc = response.headers?.get?.('location');
+    if (loc) {
+      const nextUrl = new URL(loc, urlStr);
+      if (nextUrl.protocol === 'https:') {
+        const nextMethod = response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST') ? 'GET' : method;
+        const nextOpts = nextMethod === 'GET' ? { ...options, method: 'GET', body: undefined } : options;
+        return proxyAwareFetch(nextUrl.toString(), nextOpts, _redirectDepth + 1);
+      }
+    }
+  }
+  return response;
 }
 
 const RDATA_ID_SUFFIX = Buffer.from('.apps.googleusercontent.com', 'ascii');
@@ -420,17 +477,17 @@ function inferNearbyGoStringLen(textBuf, leaPos, minLen = 20, maxLen = 64) {
 
 function findEnclosingIdRegion(idRegions, rdataOffset) {
   let lo = 0;
-  let hi = idRegions.length - 1;
-  while (lo <= hi) {
+  let hi = idRegions.length;
+  while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    const region = idRegions[mid];
-    if (rdataOffset < region.minStart) {
-      hi = mid - 1;
-    } else if (rdataOffset >= region.suffixStart) {
+    if (idRegions[mid].suffixStart <= rdataOffset) {
       lo = mid + 1;
     } else {
-      return region;
+      hi = mid;
     }
+  }
+  if (lo < idRegions.length && rdataOffset >= idRegions[lo].minStart) {
+    return idRegions[lo];
   }
   return null;
 }
@@ -441,7 +498,6 @@ async function scanGoOAuthClientsByXref(textBuf, textRva, rodata, readRdataChunk
   const idRegions = [];
   const secretByRva = new Map();
   const seenSuffixOffsets = new Set();
-  const seenSecretOffsets = new Set();
 
   for (let pos = 0; pos < rodata.size; pos += RDATA_SCAN_CHUNK_BYTES) {
     const winStart = Math.max(0, pos - RDATA_SCAN_OVERLAP_BYTES);
@@ -470,8 +526,6 @@ async function scanGoOAuthClientsByXref(textBuf, textRva, rodata, readRdataChunk
       hit = chunk.indexOf(RDATA_SECRET_PREFIX, hit + 1)
     ) {
       const secStart = winStart + hit;
-      if (seenSecretOffsets.has(secStart)) continue;
-      seenSecretOffsets.add(secStart);
       let scanEnd = hit + RDATA_SECRET_PREFIX.length;
       const limit = Math.min(chunk.length, hit + 96);
       while (scanEnd < limit && isAsciiOAuthChar(chunk[scanEnd])) {
@@ -479,7 +533,11 @@ async function scanGoOAuthClientsByXref(textBuf, textRva, rodata, readRdataChunk
       }
       const rawMax = chunk.toString('ascii', hit, scanEnd);
       if (rawMax.length >= 20) {
-        secretByRva.set(rodata.rva + secStart, { offset: secStart, rawMax });
+        const rva = rodata.rva + secStart;
+        const prev = secretByRva.get(rva);
+        if (!prev || rawMax.length > prev.rawMax.length) {
+          secretByRva.set(rva, { offset: secStart, rawMax });
+        }
       }
     }
   }
@@ -1553,7 +1611,12 @@ function renderCallbackHtml({ ok, email = '', error = '' }) {
 </html>`;
 }
 
-async function completeSessionWithCode(session, code, overrideRedirectUri = '') {
+async function completeSessionWithCode(
+  session,
+  code,
+  overrideRedirectUri = '',
+  { deferServerClose = false } = {}
+) {
   if (session.status === 'success' && session.result) {
     return session.result;
   }
@@ -1577,13 +1640,17 @@ async function completeSessionWithCode(session, code, overrideRedirectUri = '') 
       session.email = verified.email;
       session.error = '';
       session.result = savedResult || { email: verified.email };
-      closeSessionServers(session);
+      if (!deferServerClose) {
+        closeSessionServers(session);
+      }
       return session.result;
     } catch (err) {
       const errCode = err?.message || 'oauthUnavailable';
       session.status = 'error';
       session.error = errCode;
-      closeSessionServers(session);
+      if (!deferServerClose) {
+        closeSessionServers(session);
+      }
       throw err;
     } finally {
       session.completingPromise = null;
@@ -1671,11 +1738,24 @@ export async function startGoogleOAuthSession({
         res.end(renderCallbackHtml({ ok: false, error: 'oauthStateMismatch' }));
         return;
       }
+      const closeAfterResponse = () => {
+        let closed = false;
+        const doClose = () => {
+          if (closed) return;
+          closed = true;
+          clearTimeout(fallbackTimer);
+          closeSessionServers(session);
+        };
+        const fallbackTimer = setTimeout(doClose, 250);
+        fallbackTimer.unref?.();
+        res.once('finish', () => setTimeout(doClose, 20).unref?.());
+        res.once('close', doClose);
+      };
       if (errParam) {
         session.status = 'error';
         session.error = 'oauthDenied';
-        closeSessionServers(session);
-        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+        closeAfterResponse();
+        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' });
         res.end(renderCallbackHtml({ ok: false, error: 'oauthDenied' }));
         return;
       }
@@ -1685,11 +1765,13 @@ export async function startGoogleOAuthSession({
         return;
       }
       try {
-        const result = await completeSessionWithCode(session, code);
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        const result = await completeSessionWithCode(session, code, '', { deferServerClose: true });
+        closeAfterResponse();
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' });
         res.end(renderCallbackHtml({ ok: true, email: result?.email || session.email }));
       } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+        closeAfterResponse();
+        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' });
         res.end(renderCallbackHtml({ ok: false, error: err?.message || 'oauthUnavailable' }));
       }
     } catch {

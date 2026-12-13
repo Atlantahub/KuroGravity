@@ -19,21 +19,36 @@ function readUtf8(relPath) {
 
 // 1. 核心入口与模块语法预检 (`node --check`)
 const syntaxTargets = [
+  'installer/manage-suite.mjs',
   'modules/i18n/zh-engine.js',
   'modules/theme/kuromi-theme.js',
   'modules/effort/effort-slider.js',
   'sidecars/panel/main.mjs',
   'sidecars/panel/bridge-daemon.mjs',
+  'sidecars/panel/cli-statusline.mjs',
   'sidecars/panel/mcp-entry.mjs',
   'sidecars/panel/app.js',
   'sidecars/panel/backend/plugin-updater.mjs',
+  'sidecars/panel/backend/pricing-catalog.mjs',
   'sidecars/panel/backend/fx-rates.mjs',
   'sidecars/panel/backend/safety-audit.mjs',
   'sidecars/panel/backend/ls-rpc.mjs',
+  'sidecars/panel/backend/ls-discovery.mjs',
+  'sidecars/panel/backend/local-scanner.mjs',
+  'sidecars/panel/backend/usage-aggregator.mjs',
+  'sidecars/panel/backend/telemetry-builder.mjs',
   'sidecars/panel/backend/window-bridge.mjs',
+  'sidecars/panel/backend/sidecar-worker.mjs',
+  'sidecars/panel/backend/standalone-server.mjs',
+  'sidecars/panel/backend/desktop-launcher-config.mjs',
+  'sidecars/panel/backend/transcript-fallback.mjs',
+  'sidecars/panel/backend/cloudcode-proxy.mjs',
+  'sidecars/panel/backend/agarmor-status.mjs',
   'sidecars/panel/backend/agy-cli-quota.mjs',
+  'sidecars/panel/backend/hot-switch-onboarding.mjs',
   'sidecars/panel/backend/account-oauth.mjs',
   'sidecars/panel/backend/account-switch.mjs',
+  'sidecars/panel/backend/auto-switch.mjs',
   'sidecars/panel/backend/api-actions.mjs',
   'sidecars/panel/shared/settings-normalization.mjs',
   'sidecars/panel/backend/settings-schema.mjs',
@@ -458,6 +473,418 @@ for (const rel of syntaxTargets) {
     assert.equal(mergedPools.tierId, 'g1-pro-tier');
   } finally {
     fs.rmSync(tmpInstallDir, { recursive: true, force: true });
+  }
+}
+
+// 8. Antigravity 2.39.0 兼容、安全边界与核心缺陷回归校验
+{
+  const {
+    buildIsolatedAgyEnv,
+    discoverAgyCliBinary,
+  } = await import('../backend/agy-cli-quota.mjs');
+  const { inspectWindowsLnkBuffer } = await import('../backend/desktop-launcher-config.mjs');
+  const { synthesizeTranscriptModelStep } = await import('../backend/transcript-fallback.mjs');
+  const { normalizeMetricStageRules } = await import('../shared/settings-normalization.mjs');
+  const { getCloudStatus } = await import('../backend/pricing-catalog.mjs');
+
+  // 8.1 agy-cli 二进制白名单校验（拒绝 cmd.exe / calc.exe 等非 agy 可执行文件）
+  {
+    const fakeFiles = new Set(['C:\\Windows\\System32\\cmd.exe', 'D:\\Tools\\calc.exe']);
+    const existsFn = (p) => fakeFiles.has(p);
+    const statFn = (p) => ({ isFile: () => fakeFiles.has(p) });
+    assert.equal(
+      discoverAgyCliBinary({
+        configuredPath: 'C:\\Windows\\System32\\cmd.exe',
+        env: { PATH: '' },
+        platform: 'win32',
+        existsFn,
+        statFn,
+      }),
+      '',
+      'discoverAgyCliBinary 必须拒绝非 agy/antigravity-cli 可执行文件'
+    );
+    assert.equal(
+      discoverAgyCliBinary({
+        configuredPath: 'D:\\Tools\\calc.exe',
+        env: { PATH: '' },
+        platform: 'win32',
+        existsFn,
+        statFn,
+      }),
+      ''
+    );
+  }
+
+  // 8.2 Windows 环境变量大小写无关清理（杜绝 userprofile / agy_adc_auth 残留）
+  {
+    const envCase = buildIsolatedAgyEnv('C:\\temp\\sandbox-case', {
+      userprofile: 'C:\\Users\\RealUser',
+      home: 'C:\\Users\\RealUser',
+      agy_adc_auth: '1',
+      gemini_api_key: 'secret-leak',
+      cloud_code_url: 'https://bad.example.com',
+      Path: 'C:\\Windows\\System32',
+    });
+    assert.equal(envCase.userprofile, undefined);
+    assert.equal(envCase.home, undefined);
+    assert.equal(envCase.agy_adc_auth, undefined);
+    assert.equal(envCase.gemini_api_key, undefined);
+    assert.equal(envCase.cloud_code_url, undefined);
+    assert.equal(envCase.USERPROFILE, 'C:\\temp\\sandbox-case');
+    assert.equal(envCase.HOME, 'C:\\temp\\sandbox-case');
+  }
+
+  // 8.3 normalizeMetricStageRules 单调阈值不变量（禁止 info < warn / danger < warn）
+  {
+    const rules = normalizeMetricStageRules({
+      speed: { warn: 40 },
+      cache: { warn: 70 },
+      ttft: { warn: 50 },
+    });
+    assert.ok(rules.speed.warn < rules.speed.info && rules.speed.info < rules.speed.good);
+    assert.ok(rules.cache.warn < rules.cache.info && rules.cache.info < rules.cache.good);
+    assert.ok(rules.ttft.warn < rules.ttft.danger);
+  }
+
+  // 8.4 Windows .lnk 奇数偏移 UTF-16LE 字节扫描回归
+  {
+    const oddBuf = Buffer.alloc(256, 0);
+    const targetU16 = Buffer.from('\\Antigravity.exe --remote-debugging-port=0', 'utf16le');
+    targetU16.copy(oddBuf, 33);
+    assert.deepEqual(inspectWindowsLnkBuffer(oddBuf), { matched: true, hasDebugPort: true });
+    const ideOddBuf = Buffer.alloc(256, 0);
+    Buffer.from('\\Antigravity IDE.exe --remote-debugging-port=0', 'utf16le').copy(ideOddBuf, 33);
+    assert.deepEqual(inspectWindowsLnkBuffer(ideOddBuf), { matched: false, hasDebugPort: false });
+  }
+
+  // 8.5 transcript-fallback 非终态步骤状态保留
+  {
+    assert.equal(
+      synthesizeTranscriptModelStep({ type: 'MODEL', status: 'RUNNING' }).status,
+      'CORTEX_STEP_STATUS_RUNNING'
+    );
+    assert.equal(
+      synthesizeTranscriptModelStep({ type: 'MODEL', status: 'WAITING' }).status,
+      'CORTEX_STEP_STATUS_WAITING'
+    );
+    assert.equal(
+      synthesizeTranscriptModelStep({ type: 'MODEL', status: 'PENDING' }).status,
+      'CORTEX_STEP_STATUS_PENDING'
+    );
+  }
+
+  // 8.6 宿主 2.39.0 兼容与前端/后端静态不变量
+  {
+    const zhSrc = readUtf8('modules/i18n/zh-engine.js');
+    assert.ok(
+      zhSrc.includes('[data-lexical-editor="true"]') &&
+        zhSrc.includes('[data-base-ui-portal]') &&
+        !zhSrc.includes('getThemePalette('),
+      'zh-engine 必须保护 Lexical 编辑器、支持 Base UI 弹层且无 getThemePalette 未定义调用'
+    );
+    assert.ok(
+      !/relCompactMatch\s*=\s*s\.match\(\/[^/]+\/i\)/.test(zhSrc),
+      'zh-engine relCompactMatch 不应开启 /i 标志以免将 1M 误译为 1分钟前'
+    );
+
+    const effortSrc = readUtf8('modules/effort/effort-slider.js');
+    assert.ok(
+      effortSrc.includes('data-model-base') &&
+        effortSrc.includes('data-model-label') &&
+        effortSrc.includes('highlighted]:hidden') &&
+        effortSrc.includes('[data-base-ui-portal]'),
+      'effort-slider 必须适配 2.39.0 模型行属性与 Base UI 弹层'
+    );
+
+    const { normalizeRunningEffect } = await import('../backend/suite-manager.mjs');
+    assert.equal(normalizeRunningEffect('frosted-rays'), 'frosted-rays');
+    assert.equal(normalizeRunningEffect('frosted-rays-v2'), 'frosted-rays-v2');
+
+    const themeSrc = readUtf8('modules/theme/kuromi-theme.js');
+    assert.ok(
+      themeSrc.includes('[data-testid="right-cluster-fade"]') &&
+        themeSrc.includes('[data-testid="legacy-window-controls-reserve"]') &&
+        themeSrc.includes('customWindowControls') &&
+        themeSrc.includes('[data-testid="settings-sidebar"]') &&
+        themeSrc.includes('agy-kuromi-frosted-rays-canvas') &&
+        themeSrc.includes('initOuterFrostedWebGL') &&
+        themeSrc.includes('frosted-rays-v2'),
+      'kuromi-theme 必须适配 2.39.0 标题栏与设置侧栏选择器并包含磨砂光束 V1/V2 WebGL 着色器'
+    );
+
+    const oauthSrc = readUtf8('sidecars/panel/backend/account-oauth.mjs');
+    assert.ok(
+      oauthSrc.includes('deferServerClose') && oauthSrc.includes("res.once('finish'"),
+      'account-oauth 必须在回调 HTML 响应写完后再关闭本地服务器'
+    );
+
+    const standaloneSrc = readUtf8('sidecars/panel/backend/standalone-server.mjs');
+    assert.ok(
+      standaloneSrc.includes("pathname === '/api/agy-cli/detect'") &&
+        standaloneSrc.includes("Object.prototype.hasOwnProperty.call(data, 'agyCliPath')"),
+      'standalone-server 必须阻断远端 agyCliPath 探测与篡改'
+    );
+
+    const overlaySrc = readUtf8('sidecars/panel/src/components/layout/WindowOverlayShell.js');
+    const styleBlockMatch = overlaySrc.match(/sidebarAccountStyleEl\.textContent\s*=\s*`([\s\S]*?)`;/);
+    assert.ok(styleBlockMatch, 'WindowOverlayShell 内联样式块应存在');
+    const openBraces = (styleBlockMatch[1].match(/\{/g) || []).length;
+    const closeBraces = (styleBlockMatch[1].match(/\}/g) || []).length;
+    assert.equal(openBraces, closeBraces, 'WindowOverlayShell 内联 CSS 花括号必须成对平衡');
+
+    const storeSrc = readUtf8('sidecars/panel/src/store/telemetryStore.js');
+    for (const sym of [
+      'normalizeAgyCliPath',
+      'normalizeAutoSwitchEnabled',
+      'normalizeAutoSwitchThresholdPct',
+      'normalizeAutoSwitchPromptText',
+      'normalizeAutoSwitchStrategy',
+      'normalizeAutoSwitchTierPolicy',
+      'normalizeAutoSwitchAccountPriorities',
+    ]) {
+      assert.ok(storeSrc.includes(sym), `telemetryStore.js 缺少必需归一化符号: ${sym}`);
+    }
+
+    const appearanceSrc = readUtf8('sidecars/panel/src/core/appearance.js');
+    assert.ok(
+      appearanceSrc.includes("subagent: '--ctx-subagent-msg'"),
+      'appearance.js subagent 通道必须映射至 --ctx-subagent-msg'
+    );
+
+    const promptCacheCfgSrc = readUtf8('sidecars/panel/src/components/settings/PromptCacheAlertConfig.js');
+    assert.ok(
+      !promptCacheCfgSrc.includes("icon: 'sparkles'"),
+      'PromptCacheAlertConfig 不应引用未注册的 sparkles 图标'
+    );
+
+    const claudeCss = readUtf8('sidecars/panel/src/styles/claude-preset.css');
+    const kuromiCss = readUtf8('sidecars/panel/src/styles/kuromi-theme.css');
+    assert.ok(claudeCss.includes('.wm-account-quota-fill:not(.is-warn):not(.is-danger)'));
+    assert.ok(kuromiCss.includes('.wm-account-quota-fill:not(.is-warn):not(.is-danger)'));
+    assert.ok(!claudeCss.includes('.acc-add-card'));
+
+    const builtCss = readUtf8('sidecars/panel/styles.css');
+    let cssOpen = 0;
+    let cssClose = 0;
+    let cssStr = '';
+    for (let i = 0; i < builtCss.length; i += 1) {
+      const ch = builtCss[i];
+      if (cssStr) {
+        if (ch === '\\') {
+          i += 1;
+          continue;
+        }
+        if (ch === cssStr) cssStr = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        cssStr = ch;
+        continue;
+      }
+      if (ch === '{') cssOpen += 1;
+      else if (ch === '}') cssClose += 1;
+    }
+    assert.equal(cssOpen, cssClose, `styles.css 花括号不平衡: open=${cssOpen}, close=${cssClose}`);
+
+    const cloudStatus = getCloudStatus();
+    assert.equal(
+      String(cloudStatus.downloadUrl || '').includes('yuhuan-dev'),
+      false,
+      'KuroGravity cloudStatus.downloadUrl 不应指向上游 yuhuan-dev 下载包'
+    );
+
+    const {
+      probeAgarmorDivertOnce,
+      resolveAgarmorDivertPort,
+      setAgarmorProxyEnabled,
+    } = await import('../backend/agarmor-status.mjs');
+    assert.equal(
+      resolveAgarmorDivertPort({
+        env: { AGARMOR_DIVERT_PORT: '50188' },
+        existsFn: () => false,
+      }),
+      50188
+    );
+    const mockOnline = await probeAgarmorDivertOnce({
+      port: 50100,
+      httpGetFn: async (_p, reqPath) =>
+        reqPath === '/__agarmor_health'
+          ? {
+              ok: true,
+              status: 200,
+              latencyMs: 1,
+              error: null,
+              bodyText: JSON.stringify({
+                ok: true,
+                mode: 'inject',
+                egress: 'http://127.0.0.1:7897',
+                frame: 'home',
+                probeGate: true,
+                uptimeSec: 120,
+                requests: 15,
+                shaped: 9,
+                sysCacheHits: 7,
+              }),
+            }
+          : { ok: false, status: 404, latencyMs: 1, error: null, bodyText: '' },
+    });
+    assert.equal(mockOnline.alive, true);
+    assert.equal(mockOnline.mode, 'inject');
+    assert.equal(mockOnline.requests, 15);
+    assert.equal(mockOnline.shaped, 9);
+
+    const mockOffline = await probeAgarmorDivertOnce({
+      port: 50100,
+      httpGetFn: async () => ({
+        ok: false,
+        status: 0,
+        latencyMs: null,
+        error: 'ECONNREFUSED',
+        bodyText: '',
+      }),
+    });
+    assert.equal(mockOffline.alive, false);
+    assert.equal(mockOffline.error, 'ECONNREFUSED');
+
+    let mockArmorEnabled = true;
+    const toggleToUnload = await setAgarmorProxyEnabled({
+      enabled: false,
+      port: 50100,
+      httpPostFn: async (_p, reqPath, payload) => {
+        assert.equal(reqPath, '/__agarmor_toggle');
+        mockArmorEnabled = Boolean(payload?.enabled);
+        return {
+          ok: true,
+          status: 200,
+          latencyMs: 1,
+          error: null,
+          bodyText: JSON.stringify({
+            ok: true,
+            enabled: mockArmorEnabled,
+            mode: mockArmorEnabled ? 'inject' : 'passthrough',
+            configuredMode: 'inject',
+          }),
+        };
+      },
+      httpGetFn: async () => ({
+        ok: true,
+        status: 200,
+        latencyMs: 1,
+        error: null,
+        bodyText: JSON.stringify({
+          ok: true,
+          enabled: mockArmorEnabled,
+          mode: mockArmorEnabled ? 'inject' : 'passthrough',
+          configuredMode: 'inject',
+          bypassed: 3,
+          requests: 18,
+          shaped: 9,
+        }),
+      }),
+    });
+    assert.equal(toggleToUnload.ok, true);
+    assert.equal(toggleToUnload.status.enabled, false);
+    assert.equal(toggleToUnload.status.mode, 'passthrough');
+    assert.equal(toggleToUnload.status.bypassed, 3);
+
+    const { isAllowedBridgeOrigin, isAntigravityMainPageTarget } = await import(
+      '../backend/window-bridge.mjs'
+    );
+    assert.equal(
+      isAntigravityMainPageTarget({
+        type: 'page',
+        url: 'http://127.0.0.1:25051/c/18fe2a6c-dbf9-442b-8f5e-9f52dffcfdc0',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:25048/devtools/page/DEMO',
+      }),
+      true,
+      'Antigravity 2.40.0+ http://127.0.0.1 主窗口必须被识别为桌面主页面'
+    );
+    assert.equal(
+      isAntigravityMainPageTarget({
+        type: 'page',
+        url: 'http://127.0.0.1:41362/c/18fe2a6c-dbf9-442b-8f5e-9f52dffcfdc0?extensionView=true',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:25048/devtools/page/EXT',
+      }),
+      false,
+      '带 extensionView=true 的 IDE 扩展聊天子视图不得误判为桌面主页面'
+    );
+    assert.equal(isAllowedBridgeOrigin('http://127.0.0.1:25051'), true);
+    assert.equal(isAllowedBridgeOrigin('https://127.0.0.1:25051'), true);
+
+    const { createQuotaReservationTracker } = await import('../backend/quota-reservation.mjs');
+    // 回归校验：同池从低倍率模型（Hydrogen 1.38 %/USD）切到高倍率模型（Carbon 10.0 %/USD）不得堆积假并发预占
+    let persistedPayload = {
+      version: 2,
+      buckets: {
+        'local::demo@gmail.com::Gemini::5h': {
+          resetTimeMs: 1800000000000,
+          lastQuotaTs: 1797060000000,
+          lastOfficialUsedPct: 92.3,
+          lastCycleCostUsd: 9.23,
+          lastCycleCalls: 70,
+          lastPricedTokens: 15600000,
+          lastModelCostsUsd: { 'Gemini 4 Carbon': 9.23 },
+          lastUnpricedCalls: 0,
+          ratePctPerUsd: 1.3826,
+          rateSamples: 1,
+          rateWindow: [1.3826],
+          modelRates: {
+            'Gemini 4 Hydrogen': {
+              ratePctPerUsd: 1.3826,
+              rateSamples: 1,
+              rateWindow: [1.3826],
+              lastSeenMs: 1796800000000,
+            },
+          },
+          activeLeases: [
+            { amountPct: 37.3, remainingPct: 37.3, createdAtMs: 1797059000000, sessionCount: 1, confirmed: false },
+            { amountPct: 33.8, remainingPct: 33.8, createdAtMs: 1797059500000, sessionCount: 1, confirmed: false },
+          ],
+          hasExternalUsage: true,
+          externalUsedPct: 0.635,
+          externalEvents: 1,
+        },
+      },
+    };
+    const qrTracker = createQuotaReservationTracker({
+      loadState: () => persistedPayload,
+      saveState: (next) => {
+        persistedPayload = next;
+      },
+    });
+    const healedOut = qrTracker.observeBucket({
+      bucketKey: 'local::demo@gmail.com::Gemini::5h',
+      poolKey: 'Gemini',
+      win: '5h',
+      officialUsedPct: 94.3,
+      resetTimeMs: 1800000000000,
+      quotaFetchedAtMs: 1797060030000,
+      cycleCostUsd: 9.43,
+      cycleCalls: 71,
+      pricedTokens: 15900000,
+      modelCostsUsd: { 'Gemini 4 Carbon': 9.43 },
+      activeSessionCount10m: 1,
+      recent10mCostUsd: 1.2,
+      hasRunningLocalSession: true,
+      nowMs: 1797060030000,
+    });
+    assert.equal(healedOut.reservedPct, 0, '跨倍率模型正常实扣不得残留 71% 虚假并发预占');
+    assert.equal(healedOut.reservedLeaseCount, 0);
+
+    const { buildHotSwitchOnboardingSuppressionExpr } = await import(
+      '../backend/hot-switch-onboarding.mjs'
+    );
+    const onboardingExpr = buildHotSwitchOnboardingSuppressionExpr('demo@example.com');
+    assert.equal(
+      onboardingExpr.includes("storage.store('agy.onboarding.lastLoginUsername', targetEmail)"),
+      false,
+      '热切号守卫不得在前端 rB.email 尚未更新前提前覆写 lastLoginUsername 触发旧号回写竞态'
+    );
+    assert.equal(
+      onboardingExpr.includes('isTargetEmailSettledInStorage()'),
+      true,
+      '热切号守卫必须确认 storageService 已收敛为目标邮箱后才能卸载观察器'
+    );
   }
 }
 

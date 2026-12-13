@@ -192,7 +192,7 @@ export const PromptCacheAlertConfig = defineComponent({
     });
     const targetSelect = CustomSelect({
       modelValue: selectedTargetKey,
-      icon: 'sparkles',
+      icon: 'bolt',
       options: [],
       onUpdateModelValue: (val) => {
         selectedTargetKey = String(val || 'family:Claude');

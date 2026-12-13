@@ -175,6 +175,10 @@ export async function startBridgeDaemon() {
             skipStartupDiscovery: true,
           });
           const status = await srv.start();
+          if (shuttingDown) {
+            await srv.stop?.().catch(() => {});
+            return;
+          }
           standaloneController = srv;
           activeStandalonePort = nextPort;
           console.error(`[usage-monitor] Auto-hosted standalone Web UI at ${status.url}`);

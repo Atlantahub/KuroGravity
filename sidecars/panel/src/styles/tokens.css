@@ -12,6 +12,7 @@
 
   /* Architectural Geometry: Only Top Nav uses --radius-pill */
   --radius-pill: 999px;
+  --radius-md: 6px;
   --radius-sm: 4px;
   --radius-xs: 2px;
 
@@ -24,6 +25,7 @@
       var(--vscode-editorWidget-background, var(--vscode-sideBar-background, var(--vscode-editor-background, hsl(0 0% 100%))))
     )
   );
+  --surface-elevated: color-mix(in srgb, var(--surface-panel) 94%, var(--text-primary) 6%);
   --surface-subtle: color-mix(in srgb, var(--surface-panel) 97%, var(--text-primary) 3%);
   --surface-track: color-mix(in srgb, var(--border-hairline) 42%, var(--surface-panel));
   --surface-hover: color-mix(in srgb, var(--accent-primary) 6%, var(--surface-panel));
@@ -116,6 +118,7 @@
 
   /* Fast Hardware-Accelerated Motion Tokens */
   --ease-fast: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --dur-instant: 90ms;
   --dur-fast: 140ms;
   --dur-normal: 180ms;
@@ -130,6 +133,7 @@
 :root[data-color-scheme="dark"],
 :host([data-color-scheme="dark"]),
 [data-color-scheme="dark"] {
+  --surface-elevated: color-mix(in srgb, var(--surface-panel) 91%, var(--text-primary) 9%);
   --text-primary: var(--foreground, var(--vscode-foreground, var(--vscode-editor-foreground, hsl(214 24% 92%))));
   --text-secondary: var(--muted-foreground, var(--vscode-descriptionForeground, hsl(215 14% 68%)));
   --text-muted: color-mix(in srgb, var(--text-secondary) 78%, var(--surface-panel) 22%);

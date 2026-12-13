@@ -72,9 +72,11 @@ foreach ($spec in $flatSpecs) {
     if (-not $seen.Add($lnkPath)) { continue }
     try {
       $rawBytes = [System.IO.File]::ReadAllBytes($lnkPath)
-      $u16 = [System.Text.Encoding]::Unicode.GetString($rawBytes)
+      $u16Even = [System.Text.Encoding]::Unicode.GetString($rawBytes)
+      $u16Odd = if ($rawBytes.Length -gt 2) { [System.Text.Encoding]::Unicode.GetString($rawBytes, 1, $rawBytes.Length - 1) } else { '' }
       $lat = [System.Text.Encoding]::GetEncoding(28591).GetString($rawBytes)
-      if ($u16.IndexOf('antigravity.exe', [System.StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+      if ($u16Even.IndexOf('antigravity.exe', [System.StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+          $u16Odd.IndexOf('antigravity.exe', [System.StringComparison]::OrdinalIgnoreCase) -lt 0 -and
           $lat.IndexOf('antigravity.exe', [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
         continue
       }

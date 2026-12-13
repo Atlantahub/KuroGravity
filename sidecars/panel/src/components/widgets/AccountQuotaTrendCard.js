@@ -1262,7 +1262,6 @@ export const AccountQuotaTrendCard = defineComponent({
           isHovered: k === activeTickIdx,
         });
       }
-      xTickElements = [];
       lastHoveredTickIdx = activeTickIdx;
       patchKeyedList(xAxisEl, ticks, {
         keyFn: (tk) => tk.idx,
@@ -1284,9 +1283,9 @@ export const AccountQuotaTrendCard = defineComponent({
             lastPointer = null;
             showHoverAtSlot(tk.slotIdx, null, { forceRefresh: true });
           };
-          xTickElements[tk.idx] = r.el;
         },
       });
+      xTickElements = Array.from(xAxisEl.children);
 
       patchKeyedList(legendRowEl, plottedSeries, {
         keyFn: (s) => s.poolKey,

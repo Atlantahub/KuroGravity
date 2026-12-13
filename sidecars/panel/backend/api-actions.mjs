@@ -123,6 +123,7 @@ import {
   ensureCliStatusLineConfigured,
   getCliStatusLineRuntimeStatus,
 } from './cli-statusline-config.mjs';
+import { setAgarmorProxyEnabled } from './agarmor-status.mjs';
 
 export const bootBundleVersion = computeRuntimeCodeVersion();
 
@@ -874,6 +875,7 @@ function recordAccountMetaSnapshot({
   avatarUrl,
   pictureUrl,
   tier,
+  manualTier,
   tierId,
   planName,
   tierName,
@@ -893,7 +895,12 @@ function recordAccountMetaSnapshot({
   const nextPictureUrl = String(pictureUrl || prev.pictureUrl || '').trim();
   const nextTierName = String(tierName || prev.tierName || '').trim();
   const nextTierId = String(tierId || prev.tierId || '').trim();
+  const nextManualTier =
+    manualTier !== undefined
+      ? resolveNormalizedTier(manualTier)
+      : resolveNormalizedTier(prev.manualTier);
   const nextTier =
+    nextManualTier ||
     resolveNormalizedTier(nextTierId, nextTierName, tier, planName) ||
     resolveNormalizedTier(prev.tierId, prev.tierName, prev.tier) ||
     '';
@@ -915,7 +922,7 @@ function recordAccountMetaSnapshot({
     (prev.avatarUrl || '') === rawAvatar &&
     (prev.pictureUrl || '') === nextPictureUrl &&
     prev.tier === nextTier &&
-    !prev.manualTier &&
+    (prev.manualTier || '') === nextManualTier &&
     prev.tierId === nextTierId &&
     prev.tierName === nextTierName &&
     prev.gemini5hPct === nextPct &&
@@ -930,6 +937,7 @@ function recordAccountMetaSnapshot({
     avatarUrl: rawAvatar,
     pictureUrl: nextPictureUrl,
     tier: nextTier,
+    manualTier: nextManualTier,
     tierId: nextTierId,
     tierName: nextTierName,
     gemini5hPct: nextPct,
@@ -1007,11 +1015,13 @@ export function buildPublicAccountMeta() {
         };
       })
       .filter(Boolean);
-    const resolvedTier = resolveNormalizedTier(raw.tierId, raw.tierName, raw.tier);
+    const manualTier = resolveNormalizedTier(raw.manualTier);
+    const resolvedTier = manualTier || resolveNormalizedTier(raw.tierId, raw.tierName, raw.tier);
     out[email] = {
       name: raw.name || '',
       avatarUrl: raw.avatarUrl || '',
       tier: resolvedTier,
+      manualTier,
       tierId: raw.tierId || '',
       tierName: raw.tierName || '',
       gemini5hPct: pct,
@@ -1039,7 +1049,13 @@ const NONCE_PROTECTED_ACCOUNT_ACTIONS = new Set([
   'capture',
   'switch',
   'remove',
+  'setTier',
   'loginStart',
+  'oauthStart',
+  'oauthComplete',
+  'oauthCancel',
+  'oauthOpenBrowser',
+  'autoSwitchCheckNow',
   'setPassword',
   'unlockVault',
   'lockVault',
@@ -1099,6 +1115,13 @@ export async function executeAccountCredentialAction(data, opts = {}) {
     );
   }
 
+  if (
+    NONCE_PROTECTED_ACCOUNT_ACTIONS.has(action) &&
+    !verifyAccountActionNonce(cleanData?.actionNonce)
+  ) {
+    return buildJsonResponse(withNonce({ error: 'invalidActionNonce' }));
+  }
+
   if (action === 'setTier' && cleanData?.email) {
     recordAccountMetaSnapshot({
       email: cleanData.email,
@@ -1109,6 +1132,13 @@ export async function executeAccountCredentialAction(data, opts = {}) {
 
   if (action === 'oauthStart') {
     try {
+      const vaultProbe = await handleAccountCredentialAction(
+        { action: 'list', includeSecurity: true },
+        { rpc: (method, body = {}, timeoutMs = 1500) => callLsRpc(method, body, timeoutMs, null) }
+      ).catch(() => null);
+      if (vaultProbe?.security?.enabled && !vaultProbe.security.unlocked) {
+        return buildJsonResponse(withNonce({ error: 'vaultLocked' }));
+      }
       const session = await startGoogleOAuthSession({
         openBrowser: cleanData?.openBrowser !== false,
         onCredentialReady: async (verified) => {
@@ -1167,13 +1197,6 @@ export async function executeAccountCredentialAction(data, opts = {}) {
   if (action === 'autoSwitchCheckNow') {
     const autoSwitchStatus = await triggerAutoSwitchCheckNow();
     return buildJsonResponse(withNonce({ ok: true, autoSwitchStatus }));
-  }
-
-  if (
-    NONCE_PROTECTED_ACCOUNT_ACTIONS.has(action) &&
-    !verifyAccountActionNonce(cleanData?.actionNonce)
-  ) {
-    return buildJsonResponse(withNonce({ error: 'invalidActionNonce' }));
   }
 
   const result = await handleAccountCredentialAction(
@@ -1325,6 +1348,9 @@ export async function executeSuiteControlAction(data) {
   const result = await executeSuiteAction(data, {
     syncWindowsFn: syncDefaultWindowBridgeNow,
   });
+  if (result?.ok !== false) {
+    clearTelemetryBuilderMemo();
+  }
   return {
     status: result?.ok === false ? 400 : 200,
     contentType: 'application/json',
@@ -1493,6 +1519,24 @@ export async function executeAgyCliDetectAction(data = {}) {
   };
 }
 
+export async function executeAgarmorToggleAction(data = {}) {
+  const payload = isPlainObject(data) ? data : {};
+  const enabled = Boolean(payload.enabled);
+  const res = await setAgarmorProxyEnabled({ enabled });
+  clearTelemetryBuilderMemo(LOCAL_ENDPOINT_ID);
+  return {
+    status: res.ok ? 200 : 502,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    body: JSON.stringify({
+      ok: Boolean(res.ok),
+      enabled: Boolean(res.status?.enabled),
+      agarmorProxy: res.status,
+      ...(res.error ? { error: res.error } : {}),
+    }),
+  };
+}
+
 const BRIDGE_ROUTE_LOOKUP = new Map(
   BRIDGE_API_ROUTE_DEFS.map((r) => [`${r.method}:${r.path}`, r.action])
 );
@@ -1504,7 +1548,7 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
       return executeTelemetryAction(data, opts);
     case 'settings':
       if (isPlainObject(data) && data.__bridgeAction === 'relaunch') {
-        return executeBridgeRelaunchAction();
+        return executeBridgeRelaunchAction(data);
       }
       if (isPlainObject(data) && typeof data.__cliStatusLineAction === 'string') {
         return executeCliStatusLineAction(data.__cliStatusLineAction);
@@ -1526,6 +1570,9 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
       }
       if (isPlainObject(data) && data.__agyCliAction === 'detect') {
         return executeAgyCliDetectAction(data.payload || data);
+      }
+      if (isPlainObject(data) && data.__agarmorAction === 'toggle') {
+        return executeAgarmorToggleAction(data.payload || data);
       }
       if (isPlainObject(data) && typeof data.__hostI18nAction === 'string') {
         if (data.__hostI18nAction === 'get') {
@@ -1552,7 +1599,7 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
     case 'plugin_update':
       return executePluginUpdateAction();
     case 'bridge_relaunch':
-      return executeBridgeRelaunchAction();
+      return executeBridgeRelaunchAction(data);
     case 'suite_status':
       return executeSuiteStatusAction();
     case 'suite_action':
@@ -1644,7 +1691,7 @@ export function bootWindowBridgeRuntime({
         prepareHotSwitch: prepareLocalHotSwitchOnboarding,
       }),
     getAccountMeta: () => buildPublicAccountMeta(),
-    recordAccountMeta: (meta) => recordAccountMetaSnapshot(meta),
+    recordAccountMeta: (meta) => recordAccountMetaSnapshot({ ...meta, forceTouchUpdatedAt: true }),
     clearTelemetryMemo: () => clearTelemetryBuilderMemo(LOCAL_ENDPOINT_ID),
     refreshOfficialQuota: (email = '') => getOfficialQuotaSummary(true, email, null),
     evalChatWindow: (expr, evalOpts) => evaluateOnDefaultLocalChatWindow(expr, evalOpts),

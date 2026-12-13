@@ -234,6 +234,80 @@
   font-weight: 500;
 }
 
+/* 顶栏居中碎甲弹代理（Agarmor Divert Proxy）状态胶囊宿主与指示器 */
+:host(.wm-topbar-armor-host) {
+  pointer-events: none;
+  margin: 0;
+}
+
+:host(.wm-topbar-armor-host[hidden]) {
+  display: none !important;
+}
+
+:host(.wm-topbar-armor-host[data-dock="titlebar"]) {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(calc(-50% + var(--wm-armor-shift-x, 0px)), -50%);
+  z-index: 2502;
+}
+
+:host(.wm-topbar-armor-host[data-dock="fixed"]) {
+  position: fixed;
+  top: 6px;
+  left: 50%;
+  right: auto;
+  transform: translate(calc(-50% + var(--wm-armor-shift-x, 0px)), 0);
+  z-index: 2147482900;
+}
+
+.wm-armor-btn {
+  pointer-events: auto;
+  padding: 0 9px;
+}
+
+.wm-armor-btn[hidden] {
+  display: none !important;
+}
+
+.wm-armor-btn .wm-armor-label {
+  min-width: 0;
+  text-align: center;
+}
+
+.wm-armor-btn.is-online .wm-armor-dot {
+  background: var(--metric-ok);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--metric-ok) 46%, transparent);
+  animation: wm-dot-pulse 1.5s ease-in-out infinite;
+}
+
+.wm-armor-btn.is-passthrough .wm-armor-dot {
+  background: var(--metric-warn);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--metric-warn) 44%, transparent);
+  animation: wm-dot-pulse 1.5s ease-in-out infinite;
+}
+
+.wm-armor-btn.is-offline .wm-armor-dot {
+  background: var(--metric-danger);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--metric-danger) 40%, transparent);
+  animation: none;
+}
+
+.wm-armor-btn.is-probing .wm-armor-dot {
+  animation: wm-dot-pulse 0.55s ease-in-out infinite;
+}
+
+.wm-armor-btn.is-online .wm-armor-label,
+.wm-armor-btn.is-passthrough .wm-armor-label {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.wm-armor-btn.is-offline .wm-armor-label {
+  color: var(--metric-danger);
+  font-weight: 500;
+}
+
 .wm-capsule-btn {
   position: relative;
   display: inline-flex;
@@ -1492,6 +1566,209 @@
   border-radius: 10px;
   box-sizing: border-box;
   overflow-y: auto;
+}
+
+.wm-armor-hover-panel {
+  width: 304px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px;
+  border-radius: 10px;
+  box-sizing: border-box;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.wm-armor-pop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.wm-armor-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.wm-armor-pop-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.wm-armor-pop-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-secondary) 44%, transparent);
+  flex-shrink: 0;
+}
+
+.wm-armor-pop-dot.tone-ok {
+  background: var(--metric-ok);
+}
+
+.wm-armor-pop-dot.tone-warn {
+  background: var(--metric-warn);
+}
+
+.wm-armor-pop-dot.tone-danger {
+  background: var(--metric-danger);
+}
+
+.wm-armor-pop-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+
+.wm-armor-pop-badge.tone-ok {
+  background: var(--metric-ok-soft);
+  color: var(--metric-ok);
+}
+
+.wm-armor-pop-badge.tone-warn {
+  background: var(--metric-warn-soft);
+  color: var(--metric-warn);
+}
+
+.wm-armor-pop-badge.tone-danger {
+  background: var(--metric-danger-soft);
+  color: var(--metric-danger);
+}
+
+.wm-armor-pop-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wm-armor-pop-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wm-armor-pop-key {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.wm-armor-pop-val {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.wm-armor-pop-hint {
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border-hairline);
+  color: var(--metric-danger);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.wm-armor-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0 5px;
+  border-bottom: 1px dashed var(--border-hairline);
+}
+
+.wm-armor-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.wm-armor-seg-group.is-busy {
+  opacity: 0.68;
+  pointer-events: none;
+}
+
+.wm-armor-seg-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  height: 22px;
+  padding: 0 11px;
+  border-radius: 5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.wm-armor-seg-btn:hover:not(:disabled):not(.is-active) {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+.wm-armor-seg-btn.is-active.tone-ok {
+  background: var(--metric-ok-soft);
+  color: var(--metric-ok);
+  border-color: color-mix(in srgb, var(--metric-ok) 34%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.wm-armor-seg-btn.is-active.tone-warn {
+  background: var(--metric-warn-soft);
+  color: var(--metric-warn);
+  border-color: color-mix(in srgb, var(--metric-warn) 34%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.wm-armor-seg-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.wm-armor-seg-btn.is-active .wm-armor-seg-dot {
+  opacity: 1;
 }
 
 .wm-cqb-pop-body {

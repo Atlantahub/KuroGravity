@@ -68,12 +68,19 @@ function defaultExecFileAsync(file, args, options) {
   });
 }
 
+const ALLOWED_AGY_BIN_NAME_RE = /^(?:agy|antigravity-cli)(?:\.exe)?$/i;
+
 function resolveExecutableCandidateFile(rawPath, { platform = process.platform, existsFn = existsSync, statFn = statSync } = {}) {
   const clean = normalizeAgyCliPath(rawPath);
   if (!clean) return '';
   const exeName = platform === 'win32' ? 'agy.exe' : 'agy';
+  const isAllowedLeaf = (p) => {
+    const leaf = String(p || '').split(/[\\/]/).pop() || '';
+    return ALLOWED_AGY_BIN_NAME_RE.test(leaf);
+  };
   const checkFile = (p) => {
     try {
+      if (!isAllowedLeaf(p)) return false;
       if (!existsFn(p)) return false;
       if (typeof statFn === 'function') {
         const st = statFn(p);
@@ -339,10 +346,29 @@ export function resolveAccountInstallationId(
   }
 }
 
+const SANDBOX_OVERRIDDEN_ENV_KEYS = [
+  'HOME',
+  'USERPROFILE',
+  'GEMINI_HOME',
+  'TMP',
+  'TEMP',
+  'TMPDIR',
+  'SSH_CONNECTION',
+  'AGY_CLI_FORCE_FILE_TOKEN_STORAGE',
+  'AGY_ACP_FORCE_FILE_STORAGE',
+  'AGY_CLI_NONINTERACTIVE_HEADLESS',
+  'AGY_CLI_DISABLE_AUTO_UPDATE',
+];
+
 export function buildIsolatedAgyEnv(sandboxDir, baseEnv = process.env) {
   const env = { ...(baseEnv || {}) };
-  for (const key of ENV_VARS_TO_STRIP) {
-    delete env[key];
+  const stripLower = new Set(
+    [...ENV_VARS_TO_STRIP, ...SANDBOX_OVERRIDDEN_ENV_KEYS].map((k) => k.toLowerCase())
+  );
+  for (const existingKey of Object.keys(env)) {
+    if (stripLower.has(existingKey.toLowerCase())) {
+      delete env[existingKey];
+    }
   }
   const geminiDir = join(sandboxDir, '.gemini');
   env.HOME = sandboxDir;
@@ -669,8 +695,8 @@ export async function queryActiveQuotaSummaryViaAgyCli({
       if (!stRes?.ok) {
         return { ok: false, reason: classifyAgyCliFailure(stRes), data: null };
       }
-      const signedEmail = parseSignedInEmailFromStatus(stRes.stdout);
-      if (signedEmail && signedEmail !== cleanExpected) {
+      const signedEmail = parseSignedInEmailFromStatus(`${stRes.stdout || ''}\n${stRes.stderr || ''}`);
+      if (!signedEmail || signedEmail !== cleanExpected) {
         return { ok: false, reason: 'identityMismatch', data: null };
       }
     }

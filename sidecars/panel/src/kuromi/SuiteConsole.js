@@ -451,6 +451,8 @@ const KuromiSuiteGeneralView = defineComponent({
       { value: 'embers', label: t('settings.suite.effectEmbers') },
       { value: 'apple-glow', label: t('settings.suite.effectAppleGlow') },
       { value: 'voice-glow', label: t('settings.suite.effectVoiceGlow') },
+      { value: 'frosted-rays', label: t('settings.suite.effectFrostedRaysV1') },
+      { value: 'frosted-rays-v2', label: t('settings.suite.effectFrostedRaysV2') },
       { value: 'off', label: t('settings.suite.effectOff') },
     ];
     const runningEffectSelect = CustomSelect({
@@ -2040,7 +2042,7 @@ export const KuromiSuiteConsole = defineComponent({
   setup({ props, onCleanup }) {
     let activeTab = uiStore.getState().suiteStageTab || 'suite';
     let feedbackTimer = null;
-    let latestPluginVersion = '1.8.0';
+    let latestPluginVersion = '2.0.0';
 
     const versionTextEl = h('span', {
       className: 'ks-mode-text',
@@ -2343,6 +2345,7 @@ export const KuromiSuiteConsole = defineComponent({
         cloudStatus: st.telemetry?.cloudStatus,
         contextWindowModels: st.telemetry?.contextWindowModels,
         quotas: st.telemetry?.quotas,
+        fxRates: st.telemetry?.fxRates,
       }),
       () => {
         if (uiStore.getState().suiteStageOpen) {

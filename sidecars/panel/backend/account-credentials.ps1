@@ -108,10 +108,13 @@ function Get-AccountClients {
         (Get-AntigravityProductName $_.ExecutablePath) -like 'Antigravity*'
     })
     $installDirectories = @($roots | ForEach-Object { [IO.Path]::GetDirectoryName($_.ExecutablePath) + [IO.Path]::DirectorySeparatorChar } | Select-Object -Unique)
-    $agyCliHubPath = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE '.gemini\bin\agy.exe'))
+    $agyCliHubPaths = @(
+        [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE '.gemini\bin\agy.exe')),
+        $(if ($env:LOCALAPPDATA) { [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe')) })
+    ) | Where-Object { $_ }
     $hubs = @($owned | Where-Object {
         $candidate = $_
-        $trustedPath = [string]::Equals($candidate.ExecutablePath, $agyCliHubPath, [StringComparison]::OrdinalIgnoreCase) -or
+        $trustedPath = (@($agyCliHubPaths | Where-Object { [string]::Equals($candidate.ExecutablePath, $_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) -or
             @($installDirectories | Where-Object { $candidate.ExecutablePath.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
         ($candidate.Name -like 'language_server*.exe' -or
          ($candidate.Name -eq 'agy.exe' -and $candidate.CommandLine -match '(?:^|\s)--hub(?:\s|$)')) -and $trustedPath
@@ -120,7 +123,10 @@ function Get-AccountClients {
 }
 
 function Get-LiveSwitchTargets($sessionId, $userSid, $clientPaths, $installDirectories) {
-    $agyCliHubPath = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE '.gemini\bin\agy.exe'))
+    $agyCliHubPaths = @(
+        [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE '.gemini\bin\agy.exe')),
+        $(if ($env:LOCALAPPDATA) { [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe')) })
+    ) | Where-Object { $_ }
     $clientPathSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($p in @($clientPaths)) {
         if ($p) { [void]$clientPathSet.Add([string]$p) }
@@ -150,7 +156,7 @@ function Get-LiveSwitchTargets($sessionId, $userSid, $clientPaths, $installDirec
         $isHubProc = ($proc.Name -like 'language_server*.exe') -or
             ($proc.Name -ieq 'agy.exe' -and $proc.CommandLine -match '(?:^|\s)--hub(?:\s|$)')
         if ($isHubProc) {
-            $trustedPath = [string]::Equals($proc.ExecutablePath, $agyCliHubPath, [StringComparison]::OrdinalIgnoreCase) -or
+            $trustedPath = (@($agyCliHubPaths | Where-Object { [string]::Equals($proc.ExecutablePath, $_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) -or
                 @($installDirList | Where-Object { $proc.ExecutablePath.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
             if ($trustedPath) {
                 $hubs += $proc

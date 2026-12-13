@@ -797,7 +797,7 @@ export function collectAuthoritativeLiveCascadeIds(endpoint = null) {
   localSummaryMemo.byRootsKey.clear();
   brainDirListingMemo.clear();
   knownExistingTranscriptPaths.clear();
-  const diskConvMap = discoverLocalConversationFiles();
+  const diskConvMap = discoverLocalConversationFiles({ forceRefresh: true });
   const localSnap = readLocalSummarySnapshot();
   if (!hasAnyLocalConvDir && diskConvMap.size === 0 && !localSnap.available) {
     return lastKnownLocalLiveCascadeIds instanceof Set
@@ -2359,7 +2359,7 @@ export async function enumerateAndSyncConversations({
     const sqliteDbInfo = sqliteAvailable
       ? resolveBestSqliteDbInfo(diskFiles, {
           allowCachedMs: needsFreshWalSig ? 0 : 15_000,
-          skipMissingWalFromListing: true,
+          skipMissingWalFromListing: !needsFreshWalSig,
         })
       : null;
     const dbPath = sqliteDbInfo?.dbPath || '';
@@ -3541,7 +3541,15 @@ export async function enumerateAndSyncConversations({
           let subConv = byLowerId.get(subCid);
           const subCached = getEntry(subConv?.cascadeId || canonSubId);
           if (!subConv) {
-            const subDiskFiles = diskConvMap.get(subCid) || [];
+            let subDiskFiles = diskConvMap.get(subCid) || [];
+            if (!isRemote && subDiskFiles.length === 0) {
+              const probedSub = probeSingleConversationDiskFiles(subCid);
+              if (probedSub.length > 0) {
+                subDiskFiles = probedSub;
+                diskConvMap.set(subCid, probedSub);
+              }
+            }
+            const subLocalSum = localSummaryByLower.get(subCid) || null;
             const subDbInfo = sqliteAvailable ? resolveBestSqliteDbInfo(subDiskFiles) : null;
             const subNeedFb =
               !isRemote &&
@@ -3556,13 +3564,13 @@ export async function enumerateAndSyncConversations({
               subFallbackInfo?.mtimeMs || 0
             );
             const lastStepMs = subCached?.steps?.[subCached.steps.length - 1]?.createdAtMs || 0;
-            const stepCount = Number(subCached?.steps?.length || 0);
+            const stepCount = Number(subCached?.steps?.length || subLocalSum?.stepCount || 0);
             subConv = {
               cascadeId: canonSubId,
-              title: ref.role || subCached?.title || canonSubId.slice(0, 8),
+              title: ref.role || subLocalSum?.title || subCached?.title || canonSubId.slice(0, 8),
               stepCount,
               rawStepCount: stepCount,
-              status: 'IDLE',
+              status: subLocalSum?.status || 'IDLE',
               lastModifiedTime: '',
               lastModifiedMs: Math.max(
                 subCached?.lastModifiedMs || 0,

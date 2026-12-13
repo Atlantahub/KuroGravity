@@ -52,10 +52,10 @@ export const App = defineComponent({
   setup({ onCleanup }) {
     const overlayOnly = isWindowOverlayMode();
     const initialActive =
-      uiStore.getState().activeView === 'settings'
+      overlayOnly && uiStore.getState().activeView === 'settings'
         ? 'overview'
         : uiStore.getState().activeView;
-    if (uiStore.getState().activeView === 'settings') {
+    if (overlayOnly && uiStore.getState().activeView === 'settings') {
       uiStore.setState({ activeView: 'overview' }, { sync: true });
     }
 

@@ -409,16 +409,11 @@ export function rebuildActiveCatalog() {
   const installedVersion = readInstalledPluginVersion();
   const customForkRepo = detectCustomGitForkRepo();
   const customForkPrefix = customForkRepo ? `/${customForkRepo.toLowerCase()}` : '';
+  const kuroRepo = customForkRepo || 'Atlantahub/KuroGravity';
   let latestPluginVersion = installedVersion;
-  let releaseUrl = customForkRepo
-    ? `https://github.com/${customForkRepo}/releases/latest`
-    : DEFAULT_RELEASE_URL;
-  let downloadUrl = customForkRepo
-    ? `https://github.com/${customForkRepo}/releases/latest/download/usage-monitor.zip`
-    : DEFAULT_DOWNLOAD_URL;
-  let archiveFallbackUrl = customForkRepo
-    ? `https://codeload.github.com/${customForkRepo}/zip/refs/heads/main`
-    : DEFAULT_ARCHIVE_FALLBACK_URL;
+  let releaseUrl = `https://github.com/${kuroRepo}/releases/latest`;
+  let downloadUrl = '';
+  let archiveFallbackUrl = `https://codeload.github.com/${kuroRepo}/zip/refs/heads/main`;
 
   for (const { kind, cat } of layers) {
     for (const [pk, pv] of Object.entries(cat.pricing)) {
@@ -479,8 +474,9 @@ export function getCloudStatus() {
     latestPluginVersion,
     updateAvailable,
     installMode: existsSync(join(PLUGIN_ROOT, '.git')) ? 'git' : 'zip',
-    releaseUrl: cloudSyncState.releaseUrl || DEFAULT_RELEASE_URL,
-    downloadUrl: cloudSyncState.downloadUrl || DEFAULT_DOWNLOAD_URL,
+    releaseUrl:
+      cloudSyncState.releaseUrl || 'https://github.com/Atlantahub/KuroGravity/releases/latest',
+    downloadUrl: cloudSyncState.downloadUrl || '',
     catalogVersion: cloudSyncState.catalogVersion || 'builtin',
     catalogUpdatedAt: cloudSyncState.updatedAt || null,
     lastSyncedAtMs: cloudSyncState.fetchedAtMs || 0,

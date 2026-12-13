@@ -378,11 +378,64 @@ async function findListeningPortsForPid(pid, platform, execCmdFn, procFs = null)
   }
 }
 
+async function probeLoopbackHttpsGetUserStatus(port, csrfToken, timeoutMs = 1500) {
+  try {
+    const httpsMod = await import('node:https');
+    const requestFn = (httpsMod.default || httpsMod)?.request;
+    if (typeof requestFn !== 'function') return false;
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const req = requestFn(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: '/exa.language_server_pb.LanguageServerService/GetUserStatus',
+          method: 'POST',
+          rejectUnauthorized: false,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': 2,
+            ...(csrfToken ? { 'x-codeium-csrf-token': csrfToken } : {}),
+          },
+        },
+        (res) => {
+          const ok = Number(res.statusCode || 0) >= 200 && Number(res.statusCode || 0) < 300;
+          res.resume();
+          done(ok);
+        }
+      );
+      const timer = setTimeout(() => {
+        try { req.destroy(); } catch {}
+        done(false);
+      }, timeoutMs);
+      req.on('error', () => done(false));
+      req.write('{}');
+      req.end();
+    });
+  } catch {
+    return false;
+  }
+}
+
 async function probeLsCandidate(port, csrfToken, fetchFn, protos = ['http', 'https']) {
+  const isDefaultFetch = typeof fetch === 'function' && fetchFn === fetch;
   for (const proto of protos) {
     try {
       const addr = `127.0.0.1:${port}`;
       const baseUrl = `${proto}://${addr}`;
+      if (proto === 'https' && isDefaultFetch) {
+        const ok = await probeLoopbackHttpsGetUserStatus(port, csrfToken, 1500);
+        if (ok) {
+          return { addr: `https://${addr}`, baseUrl, csrfToken };
+        }
+        continue;
+      }
       const res = await fetchFn(
         `${baseUrl}/exa.language_server_pb.LanguageServerService/GetUserStatus`,
         {

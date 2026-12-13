@@ -15,16 +15,18 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
-const SUITE_CONFIG_PATH = path.join(
-  os.homedir(),
-  '.gemini',
-  'antigravity',
-  'sidecar_data',
-  'kurogravity',
-  'panel',
-  'data',
-  'suite-config.json'
-);
+function resolveSuiteDataDir() {
+  const explicitDataDir = String(process.env.USAGE_MONITOR_DATA_DIR || process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR || '').trim();
+  if (explicitDataDir) return explicitDataDir;
+  const geminiBase = String(process.env.ANTIGRAVITY_GEMINI_DIR || '').trim() || path.join(os.homedir(), '.gemini');
+  const desktopDir = path.join(geminiBase, 'antigravity', 'sidecar_data', 'kurogravity', 'panel', 'data');
+  const cliDir = path.join(geminiBase, 'antigravity-cli', 'sidecar_data', 'kurogravity', 'panel', 'data');
+  if (fs.existsSync(desktopDir)) return desktopDir;
+  if (fs.existsSync(cliDir)) return cliDir;
+  return desktopDir;
+}
+
+const SUITE_CONFIG_PATH = path.join(resolveSuiteDataDir(), 'suite-config.json');
 
 function safeReadJson(filePath, fallback) {
   try {
@@ -36,7 +38,7 @@ function safeReadJson(filePath, fallback) {
   }
 }
 
-const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'off']);
+const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'frosted-rays-v2', 'off']);
 const VALID_THEME_PRESETS = new Set(['kuromi', 'claude']);
 const VALID_EFFORT_STYLES = new Set(['potion', 'claude', 'codex', 'arc', 'rings', 'nebula', 'jelly']);
 const VALID_EFFORT_INK_FADES = new Set(['ink', 'theme', 'off']);
@@ -80,6 +82,11 @@ function normalizeEffortSliderInkFade(val) {
   return VALID_EFFORT_INK_FADES.has(clean) ? clean : 'ink';
 }
 
+function normalizeModelSelectorPosition(val) {
+  const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return clean === 'left' || clean === 'right' ? clean : 'right';
+}
+
 function hasExplicitEffortConfig(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
   return (
@@ -87,7 +94,8 @@ function hasExplicitEffortConfig(raw) {
     typeof raw.effortSliderStyle === 'string' ||
     typeof raw.effortSliderShake === 'boolean' ||
     typeof raw.effortSliderTintTrigger === 'boolean' ||
-    typeof raw.effortSliderInkFade === 'string'
+    typeof raw.effortSliderInkFade === 'string' ||
+    typeof raw.modelSelectorPosition === 'string'
   );
 }
 
@@ -108,6 +116,7 @@ function readSuiteConfigSnapshot() {
     effortSliderShake: raw.effortSliderShake !== false,
     effortSliderTintTrigger: raw.effortSliderTintTrigger !== false,
     effortSliderInkFade: normalizeEffortSliderInkFade(raw.effortSliderInkFade),
+    modelSelectorPosition: normalizeModelSelectorPosition(raw.modelSelectorPosition),
     effortConfigExplicit: hasExplicitEffortConfig(raw),
     performanceMode: normalizePerformanceMode(raw.performanceMode),
   };
@@ -115,7 +124,7 @@ function readSuiteConfigSnapshot() {
 
 function readPluginVersion() {
   const raw = safeReadJson(path.join(PLUGIN_ROOT, 'plugin.json'), {});
-  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '1.8.0';
+  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.0.0';
 }
 
 function getMtime(filePath) {
@@ -168,9 +177,39 @@ function evaluateViaWebSocket(wsUrl, expression) {
   });
 }
 
+function resolveDevToolsPortFileCandidates() {
+  const out = [];
+  const add = (p) => {
+    const clean = String(p || '').trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  };
+  add(process.env.ANTIGRAVITY_DEVTOOLS_PORT_FILE);
+  if (process.platform === 'win32') {
+    const appData = String(process.env.APPDATA || '').trim() || path.join(os.homedir(), 'AppData', 'Roaming');
+    add(path.join(appData, 'Antigravity', 'DevToolsActivePort'));
+    add(path.join(appData, 'Antigravity IDE', 'DevToolsActivePort'));
+  } else if (process.platform === 'darwin') {
+    add(path.join(os.homedir(), 'Library', 'Application Support', 'Antigravity', 'DevToolsActivePort'));
+    add(path.join(os.homedir(), 'Library', 'Application Support', 'Antigravity IDE', 'DevToolsActivePort'));
+  } else {
+    const xdgCfg = String(process.env.XDG_CONFIG_HOME || '').trim() || path.join(os.homedir(), '.config');
+    add(path.join(xdgCfg, 'Antigravity', 'DevToolsActivePort'));
+    add(path.join(xdgCfg, 'Antigravity IDE', 'DevToolsActivePort'));
+  }
+  return out;
+}
+
+function isReloadTargetUrl(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  return (
+    /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(url) ||
+    url.startsWith('vscode-file://vscode-app/')
+  );
+}
+
 export async function reloadViaCdp() {
-  const portFile = path.join(os.homedir(), 'AppData', 'Roaming', 'Antigravity', 'DevToolsActivePort');
-  if (!fs.existsSync(portFile)) {
+  const portFile = resolveDevToolsPortFileCandidates().find((p) => fs.existsSync(p));
+  if (!portFile) {
     return { ok: false, count: 0, reason: '未检测到运行中的 DevToolsActivePort 文件' };
   }
 
@@ -194,7 +233,7 @@ export async function reloadViaCdp() {
   const pluginVer = readPluginVersion();
   const themeVer = `${getMtime(themeFile)}:${pluginVer}:${cfg.themeEnabled ? 1 : 0}:${cfg.themePreset}:${cfg.runningEffect}:${cfg.innerFlameEnabled ? 1 : 0}:${cfg.composerSnowEnabled ? 1 : 0}:${cfg.runningEffectIntensity}:${cfg.runningEffectRange}:${cfg.performanceMode}`;
   const i18nVer = `${getMtime(zhFile)}:${getMtime(customDictFile)}:${cfg.i18nEnabled ? 1 : 0}:0`;
-  const effortVer = `${getMtime(effortFile)}:${pluginVer}:${cfg.effortSliderEnabled ? 1 : 0}:${cfg.effortSliderStyle}:${cfg.effortSliderShake ? 1 : 0}:${cfg.effortSliderTintTrigger ? 1 : 0}:${cfg.effortSliderInkFade}:${cfg.performanceMode}`;
+  const effortVer = `${getMtime(effortFile)}:${pluginVer}:${cfg.effortSliderEnabled ? 1 : 0}:${cfg.effortSliderStyle}:${cfg.effortSliderShake ? 1 : 0}:${cfg.effortSliderTintTrigger ? 1 : 0}:${cfg.effortSliderInkFade}:${cfg.modelSelectorPosition}:${cfg.performanceMode}`;
 
   const i18nExpr = zhCode
     ? `(() => {
@@ -234,6 +273,7 @@ export async function reloadViaCdp() {
           shake: cfg.effortSliderShake,
           tintTrigger: cfg.effortSliderTintTrigger,
           inkFade: cfg.effortSliderInkFade,
+          modelSelectorPosition: cfg.modelSelectorPosition,
         })};
         window.__KUROMI_EFFORT_VERSION__ = ${JSON.stringify(effortVer)};
         window.__KUROMI_PERFORMANCE_MODE__ = ${JSON.stringify(cfg.performanceMode)};
@@ -265,9 +305,7 @@ export async function reloadViaCdp() {
           (t) =>
             t.type === 'page' &&
             typeof t.webSocketDebuggerUrl === 'string' &&
-            (t.url.startsWith('http://127.0.0.1') ||
-              t.url.startsWith('https://127.0.0.1') ||
-              t.url.startsWith('http://localhost'))
+            isReloadTargetUrl(t.url)
         )
       : [];
 

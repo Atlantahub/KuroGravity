@@ -1159,7 +1159,6 @@ export async function handleAccountCredentialAction(
         return false;
       }
     };
-    const preSwitchedOk = await runHotSwitchPrep();
     const updated = await runStore({
       action: 'switch',
       email,
@@ -1168,9 +1167,7 @@ export async function handleAccountCredentialAction(
       expectedCredential: saved.credential,
     });
     const confirmed = await confirmHostCredential(email, rpc);
-    if (!preSwitchedOk) {
-      await runHotSwitchPrep();
-    }
+    await runHotSwitchPrep();
     return {
       ...publicList(updated),
       confirmed,

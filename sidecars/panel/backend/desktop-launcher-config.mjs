@@ -737,21 +737,18 @@ export function inspectWindowsLnkBuffer(buf) {
     return { matched: false, hasDebugPort: false };
   }
   const ascii = buf.toString('latin1').toLowerCase();
-  const utf16 = buf.toString('utf16le').toLowerCase();
-  const hasIde = ascii.includes('antigravity ide.exe') || utf16.includes('antigravity ide.exe');
-  if (hasIde) {
+  const utf16Even = buf.toString('utf16le').toLowerCase();
+  const utf16Odd = buf.subarray(1).toString('utf16le').toLowerCase();
+  const hasStr = (needle) =>
+    ascii.includes(needle) || utf16Even.includes(needle) || utf16Odd.includes(needle);
+  if (hasStr('antigravity ide.exe')) {
     return { matched: false, hasDebugPort: false };
   }
-  const hasDesktopExe =
-    ascii.includes('\\antigravity.exe') ||
-    utf16.includes('\\antigravity.exe') ||
-    ascii.includes('/antigravity.exe') ||
-    utf16.includes('/antigravity.exe');
+  const hasDesktopExe = hasStr('\\antigravity.exe') || hasStr('/antigravity.exe');
   if (!hasDesktopExe) {
     return { matched: false, hasDebugPort: false };
   }
-  const hasDebugPort =
-    ascii.includes('--remote-debugging-port') || utf16.includes('--remote-debugging-port');
+  const hasDebugPort = hasStr('--remote-debugging-port');
   return { matched: true, hasDebugPort };
 }
 

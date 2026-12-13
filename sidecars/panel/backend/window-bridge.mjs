@@ -608,7 +608,9 @@ export function isAntigravityMainPageTarget(target) {
   if (target.type !== 'page') return false;
   const url = String(target.url || '').trim();
   const wsUrl = String(target.webSocketDebuggerUrl || '').trim();
-  const isLoopbackAppPage = /^https:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+(?:\/|$)/i.test(url);
+  const isLoopbackAppPage =
+    /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+(?:\/|$)/i.test(url) &&
+    !/[?&]extension(?:View|Variant)=/i.test(url);
   const isIdeWorkbenchPage = IDE_WORKBENCH_URL_RE.test(url);
   if (!isLoopbackAppPage && !isIdeWorkbenchPage) {
     return false;
@@ -1099,7 +1101,7 @@ export function buildWindowRemoteRpcExpression(method, body = {}, timeoutMs = 50
 export function isAllowedBridgeOrigin(origin) {
   const text = String(origin || '').trim();
   return (
-    /^https:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/i.test(text) ||
+    /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/i.test(text) ||
     /^vscode-file:\/\/vscode-app$/i.test(text)
   );
 }
@@ -1570,6 +1572,14 @@ export function createWindowBridgeController(options) {
       } else {
         await listenOnLoopback(0);
       }
+      if (stopped) {
+        try {
+          srv.close();
+        } catch {
+          // 忽略关闭异常
+        }
+        return { port: 0, token: '' };
+      }
       srv.unref?.();
       const addr = srv.address();
       bridgePort = typeof addr === 'object' && addr ? Number(addr.port || 0) : 0;
@@ -1787,6 +1797,7 @@ export function createWindowBridgeController(options) {
       launcherConfigured: Boolean(launcherConfigured || argvConfigured),
       hasReadOnlyShortcuts: Boolean(hasReadOnlyShortcuts),
       canRelaunch: Boolean(canRelaunch),
+      targetProduct: currentHostProduct || lastBridgeStatus.targetProduct || 'auto',
       leasedBySelf: Boolean(leasedBySelf),
       updatedAtMs: Date.now(),
     };
@@ -1963,7 +1974,7 @@ export function createWindowBridgeController(options) {
       }
     }
 
-    let leasedBySelf = false;
+    let leasedBySelf = Boolean(lastBridgeStatus.leasedBySelf);
     let currentLease = null;
     if (
       (cdpNeeded || needsCloudCodeProxy) &&
@@ -2017,6 +2028,7 @@ export function createWindowBridgeController(options) {
               launcherConfigured: mergedConfigured,
               hasReadOnlyShortcuts: Boolean(lease?.hasReadOnlyShortcuts || hasReadOnlyShortcuts),
               canRelaunch: Boolean(lease?.canRelaunch ?? canRelaunch),
+              targetProduct: currentHostProduct || lastBridgeStatus.targetProduct || 'auto',
               leasedBySelf: false,
               updatedAtMs: Date.now(),
             };
@@ -2930,11 +2942,49 @@ export function createWindowBridgeController(options) {
     setRemoteWindowRpcInvoker(invokeRemoteWindowRpc);
   }
 
+  let pendingSyncOpts = null;
+  let pendingSyncPromise = null;
+  let pendingSyncResolve = null;
+
   function syncAllWindows(opts = {}) {
     if (syncInFlight) {
-      return syncInFlight.then(() => runSyncInternal(opts));
+      pendingSyncOpts = pendingSyncOpts
+        ? {
+            ...pendingSyncOpts,
+            ...opts,
+            forceReinject: Boolean(pendingSyncOpts.forceReinject || opts?.forceReinject),
+          }
+        : { ...opts };
+      if (!pendingSyncPromise) {
+        pendingSyncPromise = new Promise((resolve) => {
+          pendingSyncResolve = resolve;
+        });
+      }
+      return pendingSyncPromise;
     }
-    syncInFlight = runSyncInternal(opts).finally(() => {
+    const runNext = (curOpts) =>
+      runSyncInternal(curOpts).then((res) => {
+        if (pendingSyncOpts && !stopped) {
+          const nextOpts = pendingSyncOpts;
+          const resolveFollowup = pendingSyncResolve;
+          pendingSyncOpts = null;
+          pendingSyncPromise = null;
+          pendingSyncResolve = null;
+          return runNext(nextOpts).then((followRes) => {
+            resolveFollowup?.(followRes);
+            return res;
+          });
+        }
+        if (pendingSyncResolve) {
+          const resolveFollowup = pendingSyncResolve;
+          pendingSyncOpts = null;
+          pendingSyncPromise = null;
+          pendingSyncResolve = null;
+          resolveFollowup(res);
+        }
+        return res;
+      });
+    syncInFlight = runNext(opts).finally(() => {
       syncInFlight = null;
     });
     return syncInFlight;

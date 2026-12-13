@@ -6,6 +6,13 @@
 import { setDisplayCurrencyRuntime } from '../core/formatters.js';
 import { setMetricStageRulesRuntime } from '../../shared/telemetry-display-rules.mjs';
 import {
+  normalizeAgyCliPath,
+  normalizeAutoSwitchAccountPriorities,
+  normalizeAutoSwitchEnabled,
+  normalizeAutoSwitchPromptText,
+  normalizeAutoSwitchStrategy,
+  normalizeAutoSwitchThresholdPct,
+  normalizeAutoSwitchTierPolicy,
   normalizeContextChannelColors,
   normalizeDetectExternalQuotaUsage,
   normalizeDisplayCurrency,
@@ -383,6 +390,7 @@ function applyConversationSliceToTelemetry(baseTelemetry, slice) {
   return {
     ...baseTelemetry,
     ...(slice.stepRevision ? { stepRevision: slice.stepRevision } : {}),
+    ...(slice.agarmorProxy !== undefined ? { agarmorProxy: slice.agarmorProxy } : {}),
     activeConversation: slice.activeConversation,
     quotas: nextQuotas,
     consumption: nextCons,
@@ -624,6 +632,24 @@ export function isEquivalentTelemetry(prev, next) {
     return false;
   }
   if (
+    Boolean(prev.agarmorProxy?.alive) !== Boolean(next.agarmorProxy?.alive) ||
+    Boolean(prev.agarmorProxy?.enabled !== false) !== Boolean(next.agarmorProxy?.enabled !== false) ||
+    Number(prev.agarmorProxy?.port || 0) !== Number(next.agarmorProxy?.port || 0) ||
+    String(prev.agarmorProxy?.mode || '') !== String(next.agarmorProxy?.mode || '') ||
+    String(prev.agarmorProxy?.configuredMode || '') !== String(next.agarmorProxy?.configuredMode || '') ||
+    String(prev.agarmorProxy?.egress || '') !== String(next.agarmorProxy?.egress || '') ||
+    String(prev.agarmorProxy?.frame || '') !== String(next.agarmorProxy?.frame || '') ||
+    Boolean(prev.agarmorProxy?.probeGate) !== Boolean(next.agarmorProxy?.probeGate) ||
+    Number(prev.agarmorProxy?.requests || 0) !== Number(next.agarmorProxy?.requests || 0) ||
+    Number(prev.agarmorProxy?.shaped || 0) !== Number(next.agarmorProxy?.shaped || 0) ||
+    Number(prev.agarmorProxy?.bypassed || 0) !== Number(next.agarmorProxy?.bypassed || 0) ||
+    Number(prev.agarmorProxy?.sysCacheHits || 0) !== Number(next.agarmorProxy?.sysCacheHits || 0) ||
+    Number(prev.agarmorProxy?.probeRetries || 0) !== Number(next.agarmorProxy?.probeRetries || 0) ||
+    String(prev.agarmorProxy?.error || '') !== String(next.agarmorProxy?.error || '')
+  ) {
+    return false;
+  }
+  if (
     JSON.stringify(pSet?.modelContextWindows) !== JSON.stringify(nSet?.modelContextWindows) ||
     JSON.stringify(prev.contextWindowModels) !== JSON.stringify(next.contextWindowModels)
   ) {
@@ -739,11 +765,30 @@ export function isEquivalentTelemetry(prev, next) {
     Boolean(pSet?.detectExternalQuotaUsage) !== Boolean(nSet?.detectExternalQuotaUsage) ||
     Boolean(pSet?.showStepSafetyBadge) !== Boolean(nSet?.showStepSafetyBadge) ||
     Boolean(pSet?.promptCacheAlertEnabled) !== Boolean(nSet?.promptCacheAlertEnabled) ||
+    Number(pSet?.promptCacheMinContextPct ?? 0) !== Number(nSet?.promptCacheMinContextPct ?? 0) ||
+    Number(pSet?.promptCacheWarnBeforeSec ?? 0) !== Number(nSet?.promptCacheWarnBeforeSec ?? 0) ||
+    Boolean(pSet?.promptCacheOverlayAlert) !== Boolean(nSet?.promptCacheOverlayAlert) ||
+    Boolean(pSet?.promptCacheDesktopNotify) !== Boolean(nSet?.promptCacheDesktopNotify) ||
+    JSON.stringify(pSet?.promptCacheFamilyTtlSec || null) !== JSON.stringify(nSet?.promptCacheFamilyTtlSec || null) ||
+    JSON.stringify(pSet?.promptCacheModelTtlSec || null) !== JSON.stringify(nSet?.promptCacheModelTtlSec || null) ||
+    Boolean(pSet?.autoSwitchEnabled) !== Boolean(nSet?.autoSwitchEnabled) ||
+    Number(pSet?.autoSwitchThresholdPct ?? 5) !== Number(nSet?.autoSwitchThresholdPct ?? 5) ||
+    String(pSet?.autoSwitchPromptText || '') !== String(nSet?.autoSwitchPromptText || '') ||
+    String(pSet?.autoSwitchStrategy || '') !== String(nSet?.autoSwitchStrategy || '') ||
+    String(pSet?.autoSwitchTierPolicy || '') !== String(nSet?.autoSwitchTierPolicy || '') ||
+    JSON.stringify(pSet?.autoSwitchAccountPriorities || null) !== JSON.stringify(nSet?.autoSwitchAccountPriorities || null) ||
+    String(pSet?.agyCliPath || '') !== String(nSet?.agyCliPath || '') ||
+    Boolean(prev.suiteThemeEnabled) !== Boolean(next.suiteThemeEnabled) ||
+    String(prev.suiteThemePreset || 'kuromi') !== String(next.suiteThemePreset || 'kuromi') ||
+    JSON.stringify(prev.activeConversation?.promptCache || null) !== JSON.stringify(next.activeConversation?.promptCache || null) ||
     JSON.stringify(pSet?.metricStageRules || null) !== JSON.stringify(nSet?.metricStageRules || null) ||
     JSON.stringify(pSet?.contextChannelColors || null) !== JSON.stringify(nSet?.contextChannelColors || null) ||
     JSON.stringify(pSet?.structurePresets || null) !== JSON.stringify(nSet?.structurePresets || null) ||
     Number(prev.fxRates?.updatedAtMs || 0) !== Number(next.fxRates?.updatedAtMs || 0) ||
-    Number(prev.safetyAudit?.totalCalls || 0) !== Number(next.safetyAudit?.totalCalls || 0)
+    Boolean(prev.safetyAudit?.enabled) !== Boolean(next.safetyAudit?.enabled) ||
+    Number(prev.safetyAudit?.totalCalls || 0) !== Number(next.safetyAudit?.totalCalls || 0) ||
+    Number(prev.safetyAudit?.triggeredCount || 0) !== Number(next.safetyAudit?.triggeredCount || 0) ||
+    Number(prev.safetyAudit?.estCostUsd || 0) !== Number(next.safetyAudit?.estCostUsd || 0)
   ) {
     return false;
   }
@@ -1178,7 +1223,8 @@ export function isEquivalentTelemetry(prev, next) {
     prev.account?.tierName !== next.account?.tierName ||
     prev.account?.tierMultiplier !== next.account?.tierMultiplier ||
     prev.account?.planName !== next.account?.planName ||
-    prev.account?.aiCredits !== next.account?.aiCredits
+    prev.account?.aiCredits !== next.account?.aiCredits ||
+    prev.account?.avatarUrl !== next.account?.avatarUrl
   ) {
     return false;
   }
@@ -1216,11 +1262,15 @@ export function isEquivalentTelemetry(prev, next) {
       pPools[i]?.remainingPct !== nPools[i]?.remainingPct ||
       pPools[i]?.reservedPct !== nPools[i]?.reservedPct ||
       pPools[i]?.reservedLeaseCount !== nPools[i]?.reservedLeaseCount ||
+      pPools[i]?.safetyReviewPct !== nPools[i]?.safetyReviewPct ||
+      pPools[i]?.externalUsedPct !== nPools[i]?.externalUsedPct ||
       pPools[i]?.resetTime !== nPools[i]?.resetTime ||
       pPools[i]?.weeklyUsedPct !== nPools[i]?.weeklyUsedPct ||
       pPools[i]?.weeklyRemainingPct !== nPools[i]?.weeklyRemainingPct ||
       pPools[i]?.weeklyReservedPct !== nPools[i]?.weeklyReservedPct ||
       pPools[i]?.weeklyReservedLeaseCount !== nPools[i]?.weeklyReservedLeaseCount ||
+      pPools[i]?.weeklySafetyReviewPct !== nPools[i]?.weeklySafetyReviewPct ||
+      pPools[i]?.weeklyExternalUsedPct !== nPools[i]?.weeklyExternalUsedPct ||
       pPools[i]?.weeklyResetTime !== nPools[i]?.weeklyResetTime ||
       pPools[i]?.cycle5h?.tokens !== nPools[i]?.cycle5h?.tokens ||
       pPools[i]?.cycle5h?.costUsd !== nPools[i]?.cycle5h?.costUsd ||
@@ -1782,6 +1832,7 @@ export async function selectConversation(
           sessionConsumption: payload.consumption?.session || null,
           sessionPresets: payload.consumption?.sessionPresets || null,
           stepRevision: payload.stepRevision || '',
+          agarmorProxy: payload.agarmorProxy,
         });
         if (!isEquivalentTelemetry(baseTelemetry, mergedTelemetry)) {
           telemetryStore.setState({
@@ -2152,6 +2203,9 @@ export async function saveSettingsPatch(patch) {
     safePatch.autoSwitchAccountPriorities = normalizeAutoSwitchAccountPriorities(
       safePatch.autoSwitchAccountPriorities
     );
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'agyCliPath')) {
+    safePatch.agyCliPath = normalizeAgyCliPath(safePatch.agyCliPath);
   }
   const myRev = ++settingsRevision;
   const prevTelemetry = telemetryStore.getState().telemetry;

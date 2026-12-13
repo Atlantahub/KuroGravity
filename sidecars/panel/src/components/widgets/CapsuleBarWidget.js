@@ -373,7 +373,22 @@ export function resolveMultiSessionCapsuleState(
     0
   );
   const isPureSwarmSubs = runningSubCount > 0 && runningSwarmCount === runningSubCount;
-  const hasWaiting = rawRunningList.some((item) => item.mainActivity?.phase === 'waiting');
+  const isRealUserWait = (act) => {
+    if (!act) return false;
+    if (act.waitingApproval || act.actionKey === 'ask_user') return true;
+    if (act.phase !== 'waiting') return false;
+    return (
+      act.actionKey !== 'waiting_subagent' &&
+      act.actionKey !== 'waiting_swarm' &&
+      act.actionKey !== 'swarm_wait'
+    );
+  };
+  const hasWaiting = rawRunningList.some(
+    (item) =>
+      isRealUserWait(item.mainActivity) ||
+      (Array.isArray(item.subagents) &&
+        item.subagents.some((sub) => sub?.isRunning && isRealUserWait(sub?.liveActivity)))
+  );
   const multiBtnText =
     runningCount > 0
       ? runningSubCount > 0

@@ -93,6 +93,7 @@ import {
   CAPSULE_HOST_ID,
   PORTAL_HOST_ID,
   TOPBAR_ACTIONS_HOST_ID,
+  TOPBAR_ARMOR_HOST_ID,
   attachShadowStyles,
   computeCapsuleLayoutMode,
   findHostComposerTopTarget,
@@ -142,6 +143,7 @@ export function mountWindowOverlay() {
   try {
     document.getElementById(CAPSULE_HOST_ID)?.remove?.();
     document.getElementById(TOPBAR_ACTIONS_HOST_ID)?.remove?.();
+    document.getElementById(TOPBAR_ARMOR_HOST_ID)?.remove?.();
     document.getElementById(PORTAL_HOST_ID)?.remove?.();
   } catch {
     // 忽略残留节点清理异常
@@ -330,6 +332,110 @@ export function mountWindowOverlay() {
   let patchedTopbarActionToolbar = null;
   let patchedTopbarActionToolbarPrevMargin = '';
 
+  // 顶栏居中独立「碎甲弹代理（Agarmor Divert）」实时状态 HUD 宿主
+  const topbarArmorHost = document.createElement('div');
+  topbarArmorHost.id = TOPBAR_ARMOR_HOST_ID;
+  topbarArmorHost.className = 'wm-capsule-host wm-topbar-armor-host';
+  topbarArmorHost.setAttribute('data-dock', 'titlebar');
+  topbarArmorHost.setAttribute('data-layout', 'wide');
+  topbarArmorHost.setAttribute('data-agy-zh-guard', '1');
+  topbarArmorHost.addEventListener?.('mousedown', (e) => e.stopPropagation?.());
+  topbarArmorHost.addEventListener?.('click', (e) => e.stopPropagation?.());
+  topbarArmorHost.addEventListener?.('keydown', (e) => {
+    if (e?.key !== 'Escape') {
+      e.stopPropagation?.();
+    }
+  });
+  const topbarArmorShadow = topbarArmorHost.attachShadow({ mode: 'open' });
+  attachShadowStyles(topbarArmorShadow, stylesCss, { slimCapsule: true });
+
+  let armorHoverOpen = false;
+  let armorHoverLeaveTimer = null;
+  let isArmorReprobing = false;
+  let isArmorToggling = false;
+  let armorCompactMode = false;
+  let patchedArmorTitlebarEl = null;
+  let patchedArmorTitlebarPrevPos = '';
+
+  function clearArmorHoverLeaveTimer() {
+    if (armorHoverLeaveTimer) {
+      clearTimeout(armorHoverLeaveTimer);
+      armorHoverLeaveTimer = null;
+    }
+  }
+
+  function scheduleArmorHoverClose() {
+    clearArmorHoverLeaveTimer();
+    armorHoverLeaveTimer = setTimeout(() => {
+      armorHoverLeaveTimer = null;
+      setArmorHoverOpen(false);
+    }, 160);
+  }
+
+  function restorePatchedArmorTitlebarPosition() {
+    if (!patchedArmorTitlebarEl) return;
+    try {
+      if (patchedArmorTitlebarEl.style) {
+        patchedArmorTitlebarEl.style.position = patchedArmorTitlebarPrevPos;
+      }
+    } catch {}
+    patchedArmorTitlebarEl = null;
+    patchedArmorTitlebarPrevPos = '';
+  }
+
+  const armorDot = h('span', { className: 'wm-multi-dot wm-armor-dot', 'aria-hidden': 'true' });
+  const armorLabel = h('span', {
+    className: 'wm-multi-label wm-armor-label',
+    text: t('armor.checking'),
+  });
+  const armorBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'wm-multi-btn wm-armor-btn',
+      'data-agy-zh-guard': '1',
+      'aria-label': t('armor.ariaHud'),
+      onClick: async (e) => {
+        e.stopPropagation();
+        if (!popoverOpen && !multiPinned && !armorHoverOpen) {
+          setArmorHoverOpen(true);
+        }
+        if (isArmorReprobing) return;
+        isArmorReprobing = true;
+        patchClasses(armorBtn, { 'is-probing': true });
+        try {
+          await fetchTelemetry({ force: true });
+        } catch {
+          // 忽略手动探活异常
+        } finally {
+          isArmorReprobing = false;
+          patchClasses(armorBtn, { 'is-probing': false });
+        }
+      },
+      onContextmenu: (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void fetchTelemetry({ force: true });
+      },
+      onMouseenter: (e) => {
+        recordPointerCoords(e);
+        clearArmorHoverLeaveTimer();
+        if (!popoverOpen && !multiPinned) {
+          if (multiOpen) setMultiOpen(false);
+          if (tooltipOpen) setTooltipOpen(false);
+          if (quotaHoverOpen) setQuotaHoverOpen(false);
+          setArmorHoverOpen(true);
+        }
+      },
+      onMouseleave: (e) => {
+        recordPointerCoords(e);
+        scheduleArmorHoverClose();
+      },
+    },
+    [armorDot, armorLabel]
+  );
+  topbarArmorShadow.appendChild(armorBtn);
+
   // 对话输入栏上方独立「AI 额度条」Shadow Host（始终随选中模型动态切换当前池 5h / 周限额）
   const composerQuotaHost = document.createElement('div');
   composerQuotaHost.id = COMPOSER_QUOTA_HOST_ID;
@@ -475,12 +581,20 @@ export function mountWindowOverlay() {
         try {
           const res = await triggerPluginUpdate();
           if (!res?.ok) {
+            if (typeof openSuiteStageFn === 'function') {
+              openSuiteStageFn('suite');
+            } else {
+              uiStore.setState({ activeView: 'settings' });
+              setPopoverOpen(true);
+            }
+          }
+        } catch {
+          if (typeof openSuiteStageFn === 'function') {
+            openSuiteStageFn('suite');
+          } else {
             uiStore.setState({ activeView: 'settings' });
             setPopoverOpen(true);
           }
-        } catch {
-          uiStore.setState({ activeView: 'settings' });
-          setPopoverOpen(true);
         } finally {
           isTopbarUpdating = false;
           patchClasses(topbarUpdateBtn, { 'is-updating': false });
@@ -789,6 +903,7 @@ export function mountWindowOverlay() {
       background: linear-gradient(135deg, #563a9c 0%, #7c56cf 58%, #9c7ae6 100%);
       color: #ffffff;
       border: 1px solid rgba(179, 136, 255, 0.36);
+      box-shadow: 0 1px 6px -1px rgba(124, 77, 219, 0.34);
     }
     :host([data-kuromi-theme="on"][data-theme-preset="claude"]) .wm-topbar-account-btn {
       background: #efe7da;
@@ -846,8 +961,6 @@ export function mountWindowOverlay() {
     :host([data-kuromi-theme="on"][data-theme-preset="claude"]) .wm-account-tier-tag.tier-ultra {
       background: linear-gradient(135deg, #b54d28 0%, #d97757 100%);
       border-color: rgba(240, 163, 126, 0.36);
-    }
-      box-shadow: 0 1px 6px -1px rgba(124, 77, 219, 0.34);
     }
     .wm-account-tier-tag.tier-plus {
       background: rgba(156, 128, 224, 0.16);
@@ -1002,10 +1115,32 @@ export function mountWindowOverlay() {
     syncTopbarAccountOptions();
     if (topbarAccountMenuOpen) renderAccountMenuItems();
     try {
-      await callSidecarApi('/api/accounts/update', {
+      let res = await callSidecarApi('/api/accounts/update', {
         method: 'POST',
-        body: { action: 'setTier', email: key, tier: nextTier },
+        body: {
+          action: 'setTier',
+          email: key,
+          tier: nextTier,
+          ...(topbarAccountNonce ? { actionNonce: topbarAccountNonce } : {}),
+        },
       });
+      if (typeof res?.actionNonce === 'string' && res.actionNonce) {
+        topbarAccountNonce = res.actionNonce;
+      }
+      if (res?.error === 'invalidActionNonce' && topbarAccountNonce) {
+        res = await callSidecarApi('/api/accounts/update', {
+          method: 'POST',
+          body: {
+            action: 'setTier',
+            email: key,
+            tier: nextTier,
+            actionNonce: topbarAccountNonce,
+          },
+        });
+        if (typeof res?.actionNonce === 'string' && res.actionNonce) {
+          topbarAccountNonce = res.actionNonce;
+        }
+      }
     } catch {}
   }
 
@@ -1084,7 +1219,7 @@ export function mountWindowOverlay() {
       name: liveName || prev.name || '',
       avatarUrl: liveAvatar || prev.avatarUrl || '',
       tier,
-      manualTier: '',
+      manualTier: prev.manualTier || '',
       tierId,
       tierName,
       gemini5hPct: g5h ? g5h.remainingPct : (parseOptionalPct(prev.gemini5hPct)),
@@ -1104,7 +1239,10 @@ export function mountWindowOverlay() {
       if (!k || !info || typeof info !== 'object') continue;
       const prev = topbarAccountMetaMap.get(k) || {};
       const infoPct = parseOptionalPct(info.gemini5hPct);
+      const infoManualTier = normalizeAccountTier(info.manualTier);
+      const resolvedManualTier = infoManualTier || normalizeAccountTier(prev.manualTier) || '';
       const resolvedTier =
+        resolvedManualTier ||
         normalizeAccountTier(info.tierId, info.tierName, info.tier) ||
         normalizeAccountTier(prev.tierId, prev.tierName, prev.tier) ||
         '';
@@ -1113,7 +1251,7 @@ export function mountWindowOverlay() {
         name: String(info.name || prev.name || '').trim(),
         avatarUrl: info.avatarUrl || prev.avatarUrl || '',
         tier: resolvedTier,
-        manualTier: '',
+        manualTier: resolvedManualTier,
         tierId: info.tierId || prev.tierId || '',
         tierName: info.tierName || prev.tierName || '',
         gemini5hPct: infoPct !== null ? infoPct : parseOptionalPct(prev.gemini5hPct),
@@ -1285,7 +1423,7 @@ export function mountWindowOverlay() {
         const meta = topbarAccountMetaMap.get(email) || {};
         const displayName = meta.name || shortEmail;
         const initial = ((displayName || shortEmail)[0] || 'U').toUpperCase();
-        const tier = normalizeAccountTier(meta.tierId, meta.tierName, meta.tier);
+        const tier = normalizeAccountTier(meta.manualTier, meta.tierId, meta.tierName, meta.tier);
         const qWinLabel = meta.quotaWindow || '5h';
         let pct = parseOptionalPct(meta.gemini5hPct);
         const resetMs = meta.resetTime ? Date.parse(meta.resetTime) : NaN;
@@ -1445,7 +1583,12 @@ export function mountWindowOverlay() {
       patchAttr(topbarAccountEmail, 'hidden', true);
     }
 
-    const tier = normalizeAccountTier(activeMeta?.tierId, activeMeta?.tierName, activeMeta?.tier);
+    const tier = normalizeAccountTier(
+      activeMeta?.manualTier,
+      activeMeta?.tierId,
+      activeMeta?.tierName,
+      activeMeta?.tier
+    );
     if (tier) {
       patchText(topbarAccountTierTag, tier.toUpperCase());
       topbarAccountTierTag.className = `wm-account-tier-tag tier-${tier}`;
@@ -1485,6 +1628,17 @@ export function mountWindowOverlay() {
   const topbarRestartIcon = createSvgIcon('refresh', { size: 12 });
   const topbarRestartLabel = h('span', { text: '重启' });
   let isTopbarRestarting = false;
+  let topbarRestartResetTimer = null;
+  function resetTopbarRestartBtn() {
+    if (topbarRestartResetTimer) {
+      clearTimeout(topbarRestartResetTimer);
+      topbarRestartResetTimer = null;
+    }
+    isTopbarRestarting = false;
+    patchClasses(topbarRestartBtn, { 'is-restarting': false });
+    patchText(topbarRestartLabel, '重启');
+    patchAttr(topbarRestartBtn, 'disabled', false);
+  }
 
   const topbarRestartBtn = h(
     'button',
@@ -1500,21 +1654,19 @@ export function mountWindowOverlay() {
         patchClasses(topbarRestartBtn, { 'is-restarting': true });
         patchText(topbarRestartLabel, '重启中…');
         patchAttr(topbarRestartBtn, 'disabled', true);
+        if (topbarRestartResetTimer) clearTimeout(topbarRestartResetTimer);
+        topbarRestartResetTimer = setTimeout(() => {
+          if (!disposed) resetTopbarRestartBtn();
+        }, 9000);
         try {
           const res = await triggerBridgeHostRelaunch();
           if (res?.ok === false) {
             alert('重启失败: ' + (res?.error || '无法定位 Antigravity 进程'));
-            isTopbarRestarting = false;
-            patchClasses(topbarRestartBtn, { 'is-restarting': false });
-            patchText(topbarRestartLabel, '重启');
-            patchAttr(topbarRestartBtn, 'disabled', false);
+            resetTopbarRestartBtn();
           }
         } catch (err) {
           alert('重启异常: ' + (err?.message || err));
-          isTopbarRestarting = false;
-          patchClasses(topbarRestartBtn, { 'is-restarting': false });
-          patchText(topbarRestartLabel, '重启');
-          patchAttr(topbarRestartBtn, 'disabled', false);
+          resetTopbarRestartBtn();
         }
       },
     },
@@ -1639,6 +1791,33 @@ export function mountWindowOverlay() {
     },
     [quotaHoverBodyEl]
   );
+
+  // 顶栏居中碎甲弹代理（Agarmor Divert）悬浮状态详情卡片
+  const armorHoverBodyEl = h('div', {
+    className: 'wm-armor-pop-body',
+    'data-agy-zh-guard': '1',
+  });
+  const armorHoverEl = h(
+    'div',
+    {
+      className: 'wm-hover-tip wm-armor-hover-panel',
+      'data-agy-zh-guard': '1',
+      hidden: true,
+    },
+    [armorHoverBodyEl]
+  );
+  armorHoverEl.addEventListener?.('mouseenter', () => {
+    clearArmorHoverLeaveTimer();
+  });
+  armorHoverEl.addEventListener?.('mouseleave', () => {
+    scheduleArmorHoverClose();
+  });
+  armorHoverEl.addEventListener?.('mousedown', (e) => {
+    e.stopPropagation?.();
+  });
+  armorHoverEl.addEventListener?.('click', (e) => {
+    e.stopPropagation?.();
+  });
 
   // 左侧多会话实时看板浮层（受控复用 LiveActivityWidget，保持零硬编码与同一套计时器状态机）
   const multiPinBadge = h('span', {
@@ -2056,13 +2235,9 @@ export function mountWindowOverlay() {
     const curTel = telemetryStore.getState().telemetry;
     applyAppearanceToRoot(suiteStageHost, curTel?.settings, {
       includeFontScale: true,
-      themeEnabled: curTel?.suiteThemeEnabled,
-      themePreset: curTel?.suiteThemePreset,
     });
     applyAppearanceToRoot(consoleInst.el, curTel?.settings, {
       includeFontScale: true,
-      themeEnabled: curTel?.suiteThemeEnabled,
-      themePreset: curTel?.suiteThemePreset,
     });
     consoleInst.refs.onOpen(tabKey || 'suite');
     syncPromptCacheOverlayAlert(curTel);
@@ -2115,6 +2290,7 @@ export function mountWindowOverlay() {
   function syncPortalAppearance(settings) {
     applyAppearanceToRoot(capsuleHost, settings, { includeFontScale: false });
     applyAppearanceToRoot(topbarActionsHost, settings, { includeFontScale: false });
+    applyAppearanceToRoot(topbarArmorHost, settings, { includeFontScale: false });
     applyAppearanceToRoot(composerQuotaHost, settings, { includeFontScale: false });
     applyAppearanceToRoot(sidebarAccountHost, settings, { includeFontScale: false });
     applyAppearanceToRoot(portalHost, settings, { includeFontScale: true });
@@ -2129,6 +2305,7 @@ export function mountWindowOverlay() {
     const colorScheme = portalHost.getAttribute?.('data-color-scheme') || 'light';
     const kuromiTheme = portalHost.getAttribute?.('data-kuromi-theme') || 'on';
     const themePreset = portalHost.getAttribute?.('data-theme-preset') || 'kuromi';
+    const modernUi = portalHost.getAttribute?.('data-modern-ui') || 'true';
     for (const el of [popoverEl, hoverTipEl, quotaHoverEl, multiPanelEl, topbarAccountMenu, cacheAlertToastEl]) {
       if (!el) continue;
       if (el.getAttribute?.('data-font-scale') !== scaleKey) {
@@ -2143,8 +2320,8 @@ export function mountWindowOverlay() {
       if (el.getAttribute?.('data-theme-preset') !== themePreset) {
         el.setAttribute?.('data-theme-preset', themePreset);
       }
-      if (el.getAttribute?.('data-modern-ui') !== 'true') {
-        el.setAttribute?.('data-modern-ui', 'true');
+      if (el.getAttribute?.('data-modern-ui') !== modernUi) {
+        el.setAttribute?.('data-modern-ui', modernUi);
       }
       if (fontScaleVar) el.style?.setProperty?.('--ui-font-scale', fontScaleVar);
       else el.style?.removeProperty?.('--ui-font-scale');
@@ -2257,6 +2434,7 @@ export function mountWindowOverlay() {
   portalShadow.appendChild(multiPanelEl);
   portalShadow.appendChild(hoverTipEl);
   portalShadow.appendChild(quotaHoverEl);
+  portalShadow.appendChild(armorHoverEl);
   portalShadow.appendChild(popoverEl);
   portalShadow.appendChild(topbarAccountMenu);
   portalShadow.appendChild(cacheAlertGlowEl);
@@ -2463,6 +2641,7 @@ export function mountWindowOverlay() {
             portalHost.style.removeProperty?.(k);
             capsuleHost.style.removeProperty?.(k);
             topbarActionsHost.style.removeProperty?.(k);
+            topbarArmorHost.style.removeProperty?.(k);
             composerQuotaHost.style.removeProperty?.(k);
             suiteStageHost.style.removeProperty?.(k);
           }
@@ -2523,6 +2702,7 @@ export function mountWindowOverlay() {
             portalHost.style.setProperty?.(cssVar, val);
             capsuleHost.style.setProperty?.(cssVar, val);
             topbarActionsHost.style.setProperty?.(cssVar, val);
+            topbarArmorHost.style.setProperty?.(cssVar, val);
             composerQuotaHost.style.setProperty?.(cssVar, val);
             suiteStageHost.style.setProperty?.(cssVar, val);
             mirroredThemeVars.set(cssVar, val);
@@ -2542,6 +2722,11 @@ export function mountWindowOverlay() {
             topbarActionsHost.style.removeProperty(cssVar);
           } else {
             topbarActionsHost.style.setProperty?.(cssVar, '');
+          }
+          if (typeof topbarArmorHost.style.removeProperty === 'function') {
+            topbarArmorHost.style.removeProperty(cssVar);
+          } else {
+            topbarArmorHost.style.setProperty?.(cssVar, '');
           }
           if (typeof composerQuotaHost.style.removeProperty === 'function') {
             composerQuotaHost.style.removeProperty(cssVar);
@@ -2841,7 +3026,11 @@ export function mountWindowOverlay() {
           if (rightGroup && rightGroup !== titlebar) {
             const auxOpen =
               typeof document.querySelector === 'function' &&
-              Boolean(document.querySelector('[data-testid="aux-pane-sash"]'));
+              Boolean(
+                document.querySelector(
+                  '[data-testid="aux-pane-sash"], [data-split-sash="true"], [data-side-panel-body]'
+                )
+              );
             const root =
               typeof document.querySelector === 'function'
                 ? document.querySelector('div.h-screen.w-screen')
@@ -2880,6 +3069,15 @@ export function mountWindowOverlay() {
   function positionFloatingElements() {
     if (disposed || !capsuleBtn.getBoundingClientRect) return;
     try {
+      if (topbarAccountMenuOpen) {
+        positionAccountMenu();
+      }
+      if (quotaHoverOpen) {
+        positionQuotaHoverPanel();
+      }
+      if (armorHoverOpen) {
+        positionArmorHoverPanel();
+      }
       const capRectRaw = capsuleBtn.getBoundingClientRect();
       const hasVisibleCap = Boolean(capRectRaw && (capRectRaw.width > 0 || capRectRaw.height > 0));
       const bRect = hasVisibleCap ? capRectRaw : quotaBarEl.getBoundingClientRect?.();
@@ -3078,12 +3276,6 @@ export function mountWindowOverlay() {
         hoverTipEl.style.left = `${left}px`;
       }
 
-      if (topbarAccountMenuOpen) {
-        positionAccountMenu();
-      }
-      if (quotaHoverOpen) {
-        positionQuotaHoverPanel();
-      }
     } catch {
       // 忽略定位异常
     }
@@ -3094,6 +3286,9 @@ export function mountWindowOverlay() {
     const dockTarget = dockOverride === undefined ? getFastRuntimeDockTarget() : dockOverride;
     if (dockTarget?.kind === 'sidebar-hidden') {
       syncSidebarAccountAlignment();
+      if (topbarAccountMenuOpen || quotaHoverOpen) {
+        positionFloatingElements();
+      }
       return;
     }
     const avail = measureAvailableTitlebarWidth(dockTarget);
@@ -3125,9 +3320,10 @@ export function mountWindowOverlay() {
     ) {
       updateFixedFallbackPosition();
     }
-    if (popoverOpen || tooltipOpen || multiOpen) {
+    if (popoverOpen || tooltipOpen || multiOpen || topbarAccountMenuOpen || quotaHoverOpen || armorHoverOpen) {
       positionFloatingElements();
     }
+    updateArmorHudLayout();
   }
 
   let resizeObserver = null;
@@ -3162,7 +3358,9 @@ export function mountWindowOverlay() {
     if (disposed || typeof document === 'undefined') return;
     try {
       const parent = sidebarAccountHost.parentElement;
-      const mbody = document.querySelector('[data-main-content-body]');
+      const mbody =
+        (suiteStageActive ? document.getElementById(SUITE_STAGE_ID) : null) ||
+        document.querySelector('[data-main-content-body]');
       let desired = sidebarAccountHost.getAttribute('data-kuromi-theme') === 'on' ? 6 : 0;
       if (parent && mbody) {
         const pRect = parent.getBoundingClientRect();
@@ -3251,6 +3449,478 @@ export function mountWindowOverlay() {
   let modelTriggerObserver = null;
   let quotaBarRafId = 0;
   let quotaHoverOpen = false;
+
+  function formatArmorUptimeShort(secRaw) {
+    const sec = Number(secRaw);
+    if (!Number.isFinite(sec) || sec < 0) return '--';
+    if (sec < 60) return `${Math.round(sec)}s`;
+    const mins = Math.floor(sec / 60);
+    if (mins < 60) return `${mins}m ${Math.round(sec % 60)}s`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ${mins % 60}m`;
+    const days = Math.floor(hours / 24);
+    return `${days}d ${hours % 24}h`;
+  }
+
+  function resolveArmorTitlebarElement() {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') {
+      return null;
+    }
+    const tbDock = resolveTitlebarDockTarget();
+    if (
+      tbDock?.titlebar &&
+      tbDock.titlebar.getAttribute?.('data-has-browser-hole') !== 'true'
+    ) {
+      return tbDock.titlebar;
+    }
+    const headerEl = document.querySelector(
+      '[data-main-content-header]:not([data-has-browser-hole="true"])'
+    );
+    if (headerEl?.getBoundingClientRect) {
+      const r = headerEl.getBoundingClientRect();
+      if (r.width > 40 && r.height >= 24 && r.height <= 68) return headerEl;
+    }
+    const menuEl = document.querySelector(
+      '[data-testid="title-menu-bar"]:not([data-has-browser-hole="true"])'
+    );
+    if (menuEl?.getBoundingClientRect) {
+      const r = menuEl.getBoundingClientRect();
+      if (r.width > 40 && r.height >= 24 && r.height <= 68) return menuEl;
+    }
+    return null;
+  }
+
+  function ensureTopbarArmorDocked() {
+    if (disposed || typeof document === 'undefined') return;
+    const curTel = telemetryStore.getState().telemetry;
+    if (isIdeExtensionChatFrame() || curTel?.endpoint?.isRemote) {
+      clearArmorHoverLeaveTimer();
+      setArmorHoverOpen(false);
+      restorePatchedArmorTitlebarPosition();
+      try {
+        topbarArmorHost.remove();
+      } catch {}
+      return;
+    }
+
+    const tbEl = resolveArmorTitlebarElement();
+    if (tbEl) {
+      if (patchedArmorTitlebarEl && patchedArmorTitlebarEl !== tbEl) {
+        restorePatchedArmorTitlebarPosition();
+      }
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        try {
+          const pos = String(window.getComputedStyle(tbEl)?.position || '');
+          if (pos === 'static') {
+            patchedArmorTitlebarEl = tbEl;
+            patchedArmorTitlebarPrevPos = tbEl.style?.position || '';
+            if (tbEl.style) tbEl.style.position = 'relative';
+          }
+        } catch {}
+      }
+      const lastChild = tbEl.lastElementChild || null;
+      if (topbarArmorHost.parentElement !== tbEl) {
+        if (lastChild && lastChild !== tbEl.firstElementChild) {
+          tbEl.insertBefore(topbarArmorHost, lastChild);
+        } else {
+          tbEl.appendChild(topbarArmorHost);
+        }
+      }
+      patchAttr(topbarArmorHost, 'data-dock', 'titlebar');
+      patchAttr(topbarArmorHost, 'hidden', false);
+      updateArmorHudLayout(tbEl);
+      return;
+    }
+
+    restorePatchedArmorTitlebarPosition();
+    const bodyOrDoc = document.body || document.documentElement;
+    if (bodyOrDoc) {
+      if (topbarArmorHost.parentElement !== bodyOrDoc) {
+        bodyOrDoc.appendChild(topbarArmorHost);
+      }
+      patchAttr(topbarArmorHost, 'data-dock', 'fixed');
+      patchAttr(topbarArmorHost, 'hidden', false);
+      updateArmorHudLayout(null);
+    }
+  }
+
+  function updateArmorHudLayout(tbOverride = undefined) {
+    if (disposed || !topbarArmorHost.isConnected) return;
+    try {
+      const tbEl =
+        tbOverride !== undefined
+          ? tbOverride
+          : topbarArmorHost.getAttribute('data-dock') === 'titlebar'
+            ? topbarArmorHost.parentElement
+            : null;
+      if (!tbEl?.getBoundingClientRect) {
+        patchStyleVar(topbarArmorHost, '--wm-armor-shift-x', '0px');
+        return;
+      }
+      const tbRect = tbEl.getBoundingClientRect();
+      if (tbRect.width <= 0 || tbRect.height <= 0) return;
+
+      let leftLimit = tbRect.left + 16;
+      const firstChild = tbEl.firstElementChild;
+      if (firstChild && firstChild !== topbarArmorHost) {
+        const fcRect = firstChild.getBoundingClientRect?.();
+        const maxLeftCap = tbRect.left + Math.round(tbRect.width * 0.44);
+        if (fcRect && fcRect.width > 0 && fcRect.right < tbRect.left + tbRect.width * 0.48) {
+          leftLimit = Math.max(leftLimit, Math.min(maxLeftCap, Math.ceil(fcRect.right)));
+        } else if (typeof firstChild.querySelectorAll === 'function') {
+          const innerItems = firstChild.querySelectorAll(
+            '[data-testid="breadcrumb-segment"], button, a, h1, h2, span'
+          );
+          let maxInnerRight = leftLimit;
+          for (const node of innerItems) {
+            if (!node?.getBoundingClientRect) continue;
+            const nr = node.getBoundingClientRect();
+            if (nr.width <= 0 || nr.height <= 0) continue;
+            if (fcRect && nr.width >= fcRect.width - 12) continue;
+            if (nr.right > maxInnerRight && nr.right <= maxLeftCap) {
+              maxInnerRight = Math.ceil(nr.right);
+            }
+          }
+          leftLimit = maxInnerRight;
+        }
+      }
+
+      let rightLimit = tbRect.right - (isMac() ? 16 : 144);
+      const rightCandidates = [
+        capsuleHost.isConnected && tbEl.contains(capsuleHost) ? capsuleHost : null,
+        topbarActionsHost.isConnected && tbEl.contains(topbarActionsHost)
+          ? topbarActionsHost
+          : null,
+        tbEl.lastElementChild &&
+        tbEl.lastElementChild !== topbarArmorHost &&
+        tbEl.lastElementChild !== firstChild
+          ? tbEl.lastElementChild
+          : null,
+      ];
+      for (const cand of rightCandidates) {
+        const cr = cand?.getBoundingClientRect?.();
+        if (cr && cr.width > 0 && cr.height > 0 && cr.left > tbRect.left + 48) {
+          rightLimit = Math.min(rightLimit, Math.floor(cr.left));
+        }
+      }
+
+      const gap = rightLimit - leftLimit;
+      if (gap < 68) {
+        patchAttr(armorBtn, 'hidden', true);
+        if (armorHoverOpen) setArmorHoverOpen(false);
+        return;
+      }
+      patchAttr(armorBtn, 'hidden', false);
+
+      const nextCompact = armorCompactMode ? gap < 152 : gap < 134;
+      if (nextCompact !== armorCompactMode) {
+        armorCompactMode = nextCompact;
+        renderArmorHudState(telemetryStore.getState().telemetry);
+      }
+
+      const btnW = Math.ceil(armorBtn.getBoundingClientRect?.().width || (armorCompactMode ? 68 : 114));
+      const idealCenter = tbRect.left + tbRect.width / 2;
+      let center = idealCenter;
+      if (center + btnW / 2 > rightLimit - 8) {
+        center = rightLimit - 8 - btnW / 2;
+      }
+      if (center - btnW / 2 < leftLimit + 8) {
+        center = Math.min(rightLimit - 8 - btnW / 2, leftLimit + 8 + btnW / 2);
+      }
+      const shiftPx = Math.round(center - idealCenter);
+      patchStyleVar(topbarArmorHost, '--wm-armor-shift-x', `${shiftPx}px`);
+    } catch {
+      // 忽略居中测量异常
+    }
+  }
+
+  function positionArmorHoverPanel() {
+    if (disposed || !armorHoverOpen) return;
+    try {
+      const aRect = armorBtn.getBoundingClientRect?.();
+      if (!aRect || (aRect.width === 0 && aRect.height === 0)) return;
+      const vw = Number(window.innerWidth || 1280);
+      const navRight = getLeftSidebarRightEdge(vw);
+      const minLeft = navRight > 0 ? Math.max(12, navRight + 12) : 12;
+      const rawW =
+        Number(armorHoverEl.offsetWidth) ||
+        Number(armorHoverEl.getBoundingClientRect?.().width) ||
+        296;
+      const tipW = Math.min(rawW, Math.max(240, vw - minLeft - 12));
+      const top = Math.max(36, Math.round(aRect.bottom + 6));
+      let left = Math.round((aRect.left + aRect.right) / 2 - tipW / 2);
+      left = Math.min(left, vw - tipW - 12);
+      left = Math.max(minLeft, left);
+      patchClasses(armorHoverEl, { 'is-above': false });
+      armorHoverEl.style.top = `${top}px`;
+      armorHoverEl.style.left = `${left}px`;
+    } catch {}
+  }
+
+  let lastArmorHoverSig = '';
+
+  async function handleArmorToggle(targetEnabled) {
+    if (disposed || isArmorToggling) return;
+    const desired = Boolean(targetEnabled);
+    isArmorToggling = true;
+    lastArmorHoverSig = '';
+    renderArmorHoverPanel(telemetryStore.getState().telemetry);
+    try {
+      const res = await callSidecarApi('/api/settings', {
+        method: 'POST',
+        body: { __agarmorAction: 'toggle', enabled: desired },
+      });
+      if (res?.agarmorProxy && typeof res.agarmorProxy === 'object') {
+        const cur = telemetryStore.getState().telemetry;
+        if (cur) {
+          telemetryStore.setState({
+            telemetry: {
+              ...cur,
+              agarmorProxy: res.agarmorProxy,
+            },
+          });
+        }
+      }
+      void fetchTelemetry({ force: true });
+    } catch {
+      void fetchTelemetry({ force: true });
+    } finally {
+      isArmorToggling = false;
+      lastArmorHoverSig = '';
+      const latest = telemetryStore.getState().telemetry;
+      renderArmorHudState(latest);
+      renderArmorHoverPanel(latest);
+    }
+  }
+
+  function renderArmorHoverPanel(telemetry) {
+    if (disposed || !armorHoverOpen) return;
+    const ag = telemetry?.agarmorProxy || null;
+    const port = Number(ag?.port || 50100);
+    const alive = Boolean(ag?.alive);
+    const mode = String(ag?.mode || (alive ? 'inject' : ''));
+    const isPass = alive && (ag?.enabled === false || mode === 'passthrough');
+    const isLoaded = alive && !isPass;
+    const tone = !alive ? 'tone-danger' : isPass ? 'tone-warn' : 'tone-ok';
+    const badgeState = !ag
+      ? '...'
+      : !alive
+        ? t('armor.stateOffline')
+        : isPass
+          ? t('armor.statePass')
+          : t('armor.stateOnline');
+    const sig = JSON.stringify([
+      i18nStore.getState().locale,
+      Boolean(ag),
+      alive,
+      isLoaded,
+      isArmorToggling,
+      port,
+      mode,
+      ag?.configuredMode || '',
+      ag?.frame || '',
+      Boolean(ag?.probeGate),
+      ag?.egress || '',
+      ag?.requests || 0,
+      ag?.shaped || 0,
+      ag?.bypassed || 0,
+      ag?.sysCacheHits || 0,
+      ag?.probeRetries || 0,
+      ag?.uptimeSec ?? null,
+      ag?.latencyMs ?? null,
+      ag?.error || '',
+    ]);
+    if (sig === lastArmorHoverSig) return;
+    lastArmorHoverSig = sig;
+
+    const headEl = h('div', { className: 'wm-armor-pop-head' }, [
+      h('span', { className: 'wm-armor-pop-title' }, [
+        h('span', { className: `wm-armor-pop-dot ${tone}`, 'aria-hidden': 'true' }),
+        h('span', { text: t('armor.hoverTitle') }),
+      ]),
+      h('span', { className: `wm-armor-pop-badge ${tone}`, text: `:${port} · ${badgeState}` }),
+    ]);
+
+    const makeRow = (k, v) =>
+      h('div', { className: 'wm-armor-pop-row' }, [
+        h('span', { className: 'wm-armor-pop-key', text: k }),
+        h('span', { className: 'wm-armor-pop-val', text: v, title: v }),
+      ]);
+
+    const children = [headEl];
+
+    if (alive) {
+      const switchRowEl = h('div', { className: 'wm-armor-switch-row' }, [
+        h('span', {
+          className: 'wm-armor-pop-key',
+          text: isArmorToggling ? t('armor.switching') : t('armor.rowSwitch'),
+        }),
+        h(
+          'div',
+          {
+            className: `wm-armor-seg-group${isArmorToggling ? ' is-busy' : ''}`,
+            role: 'group',
+          },
+          [
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `wm-armor-seg-btn${isLoaded ? ' is-active tone-ok' : ''}`,
+                disabled: isArmorToggling,
+                'aria-pressed': isLoaded ? 'true' : 'false',
+                'aria-label': t('armor.ariaSwitchLoad'),
+                onClick: (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!isLoaded) void handleArmorToggle(true);
+                },
+              },
+              [
+                h('span', { className: 'wm-armor-seg-dot', 'aria-hidden': 'true' }),
+                h('span', { text: t('armor.actionLoad') }),
+              ]
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `wm-armor-seg-btn${isPass ? ' is-active tone-warn' : ''}`,
+                disabled: isArmorToggling,
+                'aria-pressed': isPass ? 'true' : 'false',
+                'aria-label': t('armor.ariaSwitchUnload'),
+                onClick: (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!isPass) void handleArmorToggle(false);
+                },
+              },
+              [
+                h('span', { className: 'wm-armor-seg-dot', 'aria-hidden': 'true' }),
+                h('span', { text: t('armor.actionUnload') }),
+              ]
+            ),
+          ]
+        ),
+      ]);
+      children.push(switchRowEl);
+    }
+
+    const rows = [];
+    if (alive) {
+      const gateLabel = ag?.probeGate ? t('armor.gateOn') : t('armor.gateOff');
+      const modeDetail = isPass
+        ? t('armor.modeUnloaded')
+        : ag?.frame
+          ? `${mode} (${ag.frame} · ${gateLabel})`
+          : `${mode} · ${gateLabel}`;
+      rows.push(makeRow(t('armor.rowMode'), modeDetail));
+      rows.push(makeRow(t('armor.rowEgress'), ag?.egress || 'direct'));
+      const bypassCount = Number(ag?.bypassed || 0);
+      rows.push(
+        makeRow(
+          t('armor.rowTraffic'),
+          isPass || bypassCount > 0
+            ? t('armor.trafficBypassSummary', {
+                req: Number(ag?.requests || 0),
+                shaped: Number(ag?.shaped || 0),
+                bypass: bypassCount,
+              })
+            : t('armor.trafficSummary', {
+                req: Number(ag?.requests || 0),
+                shaped: Number(ag?.shaped || 0),
+                cache: Number(ag?.sysCacheHits || 0),
+              })
+        )
+      );
+      const latStr = ag?.latencyMs != null ? `${ag.latencyMs}ms` : '--';
+      const upStr = formatArmorUptimeShort(ag?.uptimeSec);
+      rows.push(makeRow(t('armor.rowHealth'), `${latStr} · ${upStr}`));
+    } else {
+      rows.push(makeRow(t('armor.rowMode'), `127.0.0.1:${port}`));
+      rows.push(makeRow(t('armor.rowHealth'), ag?.error ? String(ag.error) : t('armor.stateOffline')));
+    }
+
+    children.push(h('div', { className: 'wm-armor-pop-rows' }, rows));
+    if (ag && !alive) {
+      children.push(
+        h('div', {
+          className: 'wm-armor-pop-hint',
+          text: t('armor.offlineHint', { port }),
+        })
+      );
+    }
+    armorHoverBodyEl.replaceChildren(...children);
+  }
+
+  function setArmorHoverOpen(nextOpen) {
+    const targetOpen = Boolean(nextOpen && !disposed);
+    if (targetOpen) {
+      clearArmorHoverLeaveTimer();
+      if (tooltipOpen) setTooltipOpen(false);
+      if (quotaHoverOpen) setQuotaHoverOpen(false);
+    }
+    if (armorHoverOpen === targetOpen) {
+      if (targetOpen) positionArmorHoverPanel();
+      return;
+    }
+    armorHoverOpen = targetOpen;
+    patchClasses(armorBtn, { 'is-open': armorHoverOpen });
+    patchAttr(armorHoverEl, 'hidden', !armorHoverOpen);
+    if (armorHoverOpen) {
+      renderArmorHoverPanel(telemetryStore.getState().telemetry);
+      positionArmorHoverPanel();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => positionArmorHoverPanel());
+      }
+    }
+  }
+
+  function renderArmorHudState(telemetry) {
+    if (disposed) return;
+    const ag = telemetry?.agarmorProxy || null;
+    if (!telemetry || !ag) {
+      patchClasses(armorBtn, {
+        'is-running': false,
+        'is-online': false,
+        'is-waiting': false,
+        'is-passthrough': false,
+        'is-offline': false,
+      });
+      patchText(
+        armorLabel,
+        armorCompactMode ? t('armor.compactOnline') : t('armor.checking')
+      );
+      return;
+    }
+    const alive = Boolean(ag.alive);
+    const isPass = alive && (ag.enabled === false || ag.mode === 'passthrough');
+    const isOnline = alive && !isPass;
+    const isOffline = !alive;
+    patchClasses(armorBtn, {
+      'is-running': isOnline,
+      'is-online': isOnline,
+      'is-waiting': isPass,
+      'is-passthrough': isPass,
+      'is-offline': isOffline,
+    });
+    const nextText = armorCompactMode
+      ? isOnline
+        ? t('armor.compactOnline')
+        : isPass
+          ? t('armor.compactPass')
+          : t('armor.compactOffline')
+      : isOnline
+        ? t('armor.online')
+        : isPass
+          ? t('armor.passthrough')
+          : t('armor.offline');
+    patchText(armorLabel, nextText);
+    if (armorHoverOpen) {
+      renderArmorHoverPanel(telemetry);
+      positionArmorHoverPanel();
+    }
+  }
   let quotaHoverLeaveTimer = null;
   let quotaHoverAnchorEl = null;
 
@@ -3545,10 +4215,12 @@ export function mountWindowOverlay() {
     const isClaudeGpt =
       /claude|opus|sonnet|haiku|gpt|chatgpt|openai|\bo1\b|\bo3\b|\bo4\b|\boss\b/i.test(txt);
     const isArgon = !isClaudeGpt && /\bargon\b/i.test(txt);
+    const isCarbon = !isClaudeGpt && !isArgon && /\bcarbon\b/i.test(txt);
     const isGemini =
       !isClaudeGpt &&
       !isArgon &&
-      /gemini|orchestrator|neon|carbon|hydrogen|flash/i.test(txt);
+      !isCarbon &&
+      /gemini|orchestrator|neon|hydrogen|flash/i.test(txt);
 
     let matched = null;
     if (isClaudeGpt) {
@@ -3561,13 +4233,30 @@ export function mountWindowOverlay() {
         pools.find((p) =>
           /\bargon\b/i.test(`${p?.poolKey || ''} ${p?.poolLabel || ''} ${p?.family || ''}`)
         ) || null;
+    } else if (isCarbon) {
+      matched =
+        pools.find((p) =>
+          /\bcarbon\b/i.test(`${p?.poolKey || ''} ${p?.poolLabel || ''} ${p?.family || ''}`)
+        ) ||
+        pools.find(
+          (p) =>
+            /gemini/i.test(`${p?.poolKey || ''} ${p?.poolLabel || ''} ${p?.family || ''}`) &&
+            !/\bargon\b/i.test(`${p?.poolKey || ''} ${p?.poolLabel || ''}`)
+        ) ||
+        null;
     } else if (isGemini) {
       matched =
         pools.find(
           (p) =>
             /gemini/i.test(`${p?.poolKey || ''} ${p?.poolLabel || ''} ${p?.family || ''}`) &&
+            !/\bargon\b|\bcarbon\b/i.test(`${p?.poolKey || ''} ${p?.poolLabel || ''}`)
+        ) ||
+        pools.find(
+          (p) =>
+            /gemini/i.test(`${p?.poolKey || ''} ${p?.poolLabel || ''} ${p?.family || ''}`) &&
             !/\bargon\b/i.test(`${p?.poolKey || ''} ${p?.poolLabel || ''}`)
-        ) || null;
+        ) ||
+        null;
     }
 
     if (!matched && quotas?.activePool) {
@@ -3584,7 +4273,7 @@ export function mountWindowOverlay() {
     }
     if (!matched) {
       return {
-        poolLabel: isClaudeGpt ? 'Claude' : isArgon ? 'Argon' : 'Gemini',
+        poolLabel: isClaudeGpt ? 'Claude' : isArgon ? 'Argon' : isCarbon ? 'Carbon' : 'Gemini',
         pending: true,
       };
     }
@@ -3801,6 +4490,12 @@ export function mountWindowOverlay() {
       if (popoverOpen) setPopoverOpen(false);
       if (multiOpen) setMultiOpen(false);
       if (tooltipOpen) setTooltipOpen(false);
+      if (armorHoverOpen) setArmorHoverOpen(false);
+      clearArmorHoverLeaveTimer();
+      restorePatchedArmorTitlebarPosition();
+      try {
+        topbarArmorHost.remove();
+      } catch {}
       try {
         capsuleHost.remove();
       } catch {}
@@ -3944,6 +4639,7 @@ export function mountWindowOverlay() {
       updateFixedFallbackPosition();
     }
 
+    ensureTopbarArmorDocked();
     ensureComposerQuotaBarDocked();
     updateResponsiveLayout(dockTarget);
     return Boolean(capsuleHost.isConnected && portalHost.isConnected);
@@ -4173,6 +4869,7 @@ export function mountWindowOverlay() {
     }
 
     if (!telemetry) {
+      renderArmorHudState(null);
       patchClasses(multiBtn, { 'is-running': false, 'is-waiting': false });
       patchCapsuleOdometerText(multiLabel, t('capsule.multiZero'), { resetKey: 'multi' });
       patchText(multiRunningMetaEl, t('multi.loading'));
@@ -4252,6 +4949,7 @@ export function mountWindowOverlay() {
         align: cbAlign,
       });
     }
+    renderArmorHudState(telemetry);
     syncTopbarAccountOptions();
     syncPromptCacheOverlayAlert(telemetry);
 
@@ -4380,6 +5078,7 @@ export function mountWindowOverlay() {
     (st) => st.locale,
     () => {
       patchAttr(multiBtn, 'aria-label', t('capsule.ariaMulti'));
+      patchAttr(armorBtn, 'aria-label', t('armor.ariaHud'));
       patchAttr(capsuleBtn, 'aria-label', t('capsule.ariaMonitor'));
       patchAttr(topbarUpdateBtn, 'aria-label', t('capsule.ariaUpdateTitle'));
       patchAttr(topbarUpdateBtn, 'title', t('capsule.ariaUpdateTitle'));
@@ -4389,6 +5088,7 @@ export function mountWindowOverlay() {
       patchText(multiEmptyTextEl, t('multi.empty'));
       patchText(multiTitleTextEl, t('multi.title'));
       renderCapsuleTelemetry();
+      renderArmorHudState(telemetryStore.getState().telemetry);
       renderComposerQuotaBar();
     }
   );
@@ -4612,6 +5312,14 @@ export function mountWindowOverlay() {
       setQuotaHoverOpen(false);
     }
     if (
+      armorHoverOpen &&
+      !isEventInside(e, armorHoverEl) &&
+      !isEventInside(e, topbarArmorHost)
+    ) {
+      clearArmorHoverLeaveTimer();
+      setArmorHoverOpen(false);
+    }
+    if (
       topbarAccountMenuOpen &&
       !isEventInside(e, topbarAccountMenu) &&
       !isEventInside(e, sidebarAccountHost)
@@ -4635,6 +5343,10 @@ export function mountWindowOverlay() {
         clearQuotaHoverLeaveTimer();
         setQuotaHoverOpen(false);
       }
+      if (armorHoverOpen) {
+        clearArmorHoverLeaveTimer();
+        setArmorHoverOpen(false);
+      }
       if (topbarAccountMenuOpen) {
         setAccountMenuOpen(false);
       }
@@ -4649,6 +5361,10 @@ export function mountWindowOverlay() {
     }
     if (multiOpen && !multiPinned) {
       setMultiOpen(false);
+    }
+    if (armorHoverOpen) {
+      clearArmorHoverLeaveTimer();
+      setArmorHoverOpen(false);
     }
   };
   const onWindowResize = () => scheduleResponsiveLayout();
@@ -4679,6 +5395,10 @@ export function mountWindowOverlay() {
         clearQuotaHoverLeaveTimer();
         setQuotaHoverOpen(false);
       }
+      if (armorHoverOpen) {
+        clearArmorHoverLeaveTimer();
+        setArmorHoverOpen(false);
+      }
       if (multiOpen && !multiPinned) {
         setMultiOpen(false);
       }
@@ -4699,8 +5419,146 @@ export function mountWindowOverlay() {
   let hostDomObserver = null;
   let hostDomRafId = 0;
   let hostDomMicrotaskPending = false;
+  let residentOnboardingRetryCount = 0;
+  let residentOnboardingVerifyTimer = null;
+  const residentOnboardingHidden = new Map();
+
+  function findHostReactStorageService() {
+    try {
+      if (typeof document === 'undefined') return null;
+      const root = document.getElementById('root') || document.body?.firstElementChild;
+      if (!root) return null;
+      const fk = Object.keys(root).find(
+        (k) => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$')
+      );
+      if (!fk) return null;
+      const visited = new Set();
+      const stack = [root[fk]];
+      let steps = 0;
+      while (stack.length && steps < 4000) {
+        const node = stack.pop();
+        if (!node || visited.has(node)) continue;
+        visited.add(node);
+        steps += 1;
+        const vals = [node.memoizedProps?.value, node.memoizedProps?.core, node.stateNode];
+        for (let i = 0; i < vals.length; i += 1) {
+          const cand = vals[i]?.storageService || vals[i]?.core?.storageService;
+          if (cand && typeof cand.get === 'function' && typeof cand.store === 'function') {
+            return cand;
+          }
+        }
+        if (node.child) stack.push(node.child);
+        if (node.sibling) stack.push(node.sibling);
+      }
+    } catch {}
+    return null;
+  }
+
+  function restoreResidentOnboardingHidden() {
+    for (const [el, orig] of residentOnboardingHidden.entries()) {
+      try {
+        if (el && el.style) {
+          el.style.opacity = orig.opacity;
+          el.style.pointerEvents = orig.pointerEvents;
+        }
+      } catch {}
+    }
+    residentOnboardingHidden.clear();
+  }
+
+  function dismissHotSwitchOnboardingModalIfPresent() {
+    if (disposed || typeof document === 'undefined') return;
+    try {
+      if (typeof window !== 'undefined' && window.__AGY_HOT_SWITCH_ONBOARDING_GUARD__) return;
+      const termsBody = document.querySelector('[data-testid="post-onboarding-terms-body"]');
+      const welcomeBody = document.querySelector('[data-testid="post-onboarding-welcome-modal"]');
+      if (!termsBody && !welcomeBody) return;
+
+      const ss = findHostReactStorageService();
+      const priorStoredEmail = String(ss?.get?.('agy.onboarding.lastLoginUsername') || '').trim();
+      const priorWelcomeSeen = ss?.get?.('agy.onboarding.welcomeModalSeen') === 'true';
+      if (!priorStoredEmail && !priorWelcomeSeen) return;
+
+      const findModalBox = (el) => {
+        let cur = el;
+        let fixedEl = null;
+        for (let d = 0; cur && d < 8 && cur !== document.body; d += 1) {
+          const pos =
+            typeof window.getComputedStyle === 'function'
+              ? window.getComputedStyle(cur)?.position
+              : '';
+          if (pos === 'fixed' || cur.style?.position === 'fixed') fixedEl = cur;
+          cur = cur.parentElement;
+        }
+        return fixedEl || el.closest?.('[role="dialog"]') || el.parentElement || el;
+      };
+
+      const hideBox = (el) => {
+        if (!el?.style) return;
+        if (!residentOnboardingHidden.has(el)) {
+          residentOnboardingHidden.set(el, {
+            opacity: el.style.opacity || '',
+            pointerEvents: el.style.pointerEvents || '',
+          });
+        }
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+      };
+
+      if (welcomeBody) {
+        const wRoot = findModalBox(welcomeBody);
+        hideBox(wRoot);
+        const wBtn = Array.from((wRoot || welcomeBody).querySelectorAll('button')).find((b) => {
+          if (!b || b.disabled) return false;
+          return /^(got it|get started|continue|close|dismiss|跳过|继续|知道了|开始使用)$/i.test(
+            String(b.textContent || '').trim()
+          );
+        });
+        wBtn?.click?.();
+      }
+
+      if (termsBody) {
+        const mRoot = findModalBox(termsBody);
+        hideBox(mRoot);
+        const btns = Array.from(mRoot.querySelectorAll('button')).filter(
+          (b) =>
+            b &&
+            !b.disabled &&
+            b.getAttribute?.('aria-disabled') !== 'true' &&
+            b.getAttribute?.('data-testid') !== 'onboarding-back' &&
+            !termsBody.contains(b)
+        );
+        const confirmBtn =
+          btns.find((b) => /^(continue|继续)$/i.test(String(b.textContent || '').trim())) ||
+          Array.from(mRoot.querySelectorAll('.justify-end button')).find((b) => btns.includes(b));
+        confirmBtn?.click?.();
+
+        if (!residentOnboardingVerifyTimer) {
+          residentOnboardingVerifyTimer = setTimeout(() => {
+            residentOnboardingVerifyTimer = null;
+            if (disposed) return;
+            const stillOpen = document.querySelector('[data-testid="post-onboarding-terms-body"]');
+            if (!stillOpen) {
+              residentOnboardingHidden.clear();
+              residentOnboardingRetryCount = 0;
+              return;
+            }
+            residentOnboardingRetryCount += 1;
+            if (residentOnboardingRetryCount >= 6) {
+              restoreResidentOnboardingHidden();
+              residentOnboardingRetryCount = 0;
+            } else {
+              dismissHotSwitchOnboardingModalIfPresent();
+            }
+          }, 120);
+        }
+      }
+    } catch {}
+  }
+
   function flushHostDomMutationCheck() {
     if (disposed) return;
+    dismissHotSwitchOnboardingModalIfPresent();
     syncHostRouteIfChanged();
     if (!observedWorkbench) {
       ensureWorkbenchThemeObserved();
@@ -4808,7 +5666,13 @@ export function mountWindowOverlay() {
       if (document.documentElement) {
         themeObserver.observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme', 'data-vscode-theme-kind'],
+          attributeFilter: [
+            'class',
+            'style',
+            'data-theme',
+            'data-vscode-theme-kind',
+            'data-kuromi-theme-preset',
+          ],
         });
       }
       if (document.body) {
@@ -4820,6 +5684,7 @@ export function mountWindowOverlay() {
             'data-theme',
             'data-vscode-theme-kind',
             'data-agy-font',
+            'data-kuromi-theme-preset',
           ],
         });
       }
@@ -5043,7 +5908,14 @@ export function mountWindowOverlay() {
         clearTimeout(multiLeaveTimer);
         multiLeaveTimer = null;
       }
+      if (residentOnboardingVerifyTimer) {
+        clearTimeout(residentOnboardingVerifyTimer);
+        residentOnboardingVerifyTimer = null;
+      }
+      restoreResidentOnboardingHidden();
       clearQuotaHoverLeaveTimer();
+      clearArmorHoverLeaveTimer();
+      restorePatchedArmorTitlebarPosition();
       multiRunningWidget.refs.stopLiveTicker();
       if (dockRafId && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(dockRafId);
@@ -5095,6 +5967,10 @@ export function mountWindowOverlay() {
       window.removeEventListener?.('resize', onWindowResize);
       window.removeEventListener?.('popstate', onPopState);
       navigator?.windowControlsOverlay?.removeEventListener?.('geometrychange', onWindowResize);
+      if (topbarRestartResetTimer) {
+        clearTimeout(topbarRestartResetTimer);
+        topbarRestartResetTimer = null;
+      }
       restorePatchedActionToolbar();
       restorePatchedTopbarActionToolbar();
       closeSuiteStage();
@@ -5128,6 +6004,12 @@ export function mountWindowOverlay() {
       } catch {}
       try {
         topbarActionsHost.remove();
+      } catch {}
+      try {
+        topbarArmorHost.remove();
+      } catch {}
+      try {
+        armorHoverEl.remove();
       } catch {}
       try {
         composerQuotaHost.remove();

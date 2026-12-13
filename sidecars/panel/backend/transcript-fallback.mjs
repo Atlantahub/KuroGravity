@@ -102,11 +102,17 @@ export function synthesizeTranscriptModelStep(line, { stepIndex = 0, deepStep = 
   const rawStatus = String(line?.status || '').trim().toUpperCase();
   const mappedStatus = /CANCEL/.test(rawStatus)
     ? 'CORTEX_STEP_STATUS_CANCELED'
-    : /ERROR/.test(rawStatus)
+    : /ERROR|FAIL/.test(rawStatus)
       ? 'CORTEX_STEP_STATUS_ERROR'
       : /INTERRUPT/.test(rawStatus)
         ? 'CORTEX_STEP_STATUS_INTERRUPTED'
-        : 'CORTEX_STEP_STATUS_DONE';
+        : /RUNNING|GENERATING|STREAMING|EXECUTING/.test(rawStatus)
+          ? 'CORTEX_STEP_STATUS_RUNNING'
+          : /WAITING/.test(rawStatus)
+            ? 'CORTEX_STEP_STATUS_WAITING'
+            : /PENDING|QUEUED/.test(rawStatus)
+              ? 'CORTEX_STEP_STATUS_PENDING'
+              : 'CORTEX_STEP_STATUS_DONE';
   const finishedAt = String(
     line?.finished_generating_at ||
       line?.finishedGeneratingAt ||

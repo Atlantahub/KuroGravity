@@ -617,11 +617,12 @@ const CHAT_DOM_HELPERS_SOURCE = `
   function detectQuotaBanner() {
     const root = document.querySelector('[data-main-content-body]') || document.body;
     if (!root) return false;
-    const nodes = root.querySelectorAll('[role="alert"], [class*="banner" i], [class*="quota" i], [class*="limit" i], [class*="callout" i], p, span, div');
+    const nodes = root.querySelectorAll('[role="alert"], [class*="banner" i], [class*="quota" i], [class*="limit" i], [class*="callout" i]');
     let checked = 0;
     for (const el of nodes) {
-      if (checked > 260) break;
+      if (checked > 160) break;
       if (isExcludedNode(el) || !isVisible(el)) continue;
+      if (el.closest && el.closest('[data-testid="agent-response"], .agy-user-bubble, [data-author="user"], pre, code')) continue;
       const t = String(el.textContent || '').trim();
       if (!t || t.length > 360) continue;
       checked += 1;
@@ -741,7 +742,7 @@ export function buildVerifyModelAndSendExpr({
             await sleep(90);
             const rawItems = Array.from(
               document.querySelectorAll(
-                '[role="menuitem"], [role="option"], [role="menuitemradio"], [data-radix-collection-item], [data-radix-menu-content] button, [data-radix-popper-content-wrapper] button'
+                '[role="menuitem"], [role="option"], [role="menuitemradio"], [data-base-ui-portal] [role="menuitem"], [data-base-ui-portal] button, .agy-overlay [role="menuitem"], [data-radix-collection-item], [data-radix-menu-content] button, [data-radix-popper-content-wrapper] button'
               )
             );
             items = rawItems.filter(
@@ -1197,11 +1198,15 @@ export function createAutoSwitchCoordinator(deps) {
         }
       }
 
+      const officialConfirmedSufficient =
+        poolState.has5h &&
+        poolState.remainingPct !== null &&
+        poolState.remainingPct > thresholdPct;
       const effectiveTrigger =
         (poolState.has5h &&
           poolState.remainingPct !== null &&
           poolState.remainingPct <= thresholdPct) ||
-        Boolean(win?.hasQuotaBanner);
+        (Boolean(win?.hasQuotaBanner) && !officialConfirmedSufficient);
 
       if (!effectiveTrigger) {
         setStatus({
@@ -1431,9 +1436,10 @@ export function createAutoSwitchCoordinator(deps) {
         { preferredCascadeId: targetCascadeId, timeoutMs: 12000 }
       ).catch((err) => ({ ok: false, reason: 'send_failed', error: err?.message }));
 
+      const postSwitchSnapKey = resolveSnapshotKey(tel, targetCascadeId, candidate.email, poolState);
       const sendVal = sendRes?.ok ? sendRes.value : null;
       if (!sendRes?.ok || !sendVal?.ok) {
-        handledSnapshotKey = snapKey;
+        handledSnapshotKey = postSwitchSnapKey;
         setStatus({
           ...baseUpdate,
           phase: 'error',
@@ -1447,7 +1453,7 @@ export function createAutoSwitchCoordinator(deps) {
       }
 
       const finalModelLabel = String(sendVal.modelLabel || expectedModelLabel).trim();
-      handledSnapshotKey = snapKey;
+      handledSnapshotKey = postSwitchSnapKey;
       setStatus({
         enabled: true,
         phase: 'cooldown',

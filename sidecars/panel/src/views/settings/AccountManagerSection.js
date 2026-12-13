@@ -54,12 +54,23 @@ function formatAccError(err) {
   return translated === key ? t('settings.account.storeFailed') : translated;
 }
 
+function isElementFocused(el) {
+  if (!el) return false;
+  const root = el.getRootNode?.();
+  return (root && root.activeElement === el) || (typeof document !== 'undefined' && document.activeElement === el);
+}
+
+function getDeepActiveElement(refEl) {
+  const root = refEl?.getRootNode?.();
+  return (root && root.activeElement) || (typeof document !== 'undefined' ? document.activeElement : null);
+}
+
 function formatCompactReset(isoTime) {
   if (!isoTime) return '--';
   const targetMs = Date.parse(isoTime);
   if (!Number.isFinite(targetMs) || targetMs <= 0) return '--';
   const diffMs = targetMs - Date.now();
-  const isEn = getEffectiveLocale() === 'en';
+  const isEn = String(getEffectiveLocale() || '').toLowerCase().startsWith('en');
   if (diffMs <= 0) return isEn ? 'soon' : '即将重置';
   if (diffMs < 60_000) return isEn ? '<1m' : '<1分';
   const totalMinutes = Math.floor(diffMs / 60000);
@@ -581,11 +592,10 @@ export const AccountManagerSection = defineComponent({
         `${t(`settings.account.autoSwitch.tierPolicy.${tierPolicy}`)} · ${t(`settings.account.autoSwitch.strategy.${strategy}`)}`
       );
 
-      const docActive = typeof document !== 'undefined' ? document.activeElement : null;
-      if (docActive !== thresholdInputEl) {
+      if (!isElementFocused(thresholdInputEl)) {
         thresholdInputEl.value = String(thresholdPct);
       }
-      if (docActive !== promptInputEl) {
+      if (!isElementFocused(promptInputEl)) {
         promptInputEl.value = promptText;
       }
 
@@ -627,8 +637,9 @@ export const AccountManagerSection = defineComponent({
           pillText = t('settings.account.autoSwitch.stateError');
           pillTone = 'error';
         } else if (st?.activePoolKey && st.activePoolKey !== 'Unknown' && st?.remainingPct !== null && st?.remainingPct !== undefined) {
+          const cleanPoolName = String(st.activePoolKey).replace(/^claude\s*[&/]\s*gpt$/i, 'Claude');
           pillText = t('settings.account.autoSwitch.stateMonitoringPct', {
-            pool: st.activePoolKey,
+            pool: cleanPoolName,
             pct: Math.round(Number(st.remainingPct)),
           });
           pillTone = 'ok';
@@ -776,13 +787,12 @@ export const AccountManagerSection = defineComponent({
       const settingsPath = normalizeAgyCliPath(
         tel?.settings?.agyCliPath !== undefined ? tel.settings.agyCliPath : draftAgyCliPath
       );
-      const docActive = typeof document !== 'undefined' ? document.activeElement : null;
       if (settingsPath !== draftAgyCliPath) {
         draftAgyCliPath = settingsPath;
-        if (docActive !== agyCliInputEl) {
+        if (!isElementFocused(agyCliInputEl)) {
           agyCliInputEl.value = draftAgyCliPath;
         }
-      } else if (docActive !== agyCliInputEl && !agyCliSaving && !agyCliDetecting && !agyCliInputEl.value && draftAgyCliPath) {
+      } else if (!isElementFocused(agyCliInputEl) && !agyCliSaving && !agyCliDetecting && !agyCliInputEl.value && draftAgyCliPath) {
         agyCliInputEl.value = draftAgyCliPath;
       }
 
@@ -1789,7 +1799,14 @@ export const AccountManagerSection = defineComponent({
           : [];
         if (livePools.length) {
           pools = livePools;
-          const liveTs = Number(tel?.timestamp || 0);
+          const parsedIsoTs =
+            typeof tel?.timestamp === 'string'
+              ? Date.parse(tel.timestamp)
+              : Number(tel?.timestamp || 0);
+          const liveTs =
+            Number.isFinite(parsedIsoTs) && parsedIsoTs > 0
+              ? parsedIsoTs
+              : Number(tel?.quotas?.meta?.fetchedAtMs || 0);
           updatedAt = liveTs > updatedAt ? liveTs : (updatedAt || Date.now());
         }
         const liveTierName = tel.account?.tierName || '';
@@ -2041,7 +2058,7 @@ export const AccountManagerSection = defineComponent({
       syncAutoSwitchCard(tel);
       syncAgyCliCard(tel);
 
-      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const activeEl = getDeepActiveElement(gridEl);
       const isEditingPrio =
         prioSelectBusy ||
         Boolean(gridEl.querySelector?.('.acc-prio-select.is-open')) ||

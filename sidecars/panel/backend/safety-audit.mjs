@@ -64,19 +64,47 @@ function scanRecentSafetyLogs(nowMs = Date.now()) {
       } catch {
         continue;
       }
+      const subDirs = [];
       for (const ent of entries) {
-        if (!ent.isFile() || !/\.(?:log|txt)$/i.test(ent.name)) continue;
         const full = join(dir, ent.name);
+        if (ent.isFile() && /\.(?:log|txt)$/i.test(ent.name)) {
+          try {
+            const st = statSync(full);
+            if (nowMs - st.mtimeMs <= 7 * 86400_000) {
+              candidateFiles.push({ path: full, mtimeMs: st.mtimeMs, size: st.size });
+            }
+          } catch {}
+        } else if (ent.isDirectory()) {
+          try {
+            const st = statSync(full);
+            if (nowMs - st.mtimeMs <= 7 * 86400_000) {
+              subDirs.push({ path: full, mtimeMs: st.mtimeMs });
+            }
+          } catch {}
+        }
+      }
+      subDirs.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const sub of subDirs.slice(0, 3)) {
+        let subEntries = [];
         try {
-          const st = statSync(full);
-          if (nowMs - st.mtimeMs <= 7 * 86400_000) {
-            candidateFiles.push({ path: full, mtimeMs: st.mtimeMs, size: st.size });
-          }
-        } catch {}
+          subEntries = readdirSync(sub.path, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const subEnt of subEntries) {
+          if (!subEnt.isFile() || !/\.(?:log|txt)$/i.test(subEnt.name)) continue;
+          const full = join(sub.path, subEnt.name);
+          try {
+            const st = statSync(full);
+            if (nowMs - st.mtimeMs <= 7 * 86400_000) {
+              candidateFiles.push({ path: full, mtimeMs: st.mtimeMs, size: st.size });
+            }
+          } catch {}
+        }
       }
     }
     candidateFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    for (const f of candidateFiles.slice(0, 4)) {
+    for (const f of candidateFiles.slice(0, 6)) {
       let text = '';
       try {
         const buf = readFileSync(f.path);
@@ -93,7 +121,7 @@ function scanRecentSafetyLogs(nowMs = Date.now()) {
         const isTriggered = /triggered|blocked|verdict\s*[:=]\s*(?:block|deny|flag|unsafe)/i.test(line);
         if (!isHeavy && !isLight && !isTriggered) continue;
         if (isHeavy) heavyCalls += 1;
-        else if (isLight) lightCalls += 1;
+        else lightCalls += 1;
         if (isTriggered) triggeredCount += 1;
         if (recentEvents.length < 24) {
           recentEvents.push({

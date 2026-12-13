@@ -463,7 +463,7 @@ export function applyAppearanceToRoot(
     assistant: '--ctx-assistant',
     toolResults: '--ctx-tool-results',
     userInput: '--ctx-user-input',
-    subagent: '--ctx-subagent',
+    subagent: '--ctx-subagent-msg',
     systemTools: '--ctx-system-tools',
     systemPrompt: '--ctx-system-prompt',
     skills: '--ctx-skills',
@@ -491,7 +491,7 @@ export function applyAppearanceToRoot(
   setAttrIfChanged(targetEl, 'data-color-scheme', colorScheme);
   setAttrIfChanged(targetEl, 'data-kuromi-theme', resolveKuromiThemeAttr(themeEnabled));
   setAttrIfChanged(targetEl, 'data-theme-preset', resolveThemePresetAttr(themePreset));
-  setAttrIfChanged(targetEl, 'data-modern-ui', 'true');
+  setAttrIfChanged(targetEl, 'data-modern-ui', resolveSettingsModernUi(settings) ? 'true' : 'false');
 
   if (includeFontScale) {
     const rawScale =
@@ -500,10 +500,31 @@ export function applyAppearanceToRoot(
         : NaN;
     const hasHostScale =
       Number.isFinite(rawScale) && rawScale > 0.5 && rawScale < 2 && Math.abs(rawScale - 1) > 0.005;
-    const factorStr = hasHostScale ? String(rawScale) : '';
-    const scaleKey = hasHostScale ? (rawScale < 0.95 ? 'sm' : rawScale > 1.05 ? 'lg' : 'md') : 'md';
-    setOrClearStyleVar(targetEl, '--ui-font-scale', factorStr);
-    setOrClearStyleVar(targetEl, '--ui-panel-scale', factorStr);
+    const prefKey = normalizeClientFontScale(settings?.fontScale);
+    const hasPrefScale = prefKey !== 'md';
+    const fontFactor = hasPrefScale
+      ? FONT_SCALE_FACTORS[prefKey]
+      : hasHostScale
+        ? rawScale
+        : 1;
+    const panelFactor = hasPrefScale
+      ? PANEL_SCALE_FACTORS[prefKey]
+      : hasHostScale
+        ? rawScale
+        : 1;
+    const fontScaleStr = Math.abs(fontFactor - 1) > 0.005 ? String(fontFactor) : '';
+    const panelScaleStr = Math.abs(panelFactor - 1) > 0.005 ? String(panelFactor) : '';
+    const scaleKey = hasPrefScale
+      ? prefKey
+      : hasHostScale
+        ? rawScale < 0.95
+          ? 'sm'
+          : rawScale > 1.05
+            ? 'lg'
+            : 'md'
+        : 'md';
+    setOrClearStyleVar(targetEl, '--ui-font-scale', fontScaleStr);
+    setOrClearStyleVar(targetEl, '--ui-panel-scale', panelScaleStr);
     setAttrIfChanged(targetEl, 'data-font-scale', scaleKey);
   } else {
     setOrClearStyleVar(targetEl, '--ui-font-scale', '');

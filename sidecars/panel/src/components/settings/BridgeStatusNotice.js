@@ -288,7 +288,12 @@ export function normalizeThemePresetClient(val) {
 }
 
 export function normalizeRunningEffectClient(val) {
-  return val === 'embers' || val === 'apple-glow' || val === 'voice-glow' || val === 'off'
+  return val === 'embers' ||
+    val === 'apple-glow' ||
+    val === 'voice-glow' ||
+    val === 'frosted-rays' ||
+    val === 'frosted-rays-v2' ||
+    val === 'off'
     ? val
     : 'webgl-flame';
 }

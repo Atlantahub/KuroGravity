@@ -812,7 +812,7 @@ export function quotaPoolRowSig(item, idx) {
   const cWk = item.poolData?.cycleWeekly;
   const est = item.poolData?.rateEstimate;
   const fw = item.fallbackWeekly;
-  return `${getEffectiveLocale()}:${idx}:${item.poolLabel}:${item.isActivePool}:${Boolean(item.isPending)}:${Boolean(item.showReserved)}:${Boolean(item.showSafety)}:${Boolean(item.showExternal)}:${item.displayMode}:${item.visualStyle}:${item.resetFormat}:${item.paceMode}:${item.currencyKey}:${item.minuteTick}:${item.poolData?.usedPct}:${item.poolData?.remainingPct}:${item.poolData?.reservedPct}:${item.poolData?.reservedLeaseCount}:${item.poolData?.safetyReviewPct}:${item.poolData?.externalUsedPct}:${item.poolData?.resetTime}:${item.poolData?.weeklyUsedPct}:${item.poolData?.weeklyRemainingPct}:${item.poolData?.weeklyReservedPct}:${item.poolData?.weeklyReservedLeaseCount}:${item.poolData?.weeklySafetyReviewPct}:${item.poolData?.weeklyExternalUsedPct}:${item.poolData?.weeklyResetTime}:${c5h?.tokens}:${c5h?.costUsd}:${c5h?.calls}:${cWk?.tokens}:${cWk?.costUsd}:${cWk?.calls}:${est?.eqFull5hUsd}:${est?.eqFull5hTokens}:${est?.eqFullWeeklyUsd}:${est?.eqFullWeeklyTokens}:${fw?.isOfficial}:${fw?.usedPct}:${fw?.remainingPct}:${fw?.resetTime}:${fw?.title}:${fw?.tokens}:${fw?.costUsd}:${fw?.calls}`;
+  return `${getEffectiveLocale()}:${idx}:${item.poolLabel}:${item.isActivePool}:${Boolean(item.isPending)}:${Boolean(item.showReserved)}:${Boolean(item.showSafety)}:${Boolean(item.showExternal)}:${item.displayMode}:${item.visualStyle}:${item.resetFormat}:${item.paceMode}:${item.currencyKey}:${item.minuteTick}:${item.poolData?.usedPct}:${item.poolData?.remainingPct}:${item.poolData?.reservedPct}:${item.poolData?.reservedLeaseCount}:${item.poolData?.safetyReviewPct}:${item.poolData?.externalUsedPct ?? est?.externalUsage?.used5hPct}:${item.poolData?.resetTime}:${item.poolData?.weeklyUsedPct}:${item.poolData?.weeklyRemainingPct}:${item.poolData?.weeklyReservedPct}:${item.poolData?.weeklyReservedLeaseCount}:${item.poolData?.weeklySafetyReviewPct}:${item.poolData?.weeklyExternalUsedPct ?? est?.externalUsage?.usedWeeklyPct}:${item.poolData?.weeklyResetTime}:${c5h?.tokens}:${c5h?.costUsd}:${c5h?.calls}:${cWk?.tokens}:${cWk?.costUsd}:${cWk?.calls}:${est?.eqFull5hUsd}:${est?.eqFull5hTokens}:${est?.eqFullWeeklyUsd}:${est?.eqFullWeeklyTokens}:${fw?.isOfficial}:${fw?.usedPct}:${fw?.remainingPct}:${fw?.resetTime}:${fw?.title}:${fw?.tokens}:${fw?.costUsd}:${fw?.calls}`;
 }
 
 /**
@@ -1161,7 +1161,10 @@ export const QuotaPoolsWidget = defineComponent({
         const ext = est.externalUsage && est.externalUsage.detected ? est.externalUsage : null;
         if (models.length === 0 && !hasPoolFallback && !ext) continue;
 
-        const poolLabel = p.poolLabel || p.family || p.poolKey || 'Pool';
+        const poolLabel = String(p.poolLabel || p.family || p.poolKey || 'Pool').replace(
+          /^claude\s*[&/]\s*gpt$/i,
+          'Claude'
+        );
         const fallbackPrimaryIs5h = est.rate5hPctPerUsd != null;
         const anyModelHasWeekly = models.some((m) => m?.eqFullWeeklyUsd != null);
         const needsWeeklyFallbackRow =

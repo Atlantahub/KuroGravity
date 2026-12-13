@@ -345,8 +345,8 @@ html[data-kuromi-theme="on"][data-standalone="true"][data-color-scheme="dark"] #
   box-shadow: 0 0 6px -1px rgba(156, 128, 224, 0.26);
 }
 
-[data-kuromi-theme="on"][data-color-scheme="dark"] .wm-account-quota-fill,
-:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-account-quota-fill {
+[data-kuromi-theme="on"][data-color-scheme="dark"] .wm-account-quota-fill:not(.is-warn):not(.is-danger),
+:host([data-kuromi-theme="on"][data-color-scheme="dark"]) .wm-account-quota-fill:not(.is-warn):not(.is-danger) {
   background: linear-gradient(90deg, #7c5cc9 0%, #9b7ce4 62%, #bba0f7 100%);
 }
 

@@ -557,6 +557,7 @@ function collectUsageEntriesToAggregate(familySet, endpoint = null) {
     ).trim();
     allEntriesToAggregate.push({
       cascadeId: groupCascadeId,
+      memberCascadeId: cidLower,
       title: entryTitle,
       appSource: isRemote ? 'ssh' : entry?.appSource || 'standalone',
       accountName: entry?.accountName || extMatch?.accountName || '',
@@ -573,6 +574,7 @@ function collectUsageEntriesToAggregate(familySet, endpoint = null) {
     }
     allEntriesToAggregate.push({
       cascadeId: extCidLower,
+      memberCascadeId: extCidLower,
       title: String(ext.title || liveEntry?.title || '').trim(),
       appSource: ext.appSource || 'ide',
       accountName: ext.accountName || liveEntry?.accountName || '',
@@ -1216,6 +1218,8 @@ function sameUsageEntries(previous, current) {
   return previous.length === current.length && current.every((entry, index) => {
     const before = previous[index];
     return entry.steps === before.steps && entry.cascadeId === before.cascadeId &&
+      entry.memberCascadeId === before.memberCascadeId &&
+      entry.title === before.title &&
       entry.appSource === before.appSource && entry.accountName === before.accountName &&
       entry.workspaceUri === before.workspaceUri;
   });
@@ -1270,7 +1274,8 @@ function computeFamilySessionBuckets({
 
   for (const entry of entries || []) {
     const cidLower = String(entry?.cascadeId || '').toLowerCase();
-    if (!cidLower || !familySet.has(cidLower)) continue;
+    const memberLower = String(entry?.memberCascadeId || cidLower).toLowerCase();
+    if ((!cidLower || !familySet.has(cidLower)) && (!memberLower || !familySet.has(memberLower))) continue;
     const entryOwner = normalizeOwnerAccount(entry.accountName);
     const entrySteps = entry.steps || [];
     for (let sIdx = 0; sIdx < entrySteps.length; sIdx++) {
@@ -1559,6 +1564,7 @@ export function aggregateMultiWindowUsage({
     Boolean(isCustomWeeklyMode) === Boolean(snapshot.isCustomWeeklyMode) &&
     normalizedQuotaAccount === snapshot.normalizedQuotaAccount &&
     modelInputs.catalogRevision === snapshot.modelInputs.catalogRevision &&
+    modelInputs.phaseEpoch === snapshot.modelInputs.phaseEpoch &&
     isDeepStrictEqual(modelInputs.dynamicModelMap, snapshot.modelInputs.dynamicModelMap) &&
     sameUsageEntries(snapshot.entries, allEntriesToAggregate);
   const previous = sameSnapshot ? snapshot.ranges.get(selectedRangeCacheKey) : null;
@@ -2083,9 +2089,22 @@ export function aggregateMultiWindowUsage({
   if (modelInputs && activeSnap) {
     const { ranges } = activeSnap;
     ranges.delete(selectedRangeCacheKey);
+    const rangeCheckWindows =
+      selectedWindow.key === 'cycle'
+        ? [
+            selectedWindow,
+            ...Array.from(poolCycleBuckets, ([key, { startWkMs }]) => ({
+              key: `${key}:week`,
+              label: `${key}:week`,
+              startMs: startWkMs,
+              endMs: nowMs,
+            })),
+          ]
+        : [selectedWindow];
     ranges.set(selectedRangeCacheKey, {
       familySig,
       windows,
+      checkWindows: rangeCheckWindows,
       selectedWindow,
       effectiveSelectedWindow,
       earliestActiveCyclePoolStartMs,
@@ -2186,6 +2205,7 @@ export function aggregateSelectedWindowUsage({
       Boolean(isCustomWeeklyMode) === Boolean(snapshot.isCustomWeeklyMode) &&
       normalizedQuotaAccount === snapshot.normalizedQuotaAccount &&
       modelInputs.catalogRevision === snapshot.modelInputs.catalogRevision &&
+      modelInputs.phaseEpoch === snapshot.modelInputs.phaseEpoch &&
       isDeepStrictEqual(modelInputs.dynamicModelMap, snapshot.modelInputs.dynamicModelMap) &&
       sameUsageEntries(snapshot.entries, allEntriesToAggregate)
   );
@@ -2217,11 +2237,8 @@ export function aggregateSelectedWindowUsage({
           : selectedWindow;
       const trend = planUsageTrend(effectivePrevWin, nowMs, candidate.earliest, candidate.latest);
       const prevCheckWindows = candidate.checkWindows || [prevWin];
-      const compareNextWindows =
-        prevCheckWindows.length === currentCheckWindows.length
-          ? currentCheckWindows
-          : [selectedWindow];
       if (
+        prevCheckWindows.length === currentCheckWindows.length &&
         Boolean(effectivePrevWin.isFallbackWeek) ===
           Boolean(candidate.effectiveSelectedWindow?.isFallbackWeek) &&
         trend.hourly === candidate.trend.hourly &&
@@ -2229,8 +2246,8 @@ export function aggregateSelectedWindowUsage({
         trend.first === candidate.trend.first &&
         trend.last === candidate.trend.last &&
         sameUsageWindows(
-          prevCheckWindows.length === compareNextWindows.length ? prevCheckWindows : [prevWin],
-          compareNextWindows,
+          prevCheckWindows,
+          currentCheckWindows,
           (snapshot.dates ??= sortedUsageTimestamps(allEntriesToAggregate)),
           (snapshot.quotaDates ??= sortedQuotaBillingTimestamps(allEntriesToAggregate, nowMs))
         )

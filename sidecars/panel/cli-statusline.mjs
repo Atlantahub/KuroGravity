@@ -335,7 +335,7 @@ export function resolveCliLocalSessionMetrics({
     }
   }
 
-  const walInfo = dbPath ? computeSqliteWalSig(dbPath) : { exists: false, mtimeMs: 0, sig: '' };
+  let walInfo = dbPath ? computeSqliteWalSig(dbPath) : { exists: false, mtimeMs: 0, sig: '' };
   let fallbackMtimeMs = 0;
   let fallbackSigPart = '';
   if (!walInfo.exists || (pbPath && existsSync(pbPath))) {
@@ -365,9 +365,9 @@ export function resolveCliLocalSessionMetrics({
     }
     fallbackSigPart = fbParts.join(',');
   }
-  const dbMtimeMs = Math.max(walInfo.mtimeMs || 0, fallbackMtimeMs);
-  const targetLower = String(targetCid || '').toLowerCase();
-  const targetIsRunning = freshRunningRootIds.includes(targetLower);
+  let dbMtimeMs = Math.max(walInfo.mtimeMs || 0, fallbackMtimeMs);
+  let targetLower = String(targetCid || '').toLowerCase();
+  let targetIsRunning = freshRunningRootIds.includes(targetLower);
 
   const effectiveDataDir = String(process.env.USAGE_MONITOR_DATA_DIR || '').trim() || DATA_DIR;
   const cliTrajMemoFile = join(effectiveDataDir, 'cli-statusline-traj-memo.json');
@@ -416,7 +416,7 @@ export function resolveCliLocalSessionMetrics({
     }
   }
 
-  const targetMemoKey = combinedSig ? `v1::${targetCid}::${combinedSig}` : '';
+  let targetMemoKey = combinedSig ? `v1::${targetCid}::${combinedSig}` : '';
   if (
     targetMemoKey &&
     prevMemo?.targetKey === targetMemoKey &&
@@ -485,6 +485,7 @@ export function resolveCliLocalSessionMetrics({
     const rootCid = traj.rootConversationId || traj.parentConversationId;
     const rootDb = join(convDir, `${rootCid}.db`);
     const rootPb = join(convDir, `${rootCid}.pb`);
+    let redirectedRoot = false;
     if (rootCid && rootCid !== targetCid) {
       if (existsSync(rootDb)) {
         const rootTraj = readLocalSqliteTrajectory(rootDb, { isRunning: true });
@@ -493,18 +494,52 @@ export function resolveCliLocalSessionMetrics({
           dbPath = rootDb;
           pbPath = rootPb;
           traj = rootTraj;
+          redirectedRoot = true;
         } else if (existsSync(rootPb) || resolveCliTranscriptPath(cliRoot, rootCid)) {
           targetCid = rootCid;
           dbPath = rootDb;
           pbPath = rootPb;
           traj = null;
+          redirectedRoot = true;
         }
       } else if (existsSync(rootPb) || resolveCliTranscriptPath(cliRoot, rootCid)) {
         targetCid = rootCid;
         dbPath = rootDb;
         pbPath = rootPb;
         traj = null;
+        redirectedRoot = true;
       }
+    }
+    if (redirectedRoot) {
+      walInfo = dbPath ? computeSqliteWalSig(dbPath) : { exists: false, mtimeMs: 0, sig: '' };
+      let rootFbMtimeMs = 0;
+      const rootFbParts = [];
+      if (!walInfo.exists || (pbPath && existsSync(pbPath))) {
+        if (pbPath) {
+          try {
+            const pbSt = statSync(pbPath, { throwIfNoEntry: false });
+            if (pbSt) {
+              rootFbMtimeMs = Math.max(rootFbMtimeMs, Number(pbSt.mtimeMs || 0));
+              rootFbParts.push(`p:${Math.floor(Number(pbSt.mtimeMs || 0))}:${Number(pbSt.size || 0)}`);
+            }
+          } catch {}
+        }
+        const rootTrPath = resolveCliTranscriptPath(cliRoot, targetCid);
+        if (rootTrPath) {
+          try {
+            const trSt = statSync(rootTrPath, { throwIfNoEntry: false });
+            if (trSt) {
+              rootFbMtimeMs = Math.max(rootFbMtimeMs, Number(trSt.mtimeMs || 0));
+              rootFbParts.push(`t:${Math.floor(Number(trSt.mtimeMs || 0))}:${Number(trSt.size || 0)}`);
+            }
+          } catch {}
+        }
+      }
+      dbMtimeMs = Math.max(walInfo.mtimeMs || 0, rootFbMtimeMs);
+      targetLower = String(targetCid || '').toLowerCase();
+      targetIsRunning = freshRunningRootIds.includes(targetLower);
+      const rootCombinedSig = [walInfo.sig, rootFbParts.join(',')].filter(Boolean).join('~');
+      targetMemoKey = rootCombinedSig ? `v1::${targetCid}::${rootCombinedSig}` : '';
     }
   }
   if (!traj || !Array.isArray(traj.steps) || traj.steps.length === 0) {
@@ -777,11 +812,20 @@ function selectCliActiveQuotaPool(quotas, modelHint = '') {
 
   // 2. 按模型家族匹配（Claude & GPT / Carbon / Argon / Gemini）
   const wantThirdParty = isThirdPartyPoolText(hint);
+  const wantCarbon = /\bcarbon\b/i.test(hint);
+  const wantArgon = /\bargon\b/i.test(hint);
+  const hasDedicatedCarbon = pools.some((p) =>
+    String(p?.poolKey || p?.poolLabel || p?.family || '').toLowerCase().includes('carbon')
+  );
+  const hasDedicatedArgon = pools.some((p) =>
+    String(p?.poolKey || p?.poolLabel || p?.family || '').toLowerCase().includes('argon')
+  );
   const familyMatched = pools.filter((p) => {
     const pk = String(p?.poolKey || p?.poolLabel || p?.family || '').toLowerCase();
     if (wantThirdParty) return isThirdPartyPoolText(pk);
-    if (/\bcarbon\b/i.test(hint) && pk.includes('carbon')) return true;
-    if (/\bargon\b/i.test(hint) && pk.includes('argon')) return true;
+    if (wantCarbon && hasDedicatedCarbon) return pk.includes('carbon');
+    if (wantArgon && hasDedicatedArgon) return pk.includes('argon');
+    if (pk.includes('carbon') || pk.includes('argon')) return false;
     return !isThirdPartyPoolText(pk) && (pk.includes('gemini') || pk === 'default');
   });
   if (familyMatched.length > 0) {
@@ -921,7 +965,9 @@ export function buildMergedCliCapsuleContext({
   const stdinSubagents = Array.isArray(stdinData?.subagents)
     ? stdinData.subagents.filter((s) => {
         const st = String(s?.state || s?.status || '').toUpperCase();
-        return !st.includes('KILLED') && !st.includes('DONE') && !st.includes('COMPLETED');
+        return !/(?:KILLED|DONE|COMPLETED|CANCEL|FAIL|ERROR|STOP|IDLE|INTERRUPT|EXIT|ABORT)/.test(
+          st
+        );
       }).length
     : 0;
 

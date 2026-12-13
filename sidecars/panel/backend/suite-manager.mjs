@@ -44,7 +44,7 @@ function readPluginMeta() {
   }
   const raw = loadJson(PLUGIN_MANIFEST_FILE, {});
   const meta = {
-    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '1.8.0',
+    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.0.0',
     displayName:
       typeof raw?.displayName === 'string' && raw.displayName.trim()
         ? raw.displayName.trim()
@@ -87,7 +87,7 @@ function readTextSafe(filePath) {
   }
 }
 
-const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'off']);
+const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'frosted-rays-v2', 'off']);
 const VALID_THEME_PRESETS = new Set(['kuromi', 'claude']);
 const VALID_EFFORT_STYLES = new Set(['potion', 'claude', 'codex', 'arc', 'rings', 'nebula', 'jelly']);
 const VALID_EFFORT_INK_FADES = new Set(['ink', 'theme', 'off']);

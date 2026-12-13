@@ -140,15 +140,62 @@ export function detectUpstreamCloudCodeUrl({
   for (const dir of getCcProxyLogCandidateDirs(env, platform, homeDir)) {
     if (!existsSync(dir)) continue;
     try {
-      const entries = readdirSync(dir)
-        .filter((name) => /\.log$/i.test(String(name || '')))
-        .map((name) => {
-          const fullPath = join(dir, String(name));
-          const st = statSync(fullPath);
-          return { fullPath, mtimeMs: Number(st?.mtimeMs || 0), size: Number(st?.size || 0) };
-        })
-        .sort((a, b) => b.mtimeMs - a.mtimeMs);
-      for (const item of entries.slice(0, 5)) {
+      const logFiles = [];
+      const subDirs = [];
+      const rawNames = readdirSync(dir);
+      for (const name of rawNames) {
+        const strName = String(name || '');
+        if (!strName) continue;
+        const fullPath = join(dir, strName);
+        let st;
+        try {
+          st = statSync(fullPath);
+        } catch {
+          continue;
+        }
+        if (st?.isDirectory?.()) {
+          subDirs.push({ fullPath, mtimeMs: Number(st?.mtimeMs || 0) });
+        } else if (/\.log$/i.test(strName)) {
+          logFiles.push({
+            fullPath,
+            name: strName.toLowerCase(),
+            mtimeMs: Number(st?.mtimeMs || 0),
+            size: Number(st?.size || 0),
+          });
+        }
+      }
+      subDirs.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const sub of subDirs.slice(0, 3)) {
+        try {
+          for (const subName of readdirSync(sub.fullPath)) {
+            const strSub = String(subName || '');
+            if (!/\.log$/i.test(strSub)) continue;
+            const fullPath = join(sub.fullPath, strSub);
+            try {
+              const st = statSync(fullPath);
+              if (st?.isFile?.() !== false) {
+                logFiles.push({
+                  fullPath,
+                  name: strSub.toLowerCase(),
+                  mtimeMs: Number(st?.mtimeMs || 0),
+                  size: Number(st?.size || 0),
+                });
+              }
+            } catch {
+              // 忽略单文件异常
+            }
+          }
+        } catch {
+          // 忽略单个子目录异常
+        }
+      }
+      const logPriority = (n) =>
+        /(?:cloudcode|ls[-_]?main|language[-_]?server)/i.test(n) ? 1 : 0;
+      logFiles.sort(
+        (a, b) =>
+          logPriority(b.name) - logPriority(a.name) || b.mtimeMs - a.mtimeMs
+      );
+      for (const item of logFiles.slice(0, 8)) {
         const text = readLogFileTailUtf8(item.fullPath, item.size, fsTailOps);
         const matches = text.match(CC_PROXY_UPSTREAM_URL_RE);
         if (matches && matches.length > 0) {
