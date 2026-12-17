@@ -582,7 +582,7 @@ export function mountWindowOverlay() {
           const res = await triggerPluginUpdate();
           if (!res?.ok) {
             if (typeof openSuiteStageFn === 'function') {
-              openSuiteStageFn('suite');
+              openSuiteStageFn('about');
             } else {
               uiStore.setState({ activeView: 'settings' });
               setPopoverOpen(true);
@@ -590,7 +590,7 @@ export function mountWindowOverlay() {
           }
         } catch {
           if (typeof openSuiteStageFn === 'function') {
-            openSuiteStageFn('suite');
+            openSuiteStageFn('about');
           } else {
             uiStore.setState({ activeView: 'settings' });
             setPopoverOpen(true);
@@ -1192,8 +1192,14 @@ export function mountWindowOverlay() {
     return null;
   }
 
+  function getHostAccountStatus(tel) {
+    const t = tel || telemetryStore.getState().telemetry;
+    return String(t?.account?.status || '').trim();
+  }
+
   function getHostActiveEmail(tel) {
     const t = tel || telemetryStore.getState().telemetry;
+    if (getHostAccountStatus(t) === 'signedOut') return '';
     return String(t?.account?.email || t?.user?.email || '').trim().toLowerCase();
   }
 
@@ -1279,7 +1285,15 @@ export function mountWindowOverlay() {
       }
       if (res && !res.error && Array.isArray(res.accounts)) {
         topbarAccountList = res.accounts;
-        if (res.selectedEmail) topbarCurrentEmail = res.selectedEmail;
+        const liveStatus = getHostAccountStatus();
+        const liveHost = getHostActiveEmail();
+        if (liveStatus === 'signedOut') {
+          topbarCurrentEmail = '';
+        } else if (liveHost) {
+          topbarCurrentEmail = liveHost;
+        } else if (res.selectedEmail) {
+          topbarCurrentEmail = res.selectedEmail;
+        }
         applyPublicAccountMetaMap(res.accountMeta);
       }
       syncActiveAccountMetaFromTelemetry();
@@ -1376,11 +1390,14 @@ export function mountWindowOverlay() {
 
   function renderAccountMenuItems() {
     syncActiveAccountMetaFromTelemetry();
-    const hostEmail = getHostActiveEmail() || topbarCurrentEmail || '';
+    const tel = telemetryStore.getState().telemetry;
+    const hostStatus = getHostAccountStatus(tel);
+    const liveHostEmail = getHostActiveEmail(tel);
+    const hostEmail = hostStatus === 'signedOut' ? '' : liveHostEmail || topbarCurrentEmail || '';
     const emails = Array.from(
       new Set([...topbarAccountList, hostEmail].map((e) => String(e || '').trim().toLowerCase()).filter(Boolean))
     );
-    const activeEmail = hostEmail || emails[0] || '';
+    const activeEmail = hostStatus === 'signedOut' ? '' : hostEmail;
     topbarCurrentEmail = activeEmail;
 
     topbarAccountMenu.replaceChildren();
@@ -1458,13 +1475,15 @@ export function mountWindowOverlay() {
               patchText(topbarAccountName, '切换中…');
               setAccountMenuOpen(false);
               try {
+                const switchPayload = {
+                  action: 'switch',
+                  email,
+                  ...(liveHostEmail ? { activeEmail: liveHostEmail } : {}),
+                  ...(topbarAccountNonce ? { actionNonce: topbarAccountNonce } : {}),
+                };
                 let res = await callSidecarApi('/api/accounts/update', {
                   method: 'POST',
-                  body: {
-                    action: 'switch',
-                    email,
-                    ...(topbarAccountNonce ? { actionNonce: topbarAccountNonce } : {}),
-                  },
+                  body: switchPayload,
                   cdpTimeoutMs: 18000,
                 });
                 if (typeof res?.actionNonce === 'string' && res.actionNonce) {
@@ -1473,7 +1492,12 @@ export function mountWindowOverlay() {
                 if (res?.error === 'invalidActionNonce' && topbarAccountNonce) {
                   res = await callSidecarApi('/api/accounts/update', {
                     method: 'POST',
-                    body: { action: 'switch', email, actionNonce: topbarAccountNonce },
+                    body: {
+                      action: 'switch',
+                      email,
+                      ...(liveHostEmail ? { activeEmail: liveHostEmail } : {}),
+                      actionNonce: topbarAccountNonce,
+                    },
                     cdpTimeoutMs: 18000,
                   });
                   if (typeof res?.actionNonce === 'string' && res.actionNonce) {
@@ -1483,7 +1507,11 @@ export function mountWindowOverlay() {
                 if (res?.error) {
                   alert('切换账号失败: ' + (res.error || 'storeFailed'));
                 } else {
-                  topbarCurrentEmail = email;
+                  if (Array.isArray(res?.accounts)) topbarAccountList = res.accounts;
+                  if (res?.accountMeta) applyPublicAccountMetaMap(res.accountMeta);
+                  if (res?.confirmed) {
+                    topbarCurrentEmail = email;
+                  }
                   syncTopbarAccountOptions();
                   void fetchTelemetry({ force: true });
                   if (!res?.confirmed) {
@@ -1559,11 +1587,10 @@ export function mountWindowOverlay() {
   function syncTopbarAccountOptions() {
     syncActiveAccountMetaFromTelemetry();
     const tel = telemetryStore.getState().telemetry;
-    const hostEmail = getHostActiveEmail(tel) || topbarCurrentEmail || '';
-    const emails = Array.from(
-      new Set([...topbarAccountList, hostEmail].map((e) => String(e || '').trim().toLowerCase()).filter(Boolean))
-    );
-    const activeEmail = hostEmail || emails[0] || '';
+    const hostStatus = getHostAccountStatus(tel);
+    const liveHostEmail = getHostActiveEmail(tel);
+    const hostEmail = hostStatus === 'signedOut' ? '' : liveHostEmail || topbarCurrentEmail || '';
+    const activeEmail = hostStatus === 'signedOut' ? '' : hostEmail;
     topbarCurrentEmail = activeEmail;
 
     const shortName = activeEmail ? activeEmail.split('@')[0] : '未登录';
@@ -1610,7 +1637,15 @@ export function mountWindowOverlay() {
       }
       if (res && !res.error && Array.isArray(res.accounts)) {
         topbarAccountList = res.accounts;
-        if (res.selectedEmail) topbarCurrentEmail = res.selectedEmail;
+        const liveStatus = getHostAccountStatus();
+        const liveHost = getHostActiveEmail();
+        if (liveStatus === 'signedOut') {
+          topbarCurrentEmail = '';
+        } else if (liveHost) {
+          topbarCurrentEmail = liveHost;
+        } else if (res.selectedEmail) {
+          topbarCurrentEmail = res.selectedEmail;
+        }
         applyPublicAccountMetaMap(res.accountMeta);
         syncTopbarAccountOptions();
         void refreshAllAccountsQuota({ force: false });
@@ -3659,16 +3694,19 @@ export function mountWindowOverlay() {
 
   let lastArmorHoverSig = '';
 
-  async function handleArmorToggle(targetEnabled) {
+  async function handleArmorToggle(patchOrEnabled) {
     if (disposed || isArmorToggling) return;
-    const desired = Boolean(targetEnabled);
+    const patch =
+      patchOrEnabled && typeof patchOrEnabled === 'object'
+        ? patchOrEnabled
+        : { enabled: Boolean(patchOrEnabled) };
     isArmorToggling = true;
     lastArmorHoverSig = '';
     renderArmorHoverPanel(telemetryStore.getState().telemetry);
     try {
       const res = await callSidecarApi('/api/settings', {
         method: 'POST',
-        body: { __agarmorAction: 'toggle', enabled: desired },
+        body: { __agarmorAction: 'toggle', ...patch },
       });
       if (res?.agarmorProxy && typeof res.agarmorProxy === 'object') {
         const cur = telemetryStore.getState().telemetry;
@@ -3701,6 +3739,13 @@ export function mountWindowOverlay() {
     const mode = String(ag?.mode || (alive ? 'inject' : ''));
     const isPass = alive && (ag?.enabled === false || mode === 'passthrough');
     const isLoaded = alive && !isPass;
+    const currentCid = String(extractHostRouteCascadeId() || '')
+      .trim()
+      .toLowerCase();
+    const cleanList = Array.isArray(ag?.cleanSessions)
+      ? ag.cleanSessions.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean)
+      : [];
+    const cleanHistory = Boolean(currentCid && cleanList.includes(currentCid));
     const tone = !alive ? 'tone-danger' : isPass ? 'tone-warn' : 'tone-ok';
     const badgeState = !ag
       ? '...'
@@ -3714,6 +3759,8 @@ export function mountWindowOverlay() {
       Boolean(ag),
       alive,
       isLoaded,
+      currentCid,
+      cleanHistory,
       isArmorToggling,
       port,
       mode,
@@ -3773,7 +3820,7 @@ export function mountWindowOverlay() {
                 onClick: (e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  if (!isLoaded) void handleArmorToggle(true);
+                  if (!isLoaded) void handleArmorToggle({ enabled: true });
                 },
               },
               [
@@ -3792,7 +3839,7 @@ export function mountWindowOverlay() {
                 onClick: (e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  if (!isPass) void handleArmorToggle(false);
+                  if (!isPass) void handleArmorToggle({ enabled: false });
                 },
               },
               [
@@ -3804,13 +3851,93 @@ export function mountWindowOverlay() {
         ),
       ]);
       children.push(switchRowEl);
+
+      // 仅在退弹（isPass）状态下才显示「旧会话去头」，且严格按当前窗口会话 ID 独立开关
+      if (isPass) {
+        const hasSession = Boolean(currentCid);
+        const cleanLabel = hasSession
+          ? t('armor.rowCleanHistoryScoped', { id: `#${currentCid.slice(0, 6)}` })
+          : t('armor.rowCleanHistory');
+        const cleanRowEl = h('div', { className: 'wm-armor-switch-row' }, [
+          h('span', {
+            className: 'wm-armor-pop-key',
+            text: cleanLabel,
+            title: hasSession ? currentCid : t('armor.cleanNoSession'),
+          }),
+          hasSession
+            ? h(
+                'div',
+                {
+                  className: `wm-armor-seg-group${isArmorToggling ? ' is-busy' : ''}`,
+                  role: 'group',
+                },
+                [
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: `wm-armor-seg-btn${!cleanHistory ? ' is-active tone-warn' : ''}`,
+                      disabled: isArmorToggling,
+                      'aria-pressed': !cleanHistory ? 'true' : 'false',
+                      'aria-label': t('armor.ariaCleanOff'),
+                      onClick: (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (cleanHistory) {
+                          void handleArmorToggle({
+                            conversationId: currentCid,
+                            cleanHistory: false,
+                          });
+                        }
+                      },
+                    },
+                    [
+                      h('span', { className: 'wm-armor-seg-dot', 'aria-hidden': 'true' }),
+                      h('span', { text: t('armor.cleanOff') }),
+                    ]
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: `wm-armor-seg-btn${cleanHistory ? ' is-active tone-ok' : ''}`,
+                      disabled: isArmorToggling,
+                      'aria-pressed': cleanHistory ? 'true' : 'false',
+                      'aria-label': t('armor.ariaCleanOn'),
+                      onClick: (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (!cleanHistory) {
+                          void handleArmorToggle({
+                            conversationId: currentCid,
+                            cleanHistory: true,
+                          });
+                        }
+                      },
+                    },
+                    [
+                      h('span', { className: 'wm-armor-seg-dot', 'aria-hidden': 'true' }),
+                      h('span', { text: t('armor.cleanOn') }),
+                    ]
+                  ),
+                ]
+              )
+            : h('span', {
+                className: 'wm-armor-pop-val',
+                text: t('armor.cleanNoSession'),
+              }),
+        ]);
+        children.push(cleanRowEl);
+      }
     }
 
     const rows = [];
     if (alive) {
       const gateLabel = ag?.probeGate ? t('armor.gateOn') : t('armor.gateOff');
       const modeDetail = isPass
-        ? t('armor.modeUnloaded')
+        ? cleanHistory
+          ? t('armor.modeUnloadedClean')
+          : t('armor.modeUnloaded')
         : ag?.frame
           ? `${mode} (${ag.frame} · ${gateLabel})`
           : `${mode} · ${gateLabel}`;
@@ -5283,6 +5410,10 @@ export function mountWindowOverlay() {
       });
     }
     void selectConversation(nextSelectedId, { hostRouteConversationId: currentRouteId });
+    if (armorHoverOpen) {
+      lastArmorHoverSig = '';
+      renderArmorHoverPanel(st.telemetry);
+    }
   }
 
   const onDocMouseDown = (e) => {

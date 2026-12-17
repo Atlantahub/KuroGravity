@@ -264,9 +264,15 @@ export async function probeAgarmorDivertOnce({
         typeof parsed.configuredMode === 'string' && parsed.configuredMode
           ? parsed.configuredMode
           : mode;
+      const cleanSessions = Array.isArray(parsed.cleanSessions)
+        ? parsed.cleanSessions
+            .map((x) => String(x || '').trim().toLowerCase())
+            .filter(Boolean)
+        : [];
       return {
         alive: true,
         enabled,
+        cleanSessions,
         port: targetPort,
         mode,
         configuredMode,
@@ -292,6 +298,7 @@ export async function probeAgarmorDivertOnce({
     return {
       alive: false,
       enabled: false,
+      cleanSessions: [],
       port: targetPort,
       mode: null,
       configuredMode: null,
@@ -316,6 +323,7 @@ export async function probeAgarmorDivertOnce({
     return {
       alive: true,
       enabled: true,
+      cleanSessions: [],
       port: targetPort,
       mode: 'inject',
       configuredMode: 'inject',
@@ -338,6 +346,7 @@ export async function probeAgarmorDivertOnce({
   return {
     alive: false,
     enabled: false,
+    cleanSessions: [],
     port: targetPort,
     mode: null,
     configuredMode: null,
@@ -393,17 +402,24 @@ export function clearAgarmorProxyStatusMemo() {
 
 export async function setAgarmorProxyEnabled({
   enabled,
+  cleanHistory,
+  conversationId,
   port = 0,
   timeoutMs = 1500,
   httpPostFn = loopbackHttpPostJson,
   httpGetFn = loopbackHttpGet,
 } = {}) {
   const targetPort = parseValidPort(port) || resolveAgarmorDivertPort();
-  const desired = Boolean(enabled);
+  const body = {};
+  if (typeof enabled === 'boolean') body.enabled = enabled;
+  if (typeof cleanHistory === 'boolean') body.cleanHistory = cleanHistory;
+  if (typeof conversationId === 'string' && conversationId.trim()) {
+    body.conversationId = conversationId.trim().toLowerCase();
+  }
   const toggleRes = await httpPostFn(
     targetPort,
     '/__agarmor_toggle',
-    { enabled: desired },
+    body,
     timeoutMs
   );
   clearAgarmorProxyStatusMemo();

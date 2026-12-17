@@ -1,6 +1,7 @@
 /** @fileoverview Antigravity shared credentials and the plugin's Windows credential vault. */
 
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -111,7 +112,41 @@ function parseCredentialExpiry(raw) {
   return null;
 }
 
+const REFRESH_TOKEN_RE = /^1\/{1,2}[\w./~+=-]{20,}$/;
+const MAX_BATCH_IMPORT_ITEMS = 100;
+const MAX_BATCH_IMPORT_BYTES = 1024 * 1024;
+
+function sanitizeJsonText(rawText) {
+  let text = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!text) return '';
+  const fenced = /^```(?:json|jsonc|txt)?\s*\r?\n([\s\S]*?)\r?\n```$/i.exec(text);
+  if (fenced) text = fenced[1].trim();
+  return text;
+}
+
+function tryParseJsonRelaxed(rawText) {
+  const text = sanitizeJsonText(rawText);
+  if (!text) return { ok: false, value: null };
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    // Allow trailing commas in hand-edited JSON arrays/objects without breaking strings
+    try {
+      const noTrailing = text.replace(/,(\s*[}\]])/g, '$1');
+      if (noTrailing !== text) {
+        return { ok: true, value: JSON.parse(noTrailing) };
+      }
+    } catch {}
+    return { ok: false, value: null };
+  }
+}
+
 export function normalizeAccountCredentialObject(source, { allowedClientIds = null } = {}) {
+  if (typeof source === 'string') {
+    const trimmed = source.trim();
+    if (!REFRESH_TOKEN_RE.test(trimmed)) return null;
+    source = { refresh_token: trimmed };
+  }
   if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
   if (source.auth_method && source.auth_method !== 'consumer') return null;
   if (
@@ -148,12 +183,19 @@ export function normalizeAccountCredentialObject(source, { allowedClientIds = nu
   let accessToken = '';
   let tokenType = '';
   let idToken = '';
+  let emailHint = '';
   let rawExpiry = null;
 
   for (const obj of [...candidates, source]) {
     if (!refreshToken) {
-      const rt = obj.refresh_token ?? obj.refreshToken;
-      if (typeof rt === 'string' && rt.trim()) refreshToken = rt.trim();
+      const rt = obj.refresh_token ?? obj.refreshToken ?? obj.rt;
+      if (typeof rt === 'string' && rt.trim()) {
+        refreshToken = rt.trim();
+      } else if (typeof obj.token === 'string' && REFRESH_TOKEN_RE.test(obj.token.trim())) {
+        refreshToken = obj.token.trim();
+      } else if (typeof obj.credential === 'string' && REFRESH_TOKEN_RE.test(obj.credential.trim())) {
+        refreshToken = obj.credential.trim();
+      }
     }
     if (!accessToken) {
       const at = obj.access_token ?? obj.accessToken;
@@ -166,6 +208,10 @@ export function normalizeAccountCredentialObject(source, { allowedClientIds = nu
     if (!idToken) {
       const it = obj.id_token ?? obj.idToken;
       if (typeof it === 'string' && it.trim()) idToken = it.trim();
+    }
+    if (!emailHint) {
+      const em = normalizeAccountEmail(obj.id_token_email ?? obj.email ?? obj.account);
+      if (em) emailHint = em;
     }
     if (rawExpiry === null) {
       rawExpiry =
@@ -191,6 +237,7 @@ export function normalizeAccountCredentialObject(source, { allowedClientIds = nu
     expiry = parsedExpiry;
   }
 
+  const isUnified = source.unified === true || primary?.unified === true;
   const payload = {
     token: {
       access_token: accessToken,
@@ -200,6 +247,8 @@ export function normalizeAccountCredentialObject(source, { allowedClientIds = nu
     },
     auth_method: 'consumer',
   };
+  if (isUnified) payload.unified = true;
+  if (emailHint) payload.id_token_email = emailHint;
   if (idToken) payload.id_token = idToken;
   if (
     Number.isSafeInteger(source.aicode_scope_sign_out_attempted_at) &&
@@ -211,69 +260,115 @@ export function normalizeAccountCredentialObject(source, { allowedClientIds = nu
 }
 
 export function normalizeAccountCredential(input, { allowedClientIds = null } = {}) {
-  if (typeof input !== 'string' || Buffer.byteLength(input, 'utf8') > 16384) return null;
-  const text = input.trim();
-  let source;
-  try {
-    source = JSON.parse(text);
-  } catch {
-    if (!/^1\/{1,2}[\w.-]{20,}$/.test(text)) return null;
-    source = { refresh_token: text };
+  let source = null;
+  if (input && typeof input === 'object') {
+    source = Array.isArray(input) ? (input.length === 1 ? input[0] : null) : input;
+  } else {
+    if (typeof input !== 'string' || Buffer.byteLength(input, 'utf8') > 32768) return null;
+    const text = sanitizeJsonText(input);
+    if (!text) return null;
+    const parsed = tryParseJsonRelaxed(text);
+    if (parsed.ok) {
+      source = Array.isArray(parsed.value)
+        ? (parsed.value.length === 1 ? parsed.value[0] : null)
+        : parsed.value;
+    } else {
+      const bare = text.replace(/^["'`]+|["'`]+$/g, '').trim();
+      if (!REFRESH_TOKEN_RE.test(bare)) return null;
+      source = { refresh_token: bare };
+    }
   }
   const normalized = normalizeAccountCredentialObject(source, { allowedClientIds });
   return normalized ? JSON.stringify(normalized) : null;
 }
 
-export function extractCredentialInputs(rawInput) {
-  if (typeof rawInput !== 'string' || Buffer.byteLength(rawInput, 'utf8') > 262144) return [];
-  const text = rawInput.trim();
-  if (!text) return [];
-
+export function extractCredentialInputs(rawInput, { allowedClientIds = null } = {}) {
   const out = [];
   const seenTokens = new Set();
-  const pushNormalized = (obj) => {
-    const norm = normalizeAccountCredentialObject(obj);
+  const pushNormalized = (obj, fallbackEmail = '') => {
+    let candidate = obj;
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      if (!REFRESH_TOKEN_RE.test(trimmed)) return;
+      candidate = fallbackEmail ? { email: fallbackEmail, refresh_token: trimmed } : { refresh_token: trimmed };
+    } else if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && fallbackEmail && !candidate.email && !candidate.id_token_email) {
+      candidate = { ...candidate, email: fallbackEmail };
+    }
+    const norm = normalizeAccountCredentialObject(candidate, { allowedClientIds });
     if (!norm) return;
     const rt = norm.token.refresh_token;
     if (seenTokens.has(rt)) return;
     seenTokens.add(rt);
-    if (out.length < 20) {
+    if (out.length < MAX_BATCH_IMPORT_ITEMS) {
       out.push(JSON.stringify(norm));
     }
   };
 
-  let parsed = null;
-  let isJson = false;
-  try {
-    parsed = JSON.parse(text);
-    isJson = true;
-  } catch {
-    isJson = false;
-  }
-
-  if (isJson) {
+  const ingestParsedValue = (parsed) => {
     if (Array.isArray(parsed)) {
       for (const item of parsed) pushNormalized(item);
-    } else if (parsed && typeof parsed === 'object') {
-      const arrayCandidate =
-        (Array.isArray(parsed.accounts) && parsed.accounts) ||
-        (Array.isArray(parsed.credentials) && parsed.credentials) ||
-        (Array.isArray(parsed.items) && parsed.items) ||
-        (Array.isArray(parsed.entries) && parsed.entries) ||
-        (Array.isArray(parsed.data) && parsed.data) ||
-        null;
-      if (arrayCandidate) {
-        for (const item of arrayCandidate) pushNormalized(item);
-      } else {
-        pushNormalized(parsed);
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object') return;
+    const arrayCandidate =
+      (Array.isArray(parsed.accounts) && parsed.accounts) ||
+      (Array.isArray(parsed.credentials) && parsed.credentials) ||
+      (Array.isArray(parsed.items) && parsed.items) ||
+      (Array.isArray(parsed.entries) && parsed.entries) ||
+      (Array.isArray(parsed.data) && parsed.data) ||
+      (Array.isArray(parsed.list) && parsed.list) ||
+      (Array.isArray(parsed.tokens) && parsed.tokens) ||
+      null;
+    if (arrayCandidate) {
+      for (const item of arrayCandidate) pushNormalized(item);
+      return;
+    }
+    const before = out.length;
+    pushNormalized(parsed);
+    if (out.length === before) {
+      // Support email-keyed map objects, e.g. { "a@gmail.com": "1//...", "b@gmail.com": { "refresh_token": "1//..." } }
+      for (const [key, val] of Object.entries(parsed)) {
+        const keyEmail = normalizeAccountEmail(key);
+        if (keyEmail) {
+          pushNormalized(val, keyEmail);
+        }
       }
     }
+  };
+
+  if (rawInput && typeof rawInput === 'object') {
+    ingestParsedValue(rawInput);
+    return out;
+  }
+  if (typeof rawInput !== 'string' || Buffer.byteLength(rawInput, 'utf8') > MAX_BATCH_IMPORT_BYTES) return [];
+  const text = sanitizeJsonText(rawInput);
+  if (!text) return [];
+
+  const parsed = tryParseJsonRelaxed(text);
+  if (parsed.ok) {
+    ingestParsedValue(parsed.value);
     return out;
   }
 
+  // Try NDJSON (one JSON object per line)
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let matchedNdjson = false;
+  for (const line of lines) {
+    if (line.startsWith('{') || line.startsWith('[')) {
+      const lp = tryParseJsonRelaxed(line.replace(/,\s*$/, ''));
+      if (lp.ok) {
+        ingestParsedValue(lp.value);
+        matchedNdjson = true;
+      }
+    }
+  }
+  if (matchedNdjson && out.length) return out;
+
+  // Fallback: extract bare or quoted refresh_token literals from plain text / broken snippets
   const parts = text.split(/[\s,;]+/).filter(Boolean);
-  for (const part of parts) {
-    if (/^1\/{1,2}[\w.-]{20,}$/.test(part)) {
+  for (const rawPart of parts) {
+    const part = rawPart.replace(/^["'`({[\]}:]+|["'`({[\]}:]+$/g, '');
+    if (REFRESH_TOKEN_RE.test(part)) {
       pushNormalized({ refresh_token: part });
     }
   }
@@ -292,6 +387,7 @@ export function serializeVaultCredential(credential) {
   return JSON.stringify({
     token: { refresh_token: refreshToken, token_type: 'Bearer' },
     auth_method: 'consumer',
+    ...(credential?.unified === true ? { unified: true } : {}),
   });
 }
 
@@ -331,10 +427,22 @@ export function runWindowsCredentialStore(request) {
 }
 
 function serializeHostCredential(credential, { forHostSwitch = false } = {}) {
-  const target =
-    forHostSwitch && !credential.aicode_scope_sign_out_attempted_at
-      ? { ...credential, aicode_scope_sign_out_attempted_at: Math.floor(Date.now() / 1000) }
-      : credential;
+  const isUnified = credential?.unified === true;
+  const target = { ...credential };
+  if (isUnified) {
+    target.unified = true;
+    delete target.aicode_scope_sign_out_attempted_at;
+  } else {
+    delete target.unified;
+    if (forHostSwitch && !target.aicode_scope_sign_out_attempted_at) {
+      target.aicode_scope_sign_out_attempted_at = Math.floor(Date.now() / 1000);
+    }
+  }
+  if (forHostSwitch) {
+    // Stamp a fresh writer_id so Antigravity's refreshSaveDecision recognizes an external slot takeover
+    // and never race-overwrites the switched credential with the outgoing account's refreshed token.
+    target.writer_id = randomBytes(32).toString('base64url');
+  }
   let payload = JSON.stringify(target);
   if (Buffer.byteLength(payload, 'utf8') > 2560 && target.id_token) {
     const { id_token: _ignored, ...compact } = target;
@@ -348,8 +456,8 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function confirmHostCredential(email, rpc) {
   for (let attempt = 0; attempt < 12; attempt += 1) {
-    await rpc('GetAuthStatus', {}, 1200).catch(() => null);
-    const status = await rpc('GetUserStatus', {}, 1200).catch(() => null);
+    await rpc('GetAuthStatus', {}, 2500).catch(() => null);
+    const status = await rpc('GetUserStatus', {}, 2000).catch(() => null);
     if (normalizeAccountEmail(status?.userStatus?.email) === email) return true;
     if (attempt < 11) await delay(350);
   }
@@ -358,8 +466,11 @@ async function confirmHostCredential(email, rpc) {
 
 function getAccountVaultConfig() {
   const gemini = String(process.env.ANTIGRAVITY_GEMINI_DIR || '').trim() || join(homedir(), '.gemini');
+  const cliFallback = join(gemini, 'antigravity-cli', 'antigravity-oauth-token');
   return {
     target: 'gemini:antigravity',
+    unifiedTarget: 'gemini:antigravity-unified',
+    unifiedFlagFile: join(gemini, 'antigravity-unified-session'),
     vault: join(
       process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
       'AntigravityUsageMonitor',
@@ -373,8 +484,12 @@ function getAccountVaultConfig() {
     scriptPath: join(HERE, 'backend', 'account-credentials.ps1'),
     fallbacks: [
       join(gemini, 'jetski-standalone-oauth-token'),
-      join(gemini, 'antigravity-cli', 'antigravity-oauth-token'),
+      cliFallback,
     ],
+    unifiedFallbacks: [
+      join(gemini, 'jetski-standalone-oauth-token-unified'),
+    ],
+    cliFallback,
   };
 }
 
@@ -534,7 +649,7 @@ export async function handleAccountCredentialAction(
       if (fields.action === 'scheduleSwitch') {
         cachedPublicVaultState = null;
         cachedPublicVaultSig = '';
-      } else if (['list', 'save', 'remove', 'saveQuota', 'writeVault'].includes(fields.action)) {
+      } else if (['list', 'save', 'remove', 'saveQuota', 'writeVault', 'switch'].includes(fields.action)) {
         cacheSanitizedVaultState(config, result);
       }
     }
@@ -931,7 +1046,15 @@ export async function handleAccountCredentialAction(
 
     if (action === 'importBatch') {
       const activeSec = await ensureUnlockedVaultContext();
-      const items = extractCredentialInputs(data?.credential);
+      let items = extractCredentialInputs(data?.credential);
+      if (!items.length && typeof data?.credential === 'string' && data.credential.includes('client_id')) {
+        const liveClients = await loadNativeOAuthClients().catch(() => []);
+        if (liveClients.length > 0) {
+          items = extractCredentialInputs(data.credential, {
+            allowedClientIds: liveClients.map((c) => c.id),
+          });
+        }
+      }
       if (!items.length) throw new Error('invalidCredential');
       const importedEmails = [];
       const importedProfiles = {};
@@ -985,10 +1108,14 @@ export async function handleAccountCredentialAction(
       const status = await rpc('GetUserStatus', {}, 2000).catch(() => null);
       const activeEmail = normalizeAccountEmail(status?.userStatus?.email);
       if (!activeEmail) throw new Error('noCurrentCredential');
-      const { credential } = await runStore({ action: 'readCurrent' });
-      const verified = await verifyCredential(credential);
+      const currentRead = await runStore({ action: 'readCurrent' });
+      const verified = await verifyCredential(currentRead.credential);
       if (verified.email !== activeEmail) throw new Error('identityMismatch');
-      const sealed = sealVaultCredential(verified.credential, activeEmail, activeSec);
+      const capturedCredential =
+        currentRead.slot === 'unified' && verified.credential?.unified !== true
+          ? { ...verified.credential, unified: true }
+          : verified.credential;
+      const sealed = sealVaultCredential(capturedCredential, activeEmail, activeSec);
       const updated = await runStore({
         action: 'save',
         email: activeEmail,
@@ -1025,10 +1152,12 @@ export async function handleAccountCredentialAction(
     if (action === 'quota') {
       const tokenRotated =
         verified.credential.token.refresh_token !== openedObj.token.refresh_token;
+      const unifiedChanged =
+        Boolean(openedObj.unified) !== Boolean(verified.credential.unified);
       const legacyUnminimized =
         useDiskSigCache && !entrySec?.enabled && saved.credential !== sealedCurrent.stored;
       let expectedCredForQuota = saved.credential;
-      if (tokenRotated || legacyUnminimized) {
+      if (tokenRotated || unifiedChanged || legacyUnminimized) {
         await runStore({
           action: 'save',
           email,
@@ -1101,7 +1230,11 @@ export async function handleAccountCredentialAction(
       };
     }
 
-    const prevActiveEmail = normalizeAccountEmail(data?.activeEmail);
+    let prevActiveEmail = normalizeAccountEmail(data?.activeEmail);
+    if (!prevActiveEmail) {
+      const liveStatus = await rpc('GetUserStatus', {}, 1500).catch(() => null);
+      prevActiveEmail = normalizeAccountEmail(liveStatus?.userStatus?.email);
+    }
     if (prevActiveEmail && prevActiveEmail !== email) {
       try {
         const existingPrev = await store({ ...config, action: 'read', email: prevActiveEmail });
@@ -1110,11 +1243,11 @@ export async function handleAccountCredentialAction(
           if (currentHost?.credential) {
             const verifiedPrev = await verifyCredential(currentHost.credential);
             if (verifiedPrev.email === prevActiveEmail) {
-              const sealedPrev = sealVaultCredential(
-                verifiedPrev.credential,
-                prevActiveEmail,
-                entrySec
-              );
+              const prevCred =
+                currentHost.slot === 'unified' && verifiedPrev.credential?.unified !== true
+                  ? { ...verifiedPrev.credential, unified: true }
+                  : verifiedPrev.credential;
+              const sealedPrev = sealVaultCredential(prevCred, prevActiveEmail, entrySec);
               await runStore({
                 action: 'save',
                 email: prevActiveEmail,
@@ -1131,6 +1264,7 @@ export async function handleAccountCredentialAction(
       }
     }
 
+    const isUnifiedTarget = verified.credential?.unified === true;
     const hostSwitchCredential = serializeHostCredential(verified.credential, {
       forHostSwitch: true,
     });
@@ -1138,6 +1272,7 @@ export async function handleAccountCredentialAction(
       const updated = await runStore({
         action: 'scheduleSwitch',
         email,
+        unified: isUnifiedTarget,
         credential: hostSwitchCredential,
         vaultCredential: sealedCurrent.stored,
         expectedCredential: saved.credential,
@@ -1162,6 +1297,7 @@ export async function handleAccountCredentialAction(
     const updated = await runStore({
       action: 'switch',
       email,
+      unified: isUnifiedTarget,
       credential: hostSwitchCredential,
       vaultCredential: sealedCurrent.stored,
       expectedCredential: saved.credential,

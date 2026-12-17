@@ -44,7 +44,7 @@ function readPluginMeta() {
   }
   const raw = loadJson(PLUGIN_MANIFEST_FILE, {});
   const meta = {
-    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.0.0',
+    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.1.0',
     displayName:
       typeof raw?.displayName === 'string' && raw.displayName.trim()
         ? raw.displayName.trim()
@@ -55,6 +55,13 @@ function readPluginMeta() {
   pluginMetaMemo.ts = now;
   pluginMetaMemo.value = meta;
   return meta;
+}
+
+export function invalidateSuiteMemo() {
+  pluginMetaMemo.ts = 0;
+  pluginMetaMemo.value = null;
+  suiteModuleVersionsMemo.ts = 0;
+  suiteModuleVersionsMemo.value = null;
 }
 
 function readPluginLogoDataUrl() {
@@ -87,7 +94,7 @@ function readTextSafe(filePath) {
   }
 }
 
-const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'frosted-rays-v2', 'off']);
+const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'off']);
 const VALID_THEME_PRESETS = new Set(['kuromi', 'claude']);
 const VALID_EFFORT_STYLES = new Set(['potion', 'claude', 'codex', 'arc', 'rings', 'nebula', 'jelly']);
 const VALID_EFFORT_INK_FADES = new Set(['ink', 'theme', 'off']);
@@ -111,6 +118,7 @@ export function normalizeThemePreset(val) {
 
 export function normalizeRunningEffect(val) {
   const clean = typeof val === 'string' ? val.trim() : '';
+  if (clean === 'frosted-rays-v2') return 'frosted-rays';
   return VALID_RUNNING_EFFECTS.has(clean) ? clean : 'webgl-flame';
 }
 
@@ -159,6 +167,7 @@ export function normalizeSuiteConfig(raw) {
     runningEffectIntensity: normalizeRunningEffectIntensity(safe.runningEffectIntensity),
     runningEffectRange: normalizeRunningEffectRange(safe.runningEffectRange),
     innerFlameEnabled: safe.innerFlameEnabled !== false,
+    idleDitherBeamEnabled: safe.idleDitherBeamEnabled === true,
     composerSnowEnabled: safe.composerSnowEnabled === true,
     i18nEnabled: safe.i18nEnabled !== false,
     showLegacyZhBadge: false,
@@ -241,6 +250,7 @@ export function getSuiteModuleVersions(cfg) {
   const intensitySig = normalizeRunningEffectIntensity(resolvedCfg?.runningEffectIntensity);
   const rangeSig = normalizeRunningEffectRange(resolvedCfg?.runningEffectRange);
   const innerFlameFlag = resolvedCfg?.innerFlameEnabled !== false ? 1 : 0;
+  const idleDitherFlag = resolvedCfg?.idleDitherBeamEnabled === true ? 1 : 0;
   const composerSnowFlag = resolvedCfg?.composerSnowEnabled === true ? 1 : 0;
   const effortEnabledFlag = resolvedCfg?.effortSliderEnabled !== false ? 1 : 0;
   const effortStyleSig = normalizeEffortSliderStyle(resolvedCfg?.effortSliderStyle);
@@ -249,7 +259,7 @@ export function getSuiteModuleVersions(cfg) {
   const effortInkSig = normalizeEffortSliderInkFade(resolvedCfg?.effortSliderInkFade);
   const modelPosSig = normalizeModelSelectorPosition(resolvedCfg?.modelSelectorPosition);
   const perfSig = normalizePerformanceMode(resolvedCfg?.performanceMode);
-  const cfgSig = `${pluginVer}:${resolvedCfg?.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${intensitySig}:${rangeSig}:${innerFlameFlag}:${composerSnowFlag}:${resolvedCfg?.i18nEnabled ? 1 : 0}:${resolvedCfg?.showLegacyZhBadge ? 1 : 0}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}`;
+  const cfgSig = `${pluginVer}:${resolvedCfg?.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${intensitySig}:${rangeSig}:${innerFlameFlag}:${idleDitherFlag}:${composerSnowFlag}:${resolvedCfg?.i18nEnabled ? 1 : 0}:${resolvedCfg?.showLegacyZhBadge ? 1 : 0}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}`;
   const now = Date.now();
   if (
     !hasExplicitCfg &&
@@ -265,7 +275,7 @@ export function getSuiteModuleVersions(cfg) {
   const customMtime = getFileMtimeMs(CUSTOM_DICT_FILE);
   const effortMtime = getFileMtimeMs(EFFORT_SCRIPT_FILE);
   const versions = {
-    themeVer: `${themeMtime}:${pluginVer}:${resolvedCfg.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${innerFlameFlag}:${composerSnowFlag}:${intensitySig}:${rangeSig}:${perfSig}`,
+    themeVer: `${themeMtime}:${pluginVer}:${resolvedCfg.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${innerFlameFlag}:${idleDitherFlag}:${composerSnowFlag}:${intensitySig}:${rangeSig}:${perfSig}`,
     i18nVer: `${zhMtime}:${customMtime}:${resolvedCfg.i18nEnabled ? 1 : 0}:${resolvedCfg.showLegacyZhBadge ? 1 : 0}`,
     effortVer: `${effortMtime}:${pluginVer}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}`,
   };
@@ -306,6 +316,7 @@ export function buildThemeInjectionScript(forceReload = true) {
   window.__KUROMI_RUNNING_EFFECT_INTENSITY__ = ${JSON.stringify(cfg.runningEffectIntensity)};
   window.__KUROMI_RUNNING_EFFECT_RANGE__ = ${JSON.stringify(cfg.runningEffectRange)};
   window.__KUROMI_INNER_FLAME_ENABLED__ = ${JSON.stringify(cfg.innerFlameEnabled)};
+  window.__KUROMI_IDLE_DITHER_BEAM_ENABLED__ = ${JSON.stringify(cfg.idleDitherBeamEnabled)};
   window.__KUROMI_COMPOSER_SNOW_ENABLED__ = ${JSON.stringify(cfg.composerSnowEnabled)};
   window.__KUROMI_PERFORMANCE_MODE__ = ${JSON.stringify(cfg.performanceMode)};
   window.__KUROMI_THEME_VERSION__ = ${JSON.stringify(versions.themeVer)};
@@ -390,6 +401,9 @@ export async function executeSuiteAction(data, { syncWindowsFn = null } = {}) {
     }
     if (typeof payload.innerFlameEnabled === 'boolean') {
       patch.innerFlameEnabled = payload.innerFlameEnabled;
+    }
+    if (typeof payload.idleDitherBeamEnabled === 'boolean') {
+      patch.idleDitherBeamEnabled = payload.idleDitherBeamEnabled;
     }
     if (typeof payload.composerSnowEnabled === 'boolean') {
       patch.composerSnowEnabled = payload.composerSnowEnabled;

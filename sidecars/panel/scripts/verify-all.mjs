@@ -596,9 +596,11 @@ for (const rel of syntaxTargets) {
       'effort-slider 必须适配 2.39.0 模型行属性与 Base UI 弹层'
     );
 
-    const { normalizeRunningEffect } = await import('../backend/suite-manager.mjs');
+    const { normalizeRunningEffect, normalizeSuiteConfig } = await import('../backend/suite-manager.mjs');
     assert.equal(normalizeRunningEffect('frosted-rays'), 'frosted-rays');
-    assert.equal(normalizeRunningEffect('frosted-rays-v2'), 'frosted-rays-v2');
+    assert.equal(normalizeRunningEffect('frosted-rays-v2'), 'frosted-rays');
+    assert.equal(normalizeSuiteConfig({}).idleDitherBeamEnabled, false);
+    assert.equal(normalizeSuiteConfig({ idleDitherBeamEnabled: true }).idleDitherBeamEnabled, true);
 
     const themeSrc = readUtf8('modules/theme/kuromi-theme.js');
     assert.ok(
@@ -608,8 +610,16 @@ for (const rel of syntaxTargets) {
         themeSrc.includes('[data-testid="settings-sidebar"]') &&
         themeSrc.includes('agy-kuromi-frosted-rays-canvas') &&
         themeSrc.includes('initOuterFrostedWebGL') &&
-        themeSrc.includes('frosted-rays-v2'),
-      'kuromi-theme 必须适配 2.39.0 标题栏与设置侧栏选择器并包含磨砂光束 V1/V2 WebGL 着色器'
+        !themeSrc.includes('FROSTED_RAYS_VARIANT') &&
+        !themeSrc.includes('data-kuromi-outer-effect="frosted-rays-v2"') &&
+        themeSrc.includes('agy-kuromi-idle-dither-canvas') &&
+        themeSrc.includes('initIdleDitherWebGL') &&
+        themeSrc.includes('bayer4') &&
+        themeSrc.includes('roundedBoxPerimT') &&
+        themeSrc.includes('u_exitProg') &&
+        themeSrc.includes('u_moodCalm') &&
+        themeSrc.includes('IDLE_DITHER_BEAM_ENABLED'),
+      'kuromi-theme 必须保留磨砂光束并移除 V2，同时包含独立待机点阵光束与对话破碎 WebGL 引擎'
     );
 
     const oauthSrc = readUtf8('sidecars/panel/backend/account-oauth.mjs');
@@ -787,6 +797,46 @@ for (const rel of syntaxTargets) {
     assert.equal(toggleToUnload.status.mode, 'passthrough');
     assert.equal(toggleToUnload.status.bypassed, 3);
 
+    const mockCid = '5d13f8be-c38c-4243-b97b-6a92faa3f04d';
+    const toggleCleanSession = await setAgarmorProxyEnabled({
+      conversationId: mockCid,
+      cleanHistory: true,
+      port: 50100,
+      httpPostFn: async (_p, reqPath, payload) => {
+        assert.equal(reqPath, '/__agarmor_toggle');
+        assert.equal(payload.conversationId, mockCid);
+        assert.equal(payload.cleanHistory, true);
+        return {
+          ok: true,
+          status: 200,
+          latencyMs: 1,
+          error: null,
+          bodyText: JSON.stringify({
+            ok: true,
+            enabled: false,
+            cleanSessions: [mockCid],
+            mode: 'passthrough',
+            configuredMode: 'inject',
+          }),
+        };
+      },
+      httpGetFn: async () => ({
+        ok: true,
+        status: 200,
+        latencyMs: 1,
+        error: null,
+        bodyText: JSON.stringify({
+          ok: true,
+          enabled: false,
+          cleanSessions: [mockCid],
+          mode: 'passthrough',
+          configuredMode: 'inject',
+        }),
+      }),
+    });
+    assert.equal(toggleCleanSession.ok, true);
+    assert.deepEqual(toggleCleanSession.status.cleanSessions, [mockCid]);
+
     const { isAllowedBridgeOrigin, isAntigravityMainPageTarget } = await import(
       '../backend/window-bridge.mjs'
     );
@@ -885,6 +935,342 @@ for (const rel of syntaxTargets) {
       true,
       '热切号守卫必须确认 storageService 已收敛为目标邮箱后才能卸载观察器'
     );
+
+    // 回归校验：Antigravity 2.40+ 双槽位（unified vs legacy）凭据规范化、自动分类、抓取与自动备份切号
+    const {
+      handleAccountCredentialAction,
+      normalizeAccountCredentialObject,
+      serializeVaultCredential,
+    } = await import('../backend/account-switch.mjs');
+    const { resolveGoogleCredential } = await import('../backend/account-oauth.mjs');
+    const legacyClientId = '111111111111-synthetic-legacy-client-000001.apps.googleusercontent.com';
+    const unifiedClientId = '222222222222-synthetic-unified-client-00001.apps.googleusercontent.com';
+
+    const normUnified = normalizeAccountCredentialObject(
+      {
+        client_id: unifiedClientId,
+        token: { refresh_token: '1//unified-rt-sample-000001' },
+        unified: true,
+      },
+      { allowedClientIds: [legacyClientId, unifiedClientId] }
+    );
+    assert.equal(normUnified?.unified, true, 'unified 凭据规范化必须保留 unified: true');
+    assert.equal(
+      JSON.parse(serializeVaultCredential(normUnified)).unified,
+      true,
+      'serializeVaultCredential 落盘最小化时必须保留 unified: true'
+    );
+
+    // 验证 resolveGoogleCredential 能自动识别 unified RT 并优先使用对应 client
+    const refreshCalls = [];
+    const resolvedUnified = await resolveGoogleCredential(
+      { token: { refresh_token: '1//rt-unified-0001', access_token: '', expiry: '1970-01-01T00:00:00Z' } },
+      {
+        isUnifiedClient: (cid) => cid === unifiedClientId,
+        getClients: async () => [
+          { id: legacyClientId, secret: 'GOCSPX-SyntheticLegacy0000000001' },
+          { id: unifiedClientId, secret: 'GOCSPX-SyntheticUnified000000001' },
+        ],
+        fetchFn: async (url, init) => {
+          if (String(url).includes('/token')) {
+            const body = new URLSearchParams(String(init?.body || ''));
+            const cid = body.get('client_id');
+            refreshCalls.push(cid);
+            if (cid !== unifiedClientId) {
+              return { ok: false, status: 400, json: async () => ({ error: 'unauthorized_client' }) };
+            }
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ access_token: 'ya29.uni', expires_in: 3600 }),
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ email: 'native-uni@example.com', verified_email: true, name: 'Native' }),
+          };
+        },
+      }
+    );
+    assert.deepEqual(refreshCalls, [legacyClientId, unifiedClientId]);
+    assert.equal(resolvedUnified.credential.unified, true, '由 unified OAuth client 刷新的凭据必须自动标记 unified: true');
+
+    // 验证：本地未入库 unified 账号在切号至 legacy 账号时自动备份，且 switch 正确传递 unified=false + writer_id
+    const vaultMap = new Map([
+      [
+        'legacy@example.com',
+        JSON.stringify({
+          token: { refresh_token: '1//legacy-rt-000001', token_type: 'Bearer' },
+          auth_method: 'consumer',
+        }),
+      ],
+    ]);
+    let lastSwitchReq = null;
+    let hostActiveEmail = 'native-uni@example.com';
+    const mockStore = async (req) => {
+      if (req.action === 'list') {
+        return { accounts: [...vaultMap.keys()], selectedEmail: '', quotas: {} };
+      }
+      if (req.action === 'read') {
+        if (!vaultMap.has(req.email)) return { error: 'notFound' };
+        return { credential: vaultMap.get(req.email) };
+      }
+      if (req.action === 'readCurrent') {
+        return {
+          slot: 'unified',
+          credential: JSON.stringify({
+            token: {
+              access_token: 'ya29.live-uni',
+              refresh_token: '1//live-uni-rt-000001',
+              token_type: 'Bearer',
+              expiry: '2099-01-01T00:00:00.000Z',
+            },
+            auth_method: 'consumer',
+            unified: true,
+            id_token_email: 'native-uni@example.com',
+          }),
+        };
+      }
+      if (req.action === 'save') {
+        vaultMap.set(req.email, req.credential);
+        return { accounts: [...vaultMap.keys()], selectedEmail: '', quotas: {} };
+      }
+      if (req.action === 'switch') {
+        lastSwitchReq = req;
+        hostActiveEmail = req.email;
+        vaultMap.set(req.email, req.vaultCredential || vaultMap.get(req.email));
+        return { accounts: [...vaultMap.keys()], selectedEmail: req.email, quotas: {} };
+      }
+      return { error: 'unsupported' };
+    };
+    const mockResolve = async (credObj) => {
+      const rt = credObj?.token?.refresh_token || '';
+      if (rt === '1//live-uni-rt-000001') {
+        return {
+          email: 'native-uni@example.com',
+          name: 'Native',
+          picture: '',
+          credential: { ...credObj, unified: true, id_token_email: 'native-uni@example.com' },
+        };
+      }
+      return {
+        email: 'legacy@example.com',
+        name: 'Legacy',
+        picture: '',
+        credential: {
+          token: {
+            access_token: 'ya29.legacy',
+            refresh_token: '1//legacy-rt-000001',
+            token_type: 'Bearer',
+            expiry: '2099-01-01T00:00:00.000Z',
+          },
+          auth_method: 'consumer',
+          id_token_email: 'legacy@example.com',
+        },
+      };
+    };
+    const mockRpc = async (method) => {
+      if (method === 'GetUserStatus') return { userStatus: { email: hostActiveEmail } };
+      return {};
+    };
+    // 故意不传 activeEmail，验证后端自动通过 GetUserStatus 备份当前本地 unified 账号
+    const swToLegacy = await handleAccountCredentialAction(
+      { action: 'switch', email: 'legacy@example.com' },
+      { platform: 'win32', store: mockStore, rpc: mockRpc, resolveCredential: mockResolve }
+    );
+    assert.equal(swToLegacy.confirmed, true);
+    assert.equal(vaultMap.has('native-uni@example.com'), true, '切离未入库的本地登录账号前必须自动备份至凭据库');
+    assert.equal(JSON.parse(vaultMap.get('native-uni@example.com')).unified, true, '自动备份的本地 unified 账号必须保留 unified: true');
+    assert.equal(lastSwitchReq?.unified, false, '切向 legacy 账号时必须显式传入 unified=false 以清理 unified 槽位与标志文件');
+    const writtenLegacyObj = JSON.parse(lastSwitchReq.credential);
+    assert.equal(Boolean(writtenLegacyObj.unified), false);
+    assert.equal(typeof writtenLegacyObj.writer_id, 'string');
+    assert.ok(writtenLegacyObj.writer_id.length >= 20, '切号写入宿主凭据必须附带新 writer_id');
+
+    // 再切回刚刚自动备份的 native-uni@example.com，验证传入 unified=true 且 payload 带 unified: true
+    const swBackUni = await handleAccountCredentialAction(
+      { action: 'switch', email: 'native-uni@example.com' },
+      { platform: 'win32', store: mockStore, rpc: mockRpc, resolveCredential: mockResolve }
+    );
+    assert.equal(swBackUni.confirmed, true);
+    assert.equal(lastSwitchReq?.unified, true, '切回 unified 账号时必须传入 unified=true 写入 antigravity-unified 槽位');
+    const writtenUniObj = JSON.parse(lastSwitchReq.credential);
+    assert.equal(writtenUniObj.unified, true);
+    assert.equal(writtenUniObj.aicode_scope_sign_out_attempted_at, undefined);
+
+    // 回归校验：JSON 数组登录格式 [{"email":"...","refresh_token":"1//..."}]（含 BOM、尾逗号、数组、单条 save、userinfo 缺 scope 兜底）
+    const { extractCredentialInputs, normalizeAccountCredential } = await import(
+      '../backend/account-switch.mjs'
+    );
+    const sampleArrayJson = `\uFEFF[\n  {\n    "email": "demo-json@example.com",\n    "refresh_token": "1//0ex-SyntheticRefreshTokenSample000000001",\n  },\n]`;
+    const extractedArr = extractCredentialInputs(sampleArrayJson);
+    assert.equal(extractedArr.length, 1, 'JSON 数组（含 BOM 与尾逗号）必须解析出 1 条凭据');
+    const parsedArrItem = JSON.parse(extractedArr[0]);
+    assert.equal(parsedArrItem.token.refresh_token, '1//0ex-SyntheticRefreshTokenSample000000001');
+    assert.equal(parsedArrItem.id_token_email, 'demo-json@example.com');
+    const singleNorm = normalizeAccountCredential(sampleArrayJson);
+    assert.ok(singleNorm, '单条 save 也必须兼容单元素 JSON 数组格式');
+    assert.equal(JSON.parse(singleNorm).id_token_email, 'demo-json@example.com');
+
+    // 验证当 refresh_token 校验通过但 userinfo 报 403 缺 scope 时，优先回退到 Google 返回的 id_token 或导入 JSON 的 email
+    const scopeRestricted = await resolveGoogleCredential(parsedArrItem, {
+      isUnifiedClient: (cid) => cid === unifiedClientId,
+      getClients: async () => [{ id: legacyClientId, secret: 'GOCSPX-SyntheticLegacy0000000001' }],
+      fetchFn: async (url) => {
+        if (String(url).includes('/token')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ access_token: 'ya29.scoped', expires_in: 3600 }),
+          };
+        }
+        return { ok: false, status: 403, json: async () => ({ error: 'insufficient_scope' }) };
+      },
+    });
+    assert.equal(scopeRestricted.email, 'demo-json@example.com');
+
+    // 回归校验：已移除「额度变化」趋势卡片（AccountQuotaTrendCard）
+    const accSectionSrc = readUtf8('sidecars/panel/src/views/settings/AccountManagerSection.js');
+    assert.equal(
+      accSectionSrc.includes('AccountQuotaTrendCard'),
+      false,
+      'AccountManagerSection 不应再引用已移除的 AccountQuotaTrendCard'
+    );
+
+    // 回归校验：版本号热更新引擎（云端版本检测、ZIP 原子覆盖保留自定义词典、Git 脏工作区保护、无缝热重载触发）
+    const {
+      applyStagedPluginDirectory,
+      performPluginUpdate,
+      syncCloudCatalog,
+    } = await import('../backend/plugin-updater.mjs');
+    const {
+      getCloudStatus: getHotCloudStatus,
+      rebuildActiveCatalog: rebuildHotCatalog,
+    } = await import('../backend/pricing-catalog.mjs');
+    const { cloudSyncState } = await import('../backend/config.mjs');
+    const osMod = await import('node:os');
+
+    // 1) 验证云端 Release 版本高于本地时 updateAvailable 正确置为 true
+    const prevRemoteRelVer = cloudSyncState.remoteReleaseVersion;
+    const prevRelTag = cloudSyncState.releaseTag;
+    const prevRelNotes = cloudSyncState.releaseNotes;
+    try {
+      cloudSyncState.remoteReleaseVersion = '9.9.9';
+      cloudSyncState.releaseTag = 'v9.9.9';
+      cloudSyncState.releaseNotes = 'Hot update test release';
+      rebuildHotCatalog();
+      const stUpd = getHotCloudStatus();
+      assert.equal(stUpd.updateAvailable, true, '远端更高版本号必须触发 updateAvailable=true');
+      assert.equal(stUpd.latestPluginVersion, '9.9.9');
+      assert.equal(stUpd.releaseTag, 'v9.9.9');
+      assert.equal(stUpd.releaseNotes, 'Hot update test release');
+    } finally {
+      cloudSyncState.remoteReleaseVersion = prevRemoteRelVer;
+      cloudSyncState.releaseTag = prevRelTag;
+      cloudSyncState.releaseNotes = prevRelNotes;
+      rebuildHotCatalog();
+    }
+
+    // 2) 验证 ZIP 暂存目录原子覆写保留 custom-dict.json 与 .data 且拒绝缺文件包
+    const hotSandbox = fs.mkdtempSync(path.join(osMod.tmpdir(), 'kuro-hot-upd-test-'));
+    try {
+      const targetRoot = path.join(hotSandbox, 'target');
+      const stagedRoot = path.join(hotSandbox, 'staged');
+      const badRoot = path.join(hotSandbox, 'bad');
+      const seedTree = (root, ver, dictText, themeText) => {
+        fs.mkdirSync(path.join(root, 'sidecars', 'panel'), { recursive: true });
+        fs.mkdirSync(path.join(root, 'modules', 'theme'), { recursive: true });
+        fs.mkdirSync(path.join(root, 'modules', 'i18n'), { recursive: true });
+        fs.mkdirSync(path.join(root, '.data'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'plugin.json'), JSON.stringify({ name: 'kurogravity', version: ver }));
+        fs.writeFileSync(path.join(root, 'sidecars', 'panel', 'main.mjs'), '// main ' + ver);
+        fs.writeFileSync(path.join(root, 'sidecars', 'panel', 'app.js'), '// app ' + ver);
+        fs.writeFileSync(path.join(root, 'sidecars', 'panel', 'styles.css'), '/* css ' + ver + ' */');
+        fs.writeFileSync(path.join(root, 'modules', 'theme', 'kuromi-theme.js'), themeText);
+        fs.writeFileSync(path.join(root, 'modules', 'i18n', 'custom-dict.json'), dictText);
+        fs.writeFileSync(path.join(root, '.data', 'keep.txt'), 'secret-user-data');
+      };
+      seedTree(targetRoot, '2.0.0', '{"MyTerm":"我的词条"}', '// old theme');
+      seedTree(stagedRoot, '2.1.0', '{}', '// new theme 2.1.0');
+
+      const applied = applyStagedPluginDirectory(stagedRoot, targetRoot);
+      assert.equal(applied.version, '2.1.0');
+      assert.equal(
+        JSON.parse(fs.readFileSync(path.join(targetRoot, 'plugin.json'), 'utf8')).version,
+        '2.1.0'
+      );
+      assert.equal(
+        fs.readFileSync(path.join(targetRoot, 'modules', 'theme', 'kuromi-theme.js'), 'utf8'),
+        '// new theme 2.1.0'
+      );
+      assert.equal(
+        fs.readFileSync(path.join(targetRoot, 'modules', 'i18n', 'custom-dict.json'), 'utf8'),
+        '{"MyTerm":"我的词条"}',
+        '热更新覆写必须保留用户 custom-dict.json'
+      );
+      assert.equal(
+        fs.readFileSync(path.join(targetRoot, '.data', 'keep.txt'), 'utf8'),
+        'secret-user-data',
+        '热更新覆写必须保留 .data 用户数据目录'
+      );
+
+      // 缺少核心文件时必须直接拒绝
+      fs.mkdirSync(badRoot, { recursive: true });
+      fs.writeFileSync(path.join(badRoot, 'plugin.json'), JSON.stringify({ name: 'kurogravity', version: '2.2.0' }));
+      assert.throws(() => applyStagedPluginDirectory(badRoot, targetRoot), /缺少核心文件/);
+
+      // 3) 端到端模拟 performPluginUpdate（ZIP 模式）+ 触发无缝热重载回调
+      let restartDelay = -1;
+      const e2eRes = await performPluginUpdate({
+        pluginRoot: targetRoot,
+        syncFn: async () => ({
+          currentPluginVersion: '2.1.0',
+          latestPluginVersion: '2.2.0',
+          updateAvailable: true,
+          releaseTag: 'v2.2.0',
+          downloadUrl: 'https://codeload.github.com/Atlantahub/KuroGravity/zip/refs/tags/v2.2.0',
+        }),
+        downloadBufferFn: async () => Buffer.alloc(256, 0x50),
+        extractZipFn: async (_zipPath, destDir) => {
+          seedTree(path.join(destDir, 'KuroGravity-2.2.0'), '2.2.0', '{}', '// new theme 2.2.0');
+        },
+        restartFn: (ms) => {
+          restartDelay = ms;
+        },
+      });
+      assert.equal(e2eRes.ok, true);
+      assert.equal(e2eRes.updated, true);
+      assert.equal(e2eRes.restarting, true);
+      assert.equal(e2eRes.method, 'zip');
+      assert.equal(restartDelay, 400, '热更新完成后必须调度 Worker 平滑热重载');
+      assert.equal(
+        JSON.parse(fs.readFileSync(path.join(targetRoot, 'plugin.json'), 'utf8')).version,
+        '2.2.0'
+      );
+
+      // 4) Git 模式脏工作区保护验证
+      fs.mkdirSync(path.join(targetRoot, '.git'), { recursive: true });
+      const dirtyRes = await performPluginUpdate({
+        pluginRoot: targetRoot,
+        syncFn: async () => ({
+          currentPluginVersion: '2.2.0',
+          latestPluginVersion: '2.3.0',
+          updateAvailable: true,
+        }),
+        gitUpdateFn: async () => ({
+          ok: false,
+          updated: false,
+          dirtyWorktree: true,
+          message: 'dirty worktree',
+        }),
+      });
+      assert.equal(dirtyRes.ok, false);
+      assert.equal(dirtyRes.dirtyWorktree, true);
+      assert.equal(typeof syncCloudCatalog, 'function');
+    } finally {
+      fs.rmSync(hotSandbox, { recursive: true, force: true });
+    }
   }
 }
 

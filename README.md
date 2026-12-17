@@ -8,7 +8,7 @@
 
 *A customizable theme, metrics & account hot-switch suite for Antigravity with modular indicators — aesthetics are subjective; it's your call, not mine.*
 
-![Version](https://img.shields.io/badge/Version-2.0.0-7c4ddb?style=flat-square)
+![Version](https://img.shields.io/badge/Version-2.1.0-7c4ddb?style=flat-square)
 ![Themes](https://img.shields.io/badge/Themes-Kuromi%20%2F%20Claude-d97757?style=flat-square)
 ![Indicators](https://img.shields.io/badge/Indicators-8%20Styles-10b981?style=flat-square)
 ![License](https://img.shields.io/badge/License-GPL--3.0--only-5e4398?style=flat-square)
@@ -74,8 +74,8 @@ https://github.com/user-attachments/assets/29f04184-591b-4369-a1a3-e85b27f504a1
 - **余烬微光**：柔和暖紫底光搭配摇曳上升火星（深色）/ 日光晶尘星芒（浅色）。
 - **Apple Intelligence**：旋转圆锥渐变流光边框（`@property --kuromi-angle`）叠加底部柔雾呼吸晕染。
 - **反重力氛围**：围绕输入框扩散的清冽冰蓝氛围辉光，并与输入框内辉光呼应。
-- **磨砂光束 V1 / V2**：紧凑贴合输入框上沿的 WebGL 光学磨砂渐变动效（V1 钴蓝静谧磨砂光晕 / V2 极光斜切棱镜磨砂光束），并配双主题玻璃边缘融合。
-- **输入框内火焰 & 精细调节**：支持独立开关框内火舌、调节动效强度与向上扩散范围，并支持切后台自动休眠的性能模式。
+- **磨砂光束**：紧凑贴合输入框上沿的 WebGL 钴蓝静谧光学磨砂渐变动效，并配双主题玻璃边缘融合。
+- **输入框内火焰、待机点阵光束 & 精细调节**：支持独立开关框内火舌、待机内嵌点阵边框光束（发起对话瞬间像素火星破碎消散）、调节动效强度与向上扩散范围，并支持切后台自动休眠的性能模式。
 
 ---
 

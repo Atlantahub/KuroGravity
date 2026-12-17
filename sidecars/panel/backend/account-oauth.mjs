@@ -32,10 +32,16 @@ const CLOUD_CODE_HOSTS = [
 ];
 const OAUTH_CLIENT_ID_RE = /^\d+-[\w-]+\.apps\.googleusercontent\.com$/;
 const OAUTH_CLIENT_SECRET_RE = /^GOCSPX-[\w-]+$/;
-// One-way SHA-256 digest of the official Antigravity desktop OAuth client_id for synchronous allowlist checks
-// without embedding plaintext OAuth credentials in source control.
-const OFFICIAL_OAUTH_CLIENT_ID_HASHES = Object.freeze(
+// One-way SHA-256 digests of official Antigravity desktop OAuth client_ids (legacy consumer + 2.40+ unified)
+// for synchronous allowlist & slot classification without embedding plaintext OAuth credentials in source control.
+const LEGACY_OAUTH_CLIENT_ID_HASHES = Object.freeze(
   new Set(['bf00c418024ba6bf606ccdc37120976e41bc429dd1d46ecf16a729aa532626ea'])
+);
+const UNIFIED_OAUTH_CLIENT_ID_HASHES = Object.freeze(
+  new Set(['69dee430c4e956f6b672b99a846566d6a86814999fc3b3b050697c0d65ea80c3'])
+);
+const OFFICIAL_OAUTH_CLIENT_ID_HASHES = Object.freeze(
+  new Set([...LEGACY_OAUTH_CLIENT_ID_HASHES, ...UNIFIED_OAUTH_CLIENT_ID_HASHES])
 );
 const ACCOUNT_USER_AGENT = `antigravity/hub/4.3.0 (os_type=${process.platform === 'win32' ? 'windows' : process.platform}; arch=${process.arch === 'x64' ? 'amd64' : process.arch})`;
 let nativeOAuthClients;
@@ -266,12 +272,21 @@ function isOfficialOAuthClientId(clientId) {
   return Boolean(clientId) && OFFICIAL_OAUTH_CLIENT_ID_HASHES.has(sha256Hex(clientId));
 }
 
+function isLegacyOfficialOAuthClientId(clientId) {
+  return Boolean(clientId) && LEGACY_OAUTH_CLIENT_ID_HASHES.has(sha256Hex(clientId));
+}
+
+export function isUnifiedOAuthClientId(clientId) {
+  return Boolean(clientId) && UNIFIED_OAUTH_CLIENT_ID_HASHES.has(sha256Hex(clientId));
+}
+
 function sortNativeOAuthClients(clients) {
-  return [...clients].sort((a, b) => {
-    const aOfficial = isOfficialOAuthClientId(a?.id) ? 1 : 0;
-    const bOfficial = isOfficialOAuthClientId(b?.id) ? 1 : 0;
-    return bOfficial - aOfficial;
-  });
+  const rank = (clientId) => {
+    if (isLegacyOfficialOAuthClientId(clientId)) return 2;
+    if (isUnifiedOAuthClientId(clientId)) return 1;
+    return 0;
+  };
+  return [...clients].sort((a, b) => rank(b?.id) - rank(a?.id));
 }
 
 function parsePeTextAndRdata(headerBuf) {
@@ -1045,17 +1060,40 @@ export async function exchangeGoogleAccountCode(
   }, { fetchFn, getClients: async () => clients });
 }
 
+function decodeJwtPayload(jwtToken) {
+  if (typeof jwtToken !== 'string') return null;
+  const parts = jwtToken.split('.');
+  if (parts.length < 2 || !parts[1]) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveGoogleCredential(
   credential,
-  { refresh = false, fetchFn = fetchGoogleAccount, getClients = loadNativeOAuthClients } = {}
+  {
+    refresh = false,
+    fetchFn = fetchGoogleAccount,
+    getClients = loadNativeOAuthClients,
+    isUnifiedClient = isUnifiedOAuthClientId,
+  } = {}
 ) {
   let { access_token: accessToken, refresh_token: refreshToken, expiry } = credential.token;
   let idToken = credential.id_token;
+  let unified = credential?.unified === true;
+  let refreshedNow = false;
   if (refresh || !accessToken || !Number.isFinite(Date.parse(expiry)) || Date.parse(expiry) <= Date.now() + 60_000) {
     const clients = await getClients();
     if (!clients.length) throw new Error('oauthClientUnavailable');
-    let refreshed = false;
-    for (const { id, secret } of clients) {
+    const orderedClients = unified
+      ? [...clients].sort(
+          (a, b) => (isUnifiedClient(b?.id) ? 1 : 0) - (isUnifiedClient(a?.id) ? 1 : 0)
+        )
+      : clients;
+    for (const { id, secret } of orderedClients) {
       const response = await fetchFn(OAUTH_TOKEN_URL, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(6000),
         body: new URLSearchParams({ client_id: id, client_secret: secret, grant_type: 'refresh_token', refresh_token: refreshToken }),
@@ -1070,25 +1108,62 @@ export async function resolveGoogleCredential(
       refreshToken = result.refresh_token || refreshToken;
       idToken = result.id_token;
       expiry = new Date(Date.now() + result.expires_in * 1000).toISOString();
-      refreshed = true;
+      if (isUnifiedClient(id)) {
+        unified = true;
+      } else if (isLegacyOfficialOAuthClientId(id)) {
+        unified = false;
+      }
+      refreshedNow = true;
       break;
     }
-    if (!refreshed) throw new Error('credentialRejected');
+    if (!refreshedNow) throw new Error('credentialRejected');
   }
   const userResponse = await fetchFn(OAUTH_USER_URL, {
     redirect: 'error', signal: AbortSignal.timeout(5000), headers: { Authorization: `Bearer ${accessToken}` },
   });
-  if (!userResponse.ok) throw new Error(userResponse.status === 401 ? 'credentialRejected' : 'oauthUnavailable');
-  const user = await userResponse.json();
-  if (!user.email || user.verified_email === false) throw new Error('credentialRejected');
+  let resolvedEmail = '';
+  let resolvedName = '';
+  let resolvedPicture = '';
+  if (userResponse.ok) {
+    const user = await userResponse.json();
+    if (user?.email && user.verified_email !== false) {
+      resolvedEmail = String(user.email).trim();
+      resolvedName = typeof user.name === 'string' ? user.name.trim() : '';
+      resolvedPicture = typeof user.picture === 'string' ? user.picture.trim() : '';
+    }
+  }
+  if (!resolvedEmail && refreshedNow && idToken) {
+    const claims = decodeJwtPayload(idToken);
+    if (typeof claims?.email === 'string' && claims.email.trim() && claims.email_verified !== false) {
+      resolvedEmail = claims.email.trim();
+      resolvedName = typeof claims.name === 'string' ? claims.name.trim() : '';
+      resolvedPicture = typeof claims.picture === 'string' ? claims.picture.trim() : '';
+    }
+  }
+  if (
+    !resolvedEmail &&
+    refreshedNow &&
+    (userResponse.status === 401 || userResponse.status === 403) &&
+    typeof credential?.id_token_email === 'string' &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(credential.id_token_email.trim())
+  ) {
+    resolvedEmail = credential.id_token_email.trim().toLowerCase();
+  }
+  if (!resolvedEmail) {
+    if (!userResponse.ok) {
+      throw new Error(userResponse.status === 401 ? 'credentialRejected' : 'oauthUnavailable');
+    }
+    throw new Error('credentialRejected');
+  }
   return {
-    email: user.email,
-    name: typeof user.name === 'string' ? user.name.trim() : '',
-    picture: typeof user.picture === 'string' ? user.picture.trim() : '',
+    email: resolvedEmail,
+    name: resolvedName,
+    picture: resolvedPicture,
     credential: {
       token: { access_token: accessToken, refresh_token: refreshToken, token_type: 'Bearer', expiry },
       auth_method: 'consumer',
-      id_token_email: user.email,
+      ...(unified ? { unified: true } : {}),
+      id_token_email: resolvedEmail,
       ...(idToken ? { id_token: idToken } : {}),
       ...(Number.isSafeInteger(credential.aicode_scope_sign_out_attempted_at) &&
       credential.aicode_scope_sign_out_attempted_at > 0

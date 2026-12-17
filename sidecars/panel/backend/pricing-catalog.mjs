@@ -103,21 +103,25 @@ function isLegacyGithubRepoUrl(rawUrl) {
  * @param {string} fallbackUrl
  * @returns {string}
  */
-function sanitizeTrustedGithubUrl(rawUrl, fallbackUrl) {
+function sanitizeTrustedGithubUrl(rawUrl, fallbackUrl, extraRepoPrefix = '') {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return fallbackUrl;
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== 'https:') return fallbackUrl;
     const host = parsed.hostname.toLowerCase();
     const pathname = parsed.pathname.toLowerCase();
+    const allowedPrefixes = [OFFICIAL_REPO_PATH_PREFIX];
+    if (extraRepoPrefix && extraRepoPrefix.startsWith('/')) {
+      allowedPrefixes.push(extraRepoPrefix.toLowerCase());
+    }
     if (
       host === 'github.com' ||
       host === 'raw.githubusercontent.com' ||
       host === 'codeload.github.com'
     ) {
-      const hasRepoPrefix =
-        pathname === OFFICIAL_REPO_PATH_PREFIX ||
-        pathname.startsWith(`${OFFICIAL_REPO_PATH_PREFIX}/`);
+      const hasRepoPrefix = allowedPrefixes.some(
+        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+      );
       return hasRepoPrefix ? parsed.toString() : fallbackUrl;
     }
     return fallbackUrl;
@@ -409,7 +413,7 @@ export function rebuildActiveCatalog() {
   const installedVersion = readInstalledPluginVersion();
   const customForkRepo = detectCustomGitForkRepo();
   const customForkPrefix = customForkRepo ? `/${customForkRepo.toLowerCase()}` : '';
-  const kuroRepo = customForkRepo || 'Atlantahub/KuroGravity';
+  const kuroRepo = customForkRepo || OFFICIAL_GITHUB_REPO;
   let latestPluginVersion = installedVersion;
   let releaseUrl = `https://github.com/${kuroRepo}/releases/latest`;
   let downloadUrl = '';
@@ -429,6 +433,52 @@ export function rebuildActiveCatalog() {
     }
     if (cat.catalogVersion) catalogVersion = cat.catalogVersion;
     if (cat.updatedAt) updatedAt = cat.updatedAt;
+
+    const fromLegacyRepo = isLegacyGithubRepoUrl(cat.sourceUrl || cat.releaseUrl || '');
+    if (!fromLegacyRepo) {
+      if (
+        cat.latestPluginVersion &&
+        isValidSemver(cat.latestPluginVersion) &&
+        compareSemver(cat.latestPluginVersion, latestPluginVersion) > 0
+      ) {
+        latestPluginVersion = cat.latestPluginVersion.replace(/^v/i, '');
+      }
+      if (cat.releaseUrl) {
+        releaseUrl = sanitizeTrustedGithubUrl(cat.releaseUrl, releaseUrl, customForkPrefix);
+      }
+      if (cat.downloadUrl) {
+        downloadUrl = sanitizeTrustedGithubUrl(cat.downloadUrl, downloadUrl, customForkPrefix);
+      }
+      if (cat.archiveFallbackUrl) {
+        archiveFallbackUrl = sanitizeTrustedGithubUrl(
+          cat.archiveFallbackUrl,
+          archiveFallbackUrl,
+          customForkPrefix
+        );
+      }
+    }
+  }
+
+  if (
+    cloudSyncState.remoteReleaseVersion &&
+    isValidSemver(cloudSyncState.remoteReleaseVersion) &&
+    compareSemver(cloudSyncState.remoteReleaseVersion, latestPluginVersion) > 0
+  ) {
+    latestPluginVersion = cloudSyncState.remoteReleaseVersion.replace(/^v/i, '');
+  }
+  if (cloudSyncState.remoteReleaseUrl) {
+    releaseUrl = sanitizeTrustedGithubUrl(
+      cloudSyncState.remoteReleaseUrl,
+      releaseUrl,
+      customForkPrefix
+    );
+  }
+  if (cloudSyncState.remoteReleaseZipUrl) {
+    downloadUrl = sanitizeTrustedGithubUrl(
+      cloudSyncState.remoteReleaseZipUrl,
+      downloadUrl,
+      customForkPrefix
+    );
   }
 
   for (const k of Object.keys(MODEL_PRICING)) delete MODEL_PRICING[k];
@@ -467,16 +517,23 @@ rebuildActiveCatalog();
  */
 export function getCloudStatus() {
   const currentPluginVersion = readInstalledPluginVersion();
-  const latestPluginVersion = currentPluginVersion;
-  const updateAvailable = false;
+  const candidateLatest =
+    cloudSyncState.latestPluginVersion && isValidSemver(cloudSyncState.latestPluginVersion)
+      ? cloudSyncState.latestPluginVersion.replace(/^v/i, '')
+      : currentPluginVersion;
+  const updateAvailable = compareSemver(candidateLatest, currentPluginVersion) > 0;
+  const latestPluginVersion = updateAvailable ? candidateLatest : currentPluginVersion;
   return {
     currentPluginVersion,
     latestPluginVersion,
     updateAvailable,
+    releaseTag: cloudSyncState.releaseTag || (updateAvailable ? `v${latestPluginVersion}` : ''),
+    releaseNotes: updateAvailable ? String(cloudSyncState.releaseNotes || '') : '',
     installMode: existsSync(join(PLUGIN_ROOT, '.git')) ? 'git' : 'zip',
     releaseUrl:
-      cloudSyncState.releaseUrl || 'https://github.com/Atlantahub/KuroGravity/releases/latest',
+      cloudSyncState.releaseUrl || DEFAULT_RELEASE_URL,
     downloadUrl: cloudSyncState.downloadUrl || '',
+    archiveFallbackUrl: cloudSyncState.archiveFallbackUrl || DEFAULT_ARCHIVE_FALLBACK_URL,
     catalogVersion: cloudSyncState.catalogVersion || 'builtin',
     catalogUpdatedAt: cloudSyncState.updatedAt || null,
     lastSyncedAtMs: cloudSyncState.fetchedAtMs || 0,

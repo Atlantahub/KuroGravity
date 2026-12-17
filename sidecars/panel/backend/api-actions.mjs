@@ -766,8 +766,12 @@ export async function executeCloudSyncAction() {
   };
 }
 
-export async function executePluginUpdateAction() {
-  const result = await performPluginUpdate({ isAuto: false });
+export async function executePluginUpdateAction(data = {}) {
+  const result = await performPluginUpdate({
+    isAuto: false,
+    force: Boolean(data?.force),
+  });
+  clearTelemetryBuilderMemo();
   return {
     status: 200,
     contentType: 'application/json',
@@ -1521,8 +1525,13 @@ export async function executeAgyCliDetectAction(data = {}) {
 
 export async function executeAgarmorToggleAction(data = {}) {
   const payload = isPlainObject(data) ? data : {};
-  const enabled = Boolean(payload.enabled);
-  const res = await setAgarmorProxyEnabled({ enabled });
+  const opts = {};
+  if (typeof payload.enabled === 'boolean') opts.enabled = payload.enabled;
+  if (typeof payload.cleanHistory === 'boolean') opts.cleanHistory = payload.cleanHistory;
+  if (typeof payload.conversationId === 'string' && payload.conversationId.trim()) {
+    opts.conversationId = payload.conversationId.trim().toLowerCase();
+  }
+  const res = await setAgarmorProxyEnabled(opts);
   clearTelemetryBuilderMemo(LOCAL_ENDPOINT_ID);
   return {
     status: res.ok ? 200 : 502,
@@ -1531,6 +1540,7 @@ export async function executeAgarmorToggleAction(data = {}) {
     body: JSON.stringify({
       ok: Boolean(res.ok),
       enabled: Boolean(res.status?.enabled),
+      cleanSessions: Array.isArray(res.status?.cleanSessions) ? res.status.cleanSessions : [],
       agarmorProxy: res.status,
       ...(res.error ? { error: res.error } : {}),
     }),
@@ -1597,7 +1607,7 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
     case 'cloud_sync':
       return executeCloudSyncAction();
     case 'plugin_update':
-      return executePluginUpdateAction();
+      return executePluginUpdateAction(data);
     case 'bridge_relaunch':
       return executeBridgeRelaunchAction(data);
     case 'suite_status':

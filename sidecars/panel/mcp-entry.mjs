@@ -43,17 +43,17 @@ export function readMcpServerVersion() {
   } catch {
     // 忽略清单读取失败
   }
-  return '2.0.0';
+  return '2.1.0';
 }
 
 /**
  * 纯函数处理单条 MCP JSON-RPC 2.0 消息；通知类消息（无 `id`）返回 `null`。
  *
  * @param {object} msg
- * @param {string} [serverVersion='2.0.0']
+ * @param {string} [serverVersion='2.1.0']
  * @returns {object|null}
  */
-export function handleMcpJsonRpcMessage(msg, serverVersion = '2.0.0') {
+export function handleMcpJsonRpcMessage(msg, serverVersion = '2.1.0') {
   if (!msg || typeof msg !== 'object') return null;
   const hasId = Object.prototype.hasOwnProperty.call(msg, 'id') && msg.id !== undefined;
   if (!hasId) {

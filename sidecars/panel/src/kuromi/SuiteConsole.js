@@ -23,6 +23,7 @@ import {
   saveSettingsPatch,
   telemetryStore,
   triggerCloudSync,
+  triggerPluginUpdate,
 } from '../store/telemetryStore.js';
 import { uiStore } from '../store/uiStore.js';
 import { AccountManagerSection } from '../views/settings/AccountManagerSection.js';
@@ -32,6 +33,7 @@ import {
   CURRENCY_META,
   DISPLAY_CURRENCIES,
   normalizeDisplayCurrency,
+  normalizePluginUpdateMode,
 } from '../../shared/settings-normalization.mjs';
 
 function getKsDisplayCurrencyOptions() {
@@ -370,6 +372,8 @@ const KuromiSuiteGeneralView = defineComponent({
     );
     let draftInnerFlameEnabled =
       typeof window !== 'undefined' ? window.__KUROMI_INNER_FLAME_ENABLED__ !== false : true;
+    let draftIdleDitherBeamEnabled =
+      typeof window !== 'undefined' ? window.__KUROMI_IDLE_DITHER_BEAM_ENABLED__ === true : false;
     let draftComposerSnowEnabled =
       typeof window !== 'undefined' ? window.__KUROMI_COMPOSER_SNOW_ENABLED__ === true : false;
     let draftI18nEnabled =
@@ -405,6 +409,7 @@ const KuromiSuiteGeneralView = defineComponent({
           patch.runningEffectIntensity !== undefined ||
           patch.runningEffectRange !== undefined ||
           patch.innerFlameEnabled !== undefined ||
+          patch.idleDitherBeamEnabled !== undefined ||
           patch.composerSnowEnabled !== undefined ||
           patch.i18nEnabled !== undefined ||
           patch.performanceMode !== undefined ||
@@ -451,8 +456,7 @@ const KuromiSuiteGeneralView = defineComponent({
       { value: 'embers', label: t('settings.suite.effectEmbers') },
       { value: 'apple-glow', label: t('settings.suite.effectAppleGlow') },
       { value: 'voice-glow', label: t('settings.suite.effectVoiceGlow') },
-      { value: 'frosted-rays', label: t('settings.suite.effectFrostedRaysV1') },
-      { value: 'frosted-rays-v2', label: t('settings.suite.effectFrostedRaysV2') },
+      { value: 'frosted-rays', label: t('settings.suite.effectFrostedRays') },
       { value: 'off', label: t('settings.suite.effectOff') },
     ];
     const runningEffectSelect = CustomSelect({
@@ -524,6 +528,19 @@ const KuromiSuiteGeneralView = defineComponent({
         void submitSuiteConfigPatch({ innerFlameEnabled: next }, () => {
           draftInnerFlameEnabled = prev;
           innerFlameSwitch.setChecked(prev);
+        });
+      },
+    });
+
+    const idleDitherBeamSwitch = createToggleSwitch({
+      checked: draftIdleDitherBeamEnabled,
+      ariaLabel: t('settings.suite.idleDitherBeamLabel'),
+      onToggle: (next) => {
+        const prev = !next;
+        draftIdleDitherBeamEnabled = next;
+        void submitSuiteConfigPatch({ idleDitherBeamEnabled: next }, () => {
+          draftIdleDitherBeamEnabled = prev;
+          idleDitherBeamSwitch.setChecked(prev);
         });
       },
     });
@@ -665,6 +682,11 @@ const KuromiSuiteGeneralView = defineComponent({
       desc: t('settings.suite.innerFlameDesc'),
       controlEl: innerFlameSwitch.el,
     });
+    const rowIdleDitherBeam = createSettingRow({
+      title: t('settings.suite.idleDitherBeamLabel'),
+      desc: t('settings.suite.idleDitherBeamDesc'),
+      controlEl: idleDitherBeamSwitch.el,
+    });
     const rowComposerSnow = createSettingRow({
       title: t('settings.suite.composerSnowLabel'),
       desc: t('settings.suite.composerSnowDesc'),
@@ -690,6 +712,7 @@ const KuromiSuiteGeneralView = defineComponent({
         rowRunningEffectIntensity.el,
         rowRunningEffectRange.el,
         rowInnerFlame.el,
+        rowIdleDitherBeam.el,
         rowComposerSnow.el,
         rowI18n.el,
         rowPerformanceMode.el,
@@ -1334,6 +1357,7 @@ const KuromiSuiteGeneralView = defineComponent({
       patchAttr(rowRunningEffectIntensity.el, 'hidden', !showEffectParams);
       patchAttr(rowRunningEffectRange.el, 'hidden', !showEffectParams);
       patchAttr(rowInnerFlame.el, 'hidden', !draftThemeEnabled);
+      patchAttr(rowIdleDitherBeam.el, 'hidden', !draftThemeEnabled);
       patchAttr(rowComposerSnow.el, 'hidden', !draftThemeEnabled);
       patchAttr(rowModelSelectorPos.el, 'hidden', !draftEffortEnabled);
       patchAttr(rowEffortStyle.el, 'hidden', !draftEffortEnabled);
@@ -1457,6 +1481,7 @@ const KuromiSuiteGeneralView = defineComponent({
       draftRunningEffectIntensity = normalizeRunningEffectIntensityClient(cfg.runningEffectIntensity);
       draftRunningEffectRange = normalizeRunningEffectRangeClient(cfg.runningEffectRange);
       draftInnerFlameEnabled = cfg.innerFlameEnabled !== false;
+      draftIdleDitherBeamEnabled = cfg.idleDitherBeamEnabled === true;
       draftComposerSnowEnabled = cfg.composerSnowEnabled === true;
       draftI18nEnabled = cfg.i18nEnabled !== false;
       draftEffortEnabled = cfg.effortSliderEnabled !== false;
@@ -1473,6 +1498,7 @@ const KuromiSuiteGeneralView = defineComponent({
         window.__KUROMI_RUNNING_EFFECT_INTENSITY__ = draftRunningEffectIntensity;
         window.__KUROMI_RUNNING_EFFECT_RANGE__ = draftRunningEffectRange;
         window.__KUROMI_INNER_FLAME_ENABLED__ = draftInnerFlameEnabled;
+        window.__KUROMI_IDLE_DITHER_BEAM_ENABLED__ = draftIdleDitherBeamEnabled;
         window.__KUROMI_COMPOSER_SNOW_ENABLED__ = draftComposerSnowEnabled;
         window.__KUROMI_I18N_ENABLED__ = draftI18nEnabled;
         window.__KUROMI_PERFORMANCE_MODE__ = draftPerformanceMode;
@@ -1506,6 +1532,7 @@ const KuromiSuiteGeneralView = defineComponent({
       intensitySliderCtrl.setValue(draftRunningEffectIntensity);
       rangeSliderCtrl.setValue(draftRunningEffectRange);
       innerFlameSwitch.setChecked(draftInnerFlameEnabled);
+      idleDitherBeamSwitch.setChecked(draftIdleDitherBeamEnabled);
       composerSnowSwitch.setChecked(draftComposerSnowEnabled);
       renderI18nButtons();
       renderPerfModeButtons();
@@ -1602,6 +1629,9 @@ const KuromiSuiteGeneralView = defineComponent({
       rowInnerFlame.setTitle(t('settings.suite.innerFlameLabel'));
       rowInnerFlame.setDesc(t('settings.suite.innerFlameDesc'));
       innerFlameSwitch.setAriaLabel(t('settings.suite.innerFlameLabel'));
+      rowIdleDitherBeam.setTitle(t('settings.suite.idleDitherBeamLabel'));
+      rowIdleDitherBeam.setDesc(t('settings.suite.idleDitherBeamDesc'));
+      idleDitherBeamSwitch.setAriaLabel(t('settings.suite.idleDitherBeamLabel'));
       rowComposerSnow.setTitle(t('settings.suite.composerSnowLabel'));
       rowComposerSnow.setDesc(t('settings.suite.composerSnowDesc'));
       composerSnowSwitch.setAriaLabel(t('settings.suite.composerSnowLabel'));
@@ -2042,7 +2072,7 @@ export const KuromiSuiteConsole = defineComponent({
   setup({ props, onCleanup }) {
     let activeTab = uiStore.getState().suiteStageTab || 'suite';
     let feedbackTimer = null;
-    let latestPluginVersion = '2.0.0';
+    let latestPluginVersion = '2.1.0';
 
     const versionTextEl = h('span', {
       className: 'ks-mode-text',
@@ -2081,6 +2111,253 @@ export const KuromiSuiteConsole = defineComponent({
       className: 'ks-about-credit',
       text: t('settings.suite.aboutCredit'),
     });
+
+    // --- 版本号热更新区块 ---
+    let hotUpdateChecking = false;
+    let hotUpdating = false;
+    let draftPluginUpdateMode = 'manual';
+    let lastAboutCloudStatus = null;
+
+    const hotUpdateSecTitleEl = h('h3', {
+      className: 'ks-section-title',
+      text: t('settings.suite.hotUpdateSec'),
+    });
+    const checkUpdateBtnText = h('span', { text: t('settings.gen.checkUpdateBtn') });
+    const checkUpdateBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'ks-btn',
+        onClick: async () => {
+          if (hotUpdateChecking || hotUpdating) return;
+          hotUpdateChecking = true;
+          patchAttr(checkUpdateBtn, 'disabled', true);
+          patchText(checkUpdateBtnText, t('settings.gen.checkingBtn'));
+          showFeedback(t('settings.gen.checkingMsg'), 0);
+          try {
+            const res = await triggerCloudSync();
+            const cs = res?.cloudStatus || telemetryStore.getState().telemetry?.cloudStatus;
+            if (cs) renderAboutHotUpdate(cs, telemetryStore.getState().telemetry?.settings);
+            if (cs?.lastSyncError) {
+              showFeedback(t('settings.gen.checkFailedMsg', { err: cs.lastSyncError }), 4000);
+            } else if (cs?.updateAvailable) {
+              showFeedback(
+                t('settings.suite.hotUpdateReadySub', {
+                  ver: cs.latestPluginVersion,
+                  mode:
+                    cs.installMode === 'git'
+                      ? t('settings.suite.hotUpdateGitMode')
+                      : t('settings.suite.hotUpdateZipMode'),
+                }),
+                3500
+              );
+            } else {
+              showFeedback(
+                t('settings.gen.upToDateMsg', { ver: cs?.currentPluginVersion || latestPluginVersion }),
+                2600
+              );
+            }
+          } catch (err) {
+            showFeedback(t('settings.gen.checkFailedMsg', { err: err?.message || 'network' }), 4000);
+          } finally {
+            hotUpdateChecking = false;
+            patchAttr(checkUpdateBtn, 'disabled', false);
+            patchText(checkUpdateBtnText, t('settings.gen.checkUpdateBtn'));
+          }
+        },
+      },
+      [checkUpdateBtnText]
+    );
+
+    const hotUpdateNowBtnText = h('span', {
+      text: t('settings.suite.hotUpdateNowBtn', { ver: latestPluginVersion }),
+    });
+    const hotUpdateNowBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'ks-btn ks-btn-primary',
+        hidden: true,
+        onClick: async () => {
+          if (hotUpdating) return;
+          hotUpdating = true;
+          patchAttr(hotUpdateNowBtn, 'disabled', true);
+          patchAttr(checkUpdateBtn, 'disabled', true);
+          patchText(hotUpdateNowBtnText, t('settings.suite.hotUpdatingBtn'));
+          showFeedback(t('settings.gen.downloadingMsg'), 0);
+          try {
+            const res = await triggerPluginUpdate();
+            if (res?.ok && res?.updated) {
+              showFeedback(
+                res?.message || t('settings.suite.hotUpdateDoneMsg', { ver: res.toVersion || '' }),
+                3500
+              );
+              void generalView.refs.loadSuiteStatus?.();
+            } else if (res?.ok && !res?.updated) {
+              showFeedback(
+                res?.message || t('settings.gen.upToDateMsg', { ver: res.currentVersion || latestPluginVersion }),
+                2600
+              );
+            } else {
+              showFeedback(res?.message || t('settings.gen.updateFailedMsg'), 4500);
+            }
+          } catch (err) {
+            showFeedback(err?.message || t('settings.gen.updateFailedMsg'), 4500);
+          } finally {
+            hotUpdating = false;
+            patchAttr(hotUpdateNowBtn, 'disabled', false);
+            patchAttr(checkUpdateBtn, 'disabled', false);
+            renderAboutHotUpdate(
+              telemetryStore.getState().telemetry?.cloudStatus || lastAboutCloudStatus,
+              telemetryStore.getState().telemetry?.settings
+            );
+          }
+        },
+      },
+      [hotUpdateNowBtnText]
+    );
+
+    const hotUpdateActionsEl = h('div', { className: 'ks-about-update-actions' }, [
+      checkUpdateBtn,
+      hotUpdateNowBtn,
+    ]);
+    const rowHotUpdateStatus = createSettingRow({
+      title: `v${latestPluginVersion}`,
+      desc: t('settings.suite.hotUpdateLatestSub', { mode: t('settings.suite.hotUpdateZipMode') }),
+      controlEl: hotUpdateActionsEl,
+    });
+
+    const HOT_UPDATE_MODES = [
+      { value: 'manual', labelKey: 'settings.suite.hotUpdateModeManual' },
+      { value: 'auto', labelKey: 'settings.suite.hotUpdateModeAuto' },
+      { value: 'off', labelKey: 'settings.suite.hotUpdateModeOff' },
+    ];
+    const updateModeButtons = new Map();
+    const updateModeSegEl = h(
+      'div',
+      {
+        className: 'ks-seg',
+        role: 'radiogroup',
+        'aria-label': t('settings.suite.hotUpdateModeLabel'),
+      },
+      HOT_UPDATE_MODES.map((def) => {
+        const btn = h('button', {
+          type: 'button',
+          className: 'ks-seg-btn',
+          text: t(def.labelKey),
+          onClick: async () => {
+            if (draftPluginUpdateMode === def.value) return;
+            draftPluginUpdateMode = def.value;
+            renderUpdateModeButtons();
+            showFeedback(t('settings.saving'), 0);
+            try {
+              await saveSettingsPatch({
+                pluginUpdateMode: def.value,
+                autoUpdatePlugin: def.value === 'auto',
+              });
+              showFeedback(t('settings.saved'), 1500);
+            } catch {
+              showFeedback(t('settings.saveFailed'), 2500);
+            }
+          },
+        });
+        updateModeButtons.set(def.value, { def, btn });
+        return btn;
+      })
+    );
+    function renderUpdateModeButtons() {
+      for (const [val, entry] of updateModeButtons.entries()) {
+        const active = draftPluginUpdateMode === val;
+        patchClasses(entry.btn, { 'is-active': active });
+        patchAttr(entry.btn, 'aria-checked', active ? 'true' : 'false');
+      }
+    }
+    renderUpdateModeButtons();
+
+    const rowHotUpdateMode = createSettingRow({
+      title: t('settings.suite.hotUpdateModeLabel'),
+      desc: t('settings.suite.hotUpdateModeDesc'),
+      controlEl: updateModeSegEl,
+    });
+
+    const releaseNotesTitleEl = h('div', {
+      className: 'ks-about-notes-title',
+      text: t('settings.suite.hotUpdateNotesLabel'),
+    });
+    const releaseNotesBodyEl = h('pre', { className: 'ks-about-notes-body', text: '' });
+    const releaseLinkEl = h('a', {
+      className: 'ks-about-release-link',
+      href: 'https://github.com/Atlantahub/KuroGravity/releases/latest',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      text: t('settings.suite.hotUpdateReleaseLink'),
+    });
+    const releaseNotesBoxEl = h('div', { className: 'ks-about-release-notes', hidden: true }, [
+      h('div', { className: 'ks-about-notes-head' }, [releaseNotesTitleEl, releaseLinkEl]),
+      releaseNotesBodyEl,
+    ]);
+
+    const hotUpdateSectionEl = h('section', { className: 'ks-section' }, [
+      hotUpdateSecTitleEl,
+      h('div', { className: 'ks-group' }, [rowHotUpdateStatus.el, rowHotUpdateMode.el]),
+      releaseNotesBoxEl,
+    ]);
+
+    function renderAboutHotUpdate(cs, settings) {
+      if (settings) {
+        draftPluginUpdateMode = normalizePluginUpdateMode(
+          settings.pluginUpdateMode,
+          settings.autoUpdatePlugin
+        );
+        renderUpdateModeButtons();
+      }
+      if (!cs) return;
+      lastAboutCloudStatus = cs;
+      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.1.0').trim();
+      if (curVer) {
+        latestPluginVersion = curVer;
+        patchText(versionTextEl, `v${curVer}`);
+        patchText(aboutVersionEl, `v${curVer}`);
+      }
+      const modeLabel =
+        cs.installMode === 'git'
+          ? t('settings.suite.hotUpdateGitMode')
+          : t('settings.suite.hotUpdateZipMode');
+      const hasUpdate = Boolean(cs.updateAvailable && cs.latestPluginVersion);
+      rowHotUpdateStatus.setTitle(
+        hasUpdate
+          ? `v${curVer} → v${cs.latestPluginVersion}`
+          : `${t('settings.suite.hotUpdateVersionLabel')} v${curVer}`
+      );
+      if (cs.isUpdating || hotUpdating) {
+        rowHotUpdateStatus.setDesc(t('settings.gen.downloadingMsg'));
+      } else if (hasUpdate) {
+        rowHotUpdateStatus.setDesc(
+          t('settings.suite.hotUpdateReadySub', { ver: cs.latestPluginVersion, mode: modeLabel })
+        );
+      } else if (cs.lastSyncError) {
+        rowHotUpdateStatus.setDesc(t('settings.gen.checkFailedMsg', { err: cs.lastSyncError }));
+      } else {
+        rowHotUpdateStatus.setDesc(t('settings.suite.hotUpdateLatestSub', { mode: modeLabel }));
+      }
+      patchAttr(hotUpdateNowBtn, 'hidden', !hasUpdate);
+      if (!hotUpdating) {
+        patchText(
+          hotUpdateNowBtnText,
+          t('settings.suite.hotUpdateNowBtn', { ver: cs.latestPluginVersion || curVer })
+        );
+      }
+      if (cs.releaseUrl) {
+        patchAttr(releaseLinkEl, 'href', cs.releaseUrl);
+      }
+      const notes = String(cs.releaseNotes || '').trim();
+      const showNotes = hasUpdate && Boolean(notes);
+      patchAttr(releaseNotesBoxEl, 'hidden', !showNotes);
+      if (showNotes) {
+        patchText(releaseNotesBodyEl, notes);
+      }
+    }
+
     const aboutViewEl = h('div', { className: 'ks-stack' }, [
       h('section', { className: 'ks-about-card' }, [
         aboutLogoEl,
@@ -2092,6 +2369,7 @@ export const KuromiSuiteConsole = defineComponent({
         h('div', { className: 'ks-about-divider' }),
         aboutCreditEl,
       ]),
+      hotUpdateSectionEl,
     ]);
 
     const dictSummaryTitleEl = h('span', {
@@ -2292,6 +2570,16 @@ export const KuromiSuiteConsole = defineComponent({
         if (telemetry?.fxRates) generalView.refs.renderFxStatus?.(telemetry.fxRates);
       } else if (activeTab === 'account') {
         accountTab.refs.onShow?.();
+      } else if (activeTab === 'about') {
+        renderAboutHotUpdate(telemetry?.cloudStatus, settings);
+      }
+      if (telemetry?.cloudStatus?.currentPluginVersion) {
+        const liveVer = String(telemetry.cloudStatus.currentPluginVersion).trim();
+        if (liveVer && liveVer !== latestPluginVersion) {
+          latestPluginVersion = liveVer;
+          patchText(versionTextEl, `v${liveVer}`);
+          patchText(aboutVersionEl, `v${liveVer}`);
+        }
       }
     }
 
@@ -2328,6 +2616,20 @@ export const KuromiSuiteConsole = defineComponent({
       patchText(dictSummaryHintEl, t('settings.suite.dictCollapseHint'));
       patchText(aboutDescEl, t('settings.suite.aboutDesc'));
       patchText(aboutCreditEl, t('settings.suite.aboutCredit'));
+      patchText(hotUpdateSecTitleEl, t('settings.suite.hotUpdateSec'));
+      if (!hotUpdateChecking) patchText(checkUpdateBtnText, t('settings.gen.checkUpdateBtn'));
+      rowHotUpdateMode.setTitle(t('settings.suite.hotUpdateModeLabel'));
+      rowHotUpdateMode.setDesc(t('settings.suite.hotUpdateModeDesc'));
+      patchAttr(updateModeSegEl, 'aria-label', t('settings.suite.hotUpdateModeLabel'));
+      for (const entry of updateModeButtons.values()) {
+        patchText(entry.btn, t(entry.def.labelKey));
+      }
+      patchText(releaseNotesTitleEl, t('settings.suite.hotUpdateNotesLabel'));
+      patchText(releaseLinkEl, t('settings.suite.hotUpdateReleaseLink'));
+      renderAboutHotUpdate(
+        telemetryStore.getState().telemetry?.cloudStatus || lastAboutCloudStatus,
+        telemetryStore.getState().telemetry?.settings
+      );
       generalView.refs.refreshLabels();
       dictTab.refs.refreshLabels();
       structureTab.refs.refreshLabels();

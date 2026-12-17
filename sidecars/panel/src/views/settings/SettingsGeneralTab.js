@@ -194,6 +194,10 @@ export const SettingsGeneralTab = defineComponent({
       className: 'form-label',
       text: t('settings.suite.innerFlameLabel'),
     });
+    const suiteIdleDitherBeamLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.suite.idleDitherBeamLabel'),
+    });
     const suiteComposerSnowLabelEl = h('span', {
       className: 'form-label',
       text: t('settings.suite.composerSnowLabel'),
@@ -222,6 +226,7 @@ export const SettingsGeneralTab = defineComponent({
       { value: 'embers', label: t('settings.suite.effectEmbers') },
       { value: 'apple-glow', label: t('settings.suite.effectAppleGlow') },
       { value: 'voice-glow', label: t('settings.suite.effectVoiceGlow') },
+      { value: 'frosted-rays', label: t('settings.suite.effectFrostedRays') },
       { value: 'off', label: t('settings.suite.effectOff') },
     ];
 
@@ -232,6 +237,7 @@ export const SettingsGeneralTab = defineComponent({
       patchAttr(suiteEffectIntensityRow, 'hidden', !showParams);
       patchAttr(suiteEffectRangeRow, 'hidden', !showParams);
       patchAttr(suiteInnerFlameRow, 'hidden', !themeOn);
+      patchAttr(suiteIdleDitherBeamRow, 'hidden', !themeOn);
       patchAttr(suiteComposerSnowRow, 'hidden', !themeOn);
     }
 
@@ -266,6 +272,11 @@ export const SettingsGeneralTab = defineComponent({
       suiteInnerFlameSwitch.setProps({
         ariaLabel: t('settings.suite.innerFlameLabel'),
         modelValue: cfg.innerFlameEnabled !== false ? 'on' : 'off',
+        options: getSuiteOnOffOptions(),
+      });
+      suiteIdleDitherBeamSwitch.setProps({
+        ariaLabel: t('settings.suite.idleDitherBeamLabel'),
+        modelValue: cfg.idleDitherBeamEnabled === true ? 'on' : 'off',
         options: getSuiteOnOffOptions(),
       });
       suiteComposerSnowSwitch.setProps({
@@ -432,6 +443,27 @@ export const SettingsGeneralTab = defineComponent({
       },
     });
 
+    const suiteIdleDitherBeamSwitch = SegmentedControl({
+      ariaLabel: t('settings.suite.idleDitherBeamLabel'),
+      modelValue: 'off',
+      options: getSuiteOnOffOptions(),
+      onUpdateModelValue: async (val) => {
+        const enabled = val !== 'off';
+        suiteIdleDitherBeamSwitch.setValue(enabled ? 'on' : 'off');
+        showSuiteFeedback(t('settings.saving'), 0);
+        try {
+          const res = await postSuiteAction({ action: 'setConfig', idleDitherBeamEnabled: enabled });
+          applySuiteStatus(res);
+          showSuiteFeedback(
+            t('settings.suite.reloadedMsg', { count: res?.reloadedCount ?? 0 }),
+            2000
+          );
+        } catch (err) {
+          showSuiteFeedback(err?.message || t('settings.saveFailed'), 2800);
+        }
+      },
+    });
+
     const suiteComposerSnowSwitch = SegmentedControl({
       ariaLabel: t('settings.suite.composerSnowLabel'),
       modelValue: 'off',
@@ -522,6 +554,10 @@ export const SettingsGeneralTab = defineComponent({
       suiteInnerFlameLabelEl,
       suiteInnerFlameSwitch.el,
     ]);
+    const suiteIdleDitherBeamRow = h('div', { className: 'form-row' }, [
+      suiteIdleDitherBeamLabelEl,
+      suiteIdleDitherBeamSwitch.el,
+    ]);
     const suiteComposerSnowRow = h('div', { className: 'form-row' }, [
       suiteComposerSnowLabelEl,
       suiteComposerSnowSwitch.el,
@@ -542,6 +578,7 @@ export const SettingsGeneralTab = defineComponent({
       suiteEffectIntensityRow,
       suiteEffectRangeRow,
       suiteInnerFlameRow,
+      suiteIdleDitherBeamRow,
       suiteComposerSnowRow,
       h('div', { className: 'form-row' }, [suiteI18nLabelEl, suiteI18nSwitch.el]),
       h('div', { className: 'cloud-actions-row' }, [suiteReloadBtn]),
@@ -859,6 +896,7 @@ export const SettingsGeneralTab = defineComponent({
       patchText(suiteEffectRangeLabelEl, t('settings.suite.runningEffectRangeLabel'));
       suiteEffectRangeControl.setAriaLabel(t('settings.suite.runningEffectRangeLabel'));
       patchText(suiteInnerFlameLabelEl, t('settings.suite.innerFlameLabel'));
+      patchText(suiteIdleDitherBeamLabelEl, t('settings.suite.idleDitherBeamLabel'));
       patchText(suiteComposerSnowLabelEl, t('settings.suite.composerSnowLabel'));
       patchText(suiteI18nLabelEl, t('settings.suite.i18nLabel'));
       if (!suiteReloadBtn.hasAttribute('disabled')) {
@@ -881,6 +919,11 @@ export const SettingsGeneralTab = defineComponent({
         suiteInnerFlameSwitch.setProps({
           ariaLabel: t('settings.suite.innerFlameLabel'),
           modelValue: 'on',
+          options: getSuiteOnOffOptions(),
+        });
+        suiteIdleDitherBeamSwitch.setProps({
+          ariaLabel: t('settings.suite.idleDitherBeamLabel'),
+          modelValue: 'off',
           options: getSuiteOnOffOptions(),
         });
         suiteComposerSnowSwitch.setProps({

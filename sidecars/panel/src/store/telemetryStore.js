@@ -634,6 +634,8 @@ export function isEquivalentTelemetry(prev, next) {
   if (
     Boolean(prev.agarmorProxy?.alive) !== Boolean(next.agarmorProxy?.alive) ||
     Boolean(prev.agarmorProxy?.enabled !== false) !== Boolean(next.agarmorProxy?.enabled !== false) ||
+    JSON.stringify(prev.agarmorProxy?.cleanSessions || []) !==
+      JSON.stringify(next.agarmorProxy?.cleanSessions || []) ||
     Number(prev.agarmorProxy?.port || 0) !== Number(next.agarmorProxy?.port || 0) ||
     String(prev.agarmorProxy?.mode || '') !== String(next.agarmorProxy?.mode || '') ||
     String(prev.agarmorProxy?.configuredMode || '') !== String(next.agarmorProxy?.configuredMode || '') ||
@@ -2377,7 +2379,11 @@ export async function rebuildTrajectoryCache() {
 }
 
 export async function triggerCloudSync() {
-  const res = await callSidecarApi('/api/cloud-sync', { method: 'POST', body: {} });
+  const res = await callSidecarApi('/api/cloud-sync', {
+    method: 'POST',
+    body: {},
+    cdpTimeoutMs: 15000,
+  });
   clearConsumptionRangeCache();
   clearConversationViewCache();
   await fetchTelemetry({ force: true });
@@ -2455,10 +2461,14 @@ export async function executeSessionMigration(payload) {
   return res;
 }
 
-export async function triggerPluginUpdate() {
-  const res = await callSidecarApi('/api/plugin-update', { method: 'POST', body: {} });
+export async function triggerPluginUpdate(options = {}) {
+  const res = await callSidecarApi('/api/plugin-update', {
+    method: 'POST',
+    body: options && typeof options === 'object' ? options : {},
+    cdpTimeoutMs: 90000,
+  });
   if (res?.ok && res?.restarting) {
-    await new Promise((r) => setTimeout(r, 1100));
+    await new Promise((r) => setTimeout(r, 1200));
     if (
       !isWindowOverlayMode() &&
       typeof window !== 'undefined' &&
@@ -2467,8 +2477,17 @@ export async function triggerPluginUpdate() {
       window.location.reload();
       return res;
     }
+    for (let i = 0; i < 4; i += 1) {
+      try {
+        await fetchTelemetry({ force: true });
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 600));
+      }
+    }
+    return res;
   }
-  await fetchTelemetry({ force: true });
+  await fetchTelemetry({ force: true }).catch(() => {});
   return res;
 }
 

@@ -279,8 +279,10 @@ export function setLsRuntimeEndpoint(nextAddr, nextCsrfToken, { isDynamic = true
 /**
  * GitHub 官方云端价格目录与插件发布包地址配置。
  */
-export const OFFICIAL_GITHUB_REPO = 'yuhuan-dev/antigravity-usage-monitor';
+export const OFFICIAL_GITHUB_REPO = 'Atlantahub/KuroGravity';
 export const LEGACY_GITHUB_REPOS = Object.freeze([
+  'kuromitechnology/KuroGravity',
+  'yuhuan-dev/antigravity-usage-monitor',
   'yuhuan2498281558/antigravity-usage-monitor',
 ]);
 export const CLOUD_CATALOG_URLS = [
@@ -288,8 +290,9 @@ export const CLOUD_CATALOG_URLS = [
 ];
 export const DEFAULT_RELEASE_URL =
   `https://github.com/${OFFICIAL_GITHUB_REPO}/releases/latest`;
-export const DEFAULT_DOWNLOAD_URL =
-  `https://github.com/${OFFICIAL_GITHUB_REPO}/releases/latest/download/usage-monitor.zip`;
+export const DEFAULT_RELEASE_API_URL =
+  `https://api.github.com/repos/${OFFICIAL_GITHUB_REPO}/releases/latest`;
+export const DEFAULT_DOWNLOAD_URL = '';
 export const DEFAULT_ARCHIVE_FALLBACK_URL =
   `https://codeload.github.com/${OFFICIAL_GITHUB_REPO}/zip/refs/heads/main`;
 
@@ -516,6 +519,10 @@ export function computeRuntimeCodeVersion({ force = false } = {}) {
     join(HERE, 'cli-statusline.mjs'),
     join(HERE, 'trajectory-metrics.mjs'),
     LOCAL_CATALOG_FILE,
+    PLUGIN_MANIFEST_FILE,
+    join(PLUGIN_ROOT, 'modules', 'theme', 'kuromi-theme.js'),
+    join(PLUGIN_ROOT, 'modules', 'effort', 'effort-slider.js'),
+    join(PLUGIN_ROOT, 'modules', 'i18n', 'zh-engine.js'),
   ];
   for (const subDir of ['shared', 'backend', join('backend', 'host-i18n')]) {
     const absDir = join(HERE, subDir);
@@ -548,6 +555,11 @@ export function computeRuntimeCodeVersion({ force = false } = {}) {
     runtimeCodeVersionCache.ts = now;
   }
   return versionStr;
+}
+
+export function invalidateRuntimeCodeVersionCache() {
+  runtimeCodeVersionCache.value = '';
+  runtimeCodeVersionCache.ts = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -655,6 +667,11 @@ export const cloudSyncState = {
   source: 'builtin', // 'builtin' | 'local' | 'remote'
   sourceUrl: '',
   latestPluginVersion: null,
+  remoteReleaseVersion: null,
+  releaseTag: '',
+  releaseNotes: '',
+  remoteReleaseUrl: '',
+  remoteReleaseZipUrl: '',
   releaseUrl: DEFAULT_RELEASE_URL,
   downloadUrl: DEFAULT_DOWNLOAD_URL,
   archiveFallbackUrl: DEFAULT_ARCHIVE_FALLBACK_URL,

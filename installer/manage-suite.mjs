@@ -38,7 +38,7 @@ function safeReadJson(filePath, fallback) {
   }
 }
 
-const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'frosted-rays-v2', 'off']);
+const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'off']);
 const VALID_THEME_PRESETS = new Set(['kuromi', 'claude']);
 const VALID_EFFORT_STYLES = new Set(['potion', 'claude', 'codex', 'arc', 'rings', 'nebula', 'jelly']);
 const VALID_EFFORT_INK_FADES = new Set(['ink', 'theme', 'off']);
@@ -56,6 +56,7 @@ function normalizeThemePreset(val) {
 
 function normalizeRunningEffect(val) {
   const clean = typeof val === 'string' ? val.trim() : '';
+  if (clean === 'frosted-rays-v2') return 'frosted-rays';
   return VALID_RUNNING_EFFECTS.has(clean) ? clean : 'webgl-flame';
 }
 
@@ -108,6 +109,7 @@ function readSuiteConfigSnapshot() {
     runningEffectIntensity: normalizeRunningEffectIntensity(raw.runningEffectIntensity),
     runningEffectRange: normalizeRunningEffectRange(raw.runningEffectRange),
     innerFlameEnabled: raw.innerFlameEnabled !== false,
+    idleDitherBeamEnabled: raw.idleDitherBeamEnabled === true,
     composerSnowEnabled: raw.composerSnowEnabled === true,
     i18nEnabled: raw.i18nEnabled !== false,
     showLegacyZhBadge: false,
@@ -124,7 +126,7 @@ function readSuiteConfigSnapshot() {
 
 function readPluginVersion() {
   const raw = safeReadJson(path.join(PLUGIN_ROOT, 'plugin.json'), {});
-  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.0.0';
+  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.1.0';
 }
 
 function getMtime(filePath) {
@@ -231,7 +233,7 @@ export async function reloadViaCdp() {
   const zhCode = fs.existsSync(zhFile) ? fs.readFileSync(zhFile, 'utf8') : '';
 
   const pluginVer = readPluginVersion();
-  const themeVer = `${getMtime(themeFile)}:${pluginVer}:${cfg.themeEnabled ? 1 : 0}:${cfg.themePreset}:${cfg.runningEffect}:${cfg.innerFlameEnabled ? 1 : 0}:${cfg.composerSnowEnabled ? 1 : 0}:${cfg.runningEffectIntensity}:${cfg.runningEffectRange}:${cfg.performanceMode}`;
+  const themeVer = `${getMtime(themeFile)}:${pluginVer}:${cfg.themeEnabled ? 1 : 0}:${cfg.themePreset}:${cfg.runningEffect}:${cfg.innerFlameEnabled ? 1 : 0}:${cfg.idleDitherBeamEnabled ? 1 : 0}:${cfg.composerSnowEnabled ? 1 : 0}:${cfg.runningEffectIntensity}:${cfg.runningEffectRange}:${cfg.performanceMode}`;
   const i18nVer = `${getMtime(zhFile)}:${getMtime(customDictFile)}:${cfg.i18nEnabled ? 1 : 0}:0`;
   const effortVer = `${getMtime(effortFile)}:${pluginVer}:${cfg.effortSliderEnabled ? 1 : 0}:${cfg.effortSliderStyle}:${cfg.effortSliderShake ? 1 : 0}:${cfg.effortSliderTintTrigger ? 1 : 0}:${cfg.effortSliderInkFade}:${cfg.modelSelectorPosition}:${cfg.performanceMode}`;
 
@@ -253,6 +255,7 @@ export async function reloadViaCdp() {
         window.__KUROMI_RUNNING_EFFECT_INTENSITY__ = ${JSON.stringify(cfg.runningEffectIntensity)};
         window.__KUROMI_RUNNING_EFFECT_RANGE__ = ${JSON.stringify(cfg.runningEffectRange)};
         window.__KUROMI_INNER_FLAME_ENABLED__ = ${JSON.stringify(Boolean(cfg.innerFlameEnabled))};
+        window.__KUROMI_IDLE_DITHER_BEAM_ENABLED__ = ${JSON.stringify(Boolean(cfg.idleDitherBeamEnabled))};
         window.__KUROMI_COMPOSER_SNOW_ENABLED__ = ${JSON.stringify(Boolean(cfg.composerSnowEnabled))};
         window.__KUROMI_PERFORMANCE_MODE__ = ${JSON.stringify(cfg.performanceMode)};
         window.__KUROMI_THEME_VERSION__ = ${JSON.stringify(themeVer)};

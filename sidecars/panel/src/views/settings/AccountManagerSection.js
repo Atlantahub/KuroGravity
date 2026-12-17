@@ -24,7 +24,6 @@ import { callSidecarApi } from '../../core/httpClient.js';
 import { createSvgIcon } from '../../icons/SvgIcon.js';
 import { getEffectiveLocale, t } from '../../i18n/index.js';
 import { CustomSelect } from '../../components/ui/CustomSelect.js';
-import { AccountQuotaTrendCard } from '../../components/widgets/AccountQuotaTrendCard.js';
 import {
   fetchTelemetry,
   saveSettingsPatch,
@@ -163,7 +162,6 @@ export const AccountManagerSection = defineComponent({
     let oauthPollInFlight = false;
     let autoQuotaTriggered = false;
     let actionNonce = '';
-    let quotaHistory = {};
 
     const accountMetaMap = new Map();
     const loadingQuotaEmails = new Set();
@@ -202,9 +200,6 @@ export const AccountManagerSection = defineComponent({
         if (typeof res?.actionNonce === 'string' && res.actionNonce) {
           actionNonce = res.actionNonce;
         }
-      }
-      if (res?.quotaHistory && typeof res.quotaHistory === 'object') {
-        quotaHistory = { ...quotaHistory, ...res.quotaHistory };
       }
       return res;
     }
@@ -1361,7 +1356,6 @@ export const AccountManagerSection = defineComponent({
       mergeAccountMeta(payload?.accountMeta);
       mergeAccountMeta(inner?.accountMeta);
       oauthCallbackInput.value = '';
-      quotaTrendCard.refs.refreshLabels();
       syncAddWorkbench();
       renderAccountList();
       emitAccountsChanged();
@@ -1488,7 +1482,7 @@ export const AccountManagerSection = defineComponent({
       showFeedback(t('settings.account.importing'), { tone: 'neutral', autoClearMs: 0 });
       syncAddWorkbench();
       try {
-        const res = await dispatchAccountApiUpdate({ action: 'importBatch', credential }, 30000);
+        const res = await dispatchAccountApiUpdate({ action: 'importBatch', credential }, 120000);
         if (destroyed) return;
         if (res?.error) {
           showFeedback(formatAccError(res), { tone: 'error', autoClearMs: 4500 });
@@ -1672,7 +1666,19 @@ export const AccountManagerSection = defineComponent({
       showFeedback(t('settings.account.switching'), { tone: 'neutral', autoClearMs: 0 });
       renderAccountList();
       try {
-        const res = await dispatchAccountApiUpdate({ action: 'switch', email }, 18000);
+        const curTel = telemetryStore.getState().telemetry;
+        const curHostEmail =
+          String(curTel?.account?.status || '').trim() === 'signedOut'
+            ? ''
+            : String(curTel?.account?.email || curTel?.user?.email || '').trim().toLowerCase();
+        const res = await dispatchAccountApiUpdate(
+          {
+            action: 'switch',
+            email,
+            ...(curHostEmail ? { activeEmail: curHostEmail } : {}),
+          },
+          18000
+        );
         if (destroyed) return;
         if (res?.error) {
           showFeedback(formatAccError(res), { tone: 'error', autoClearMs: 4500 });
@@ -2049,8 +2055,12 @@ export const AccountManagerSection = defineComponent({
 
     function renderAccountList({ preserveGridIfBusy = false } = {}) {
       const tel = telemetryStore.getState().telemetry;
-      const hostEmail = String(tel?.account?.email || tel?.user?.email || '').trim().toLowerCase();
-      const activeEmail = hostEmail || accountSelectedEmail || '';
+      const hostStatus = String(tel?.account?.status || '').trim();
+      const hostEmail =
+        hostStatus === 'signedOut'
+          ? ''
+          : String(tel?.account?.email || tel?.user?.email || '').trim().toLowerCase();
+      const activeEmail = hostStatus === 'signedOut' ? '' : hostEmail || accountSelectedEmail || '';
 
       patchText(currentEmailTextEl, activeEmail || t('settings.account.signedOut'));
       patchClasses(currentBadgeEl, { 'is-signed-out': !activeEmail });
@@ -2076,24 +2086,6 @@ export const AccountManagerSection = defineComponent({
 
       destroyPrioSelects();
       gridEl.replaceChildren();
-      const savedQuotasMap = new Map();
-      for (const [em, meta] of accountMetaMap.entries()) {
-        if (Array.isArray(meta?.pools) && meta.pools.length) {
-          savedQuotasMap.set(em, { pools: meta.pools, updatedAt: meta.updatedAt || 0 });
-        }
-      }
-      try {
-        quotaTrendCard.refs.update({
-          activeEmail,
-          activePools: tel?.quotas?.pools || [],
-          riskAccepted: tel?.settings?.accountSwitchRiskAccepted !== false,
-          accounts: accountList,
-          savedQuotas: savedQuotasMap,
-          quotaHistory,
-        });
-      } catch (err) {
-        console.error('[AccountManagerSection] quotaTrendCard update failed:', err);
-      }
 
       if (!accountSupported) {
         gridEl.appendChild(
@@ -2160,7 +2152,6 @@ export const AccountManagerSection = defineComponent({
         });
         if (destroyed) return;
         if (typeof res?.actionNonce === 'string' && res.actionNonce) actionNonce = res.actionNonce;
-        if (res?.quotaHistory && typeof res.quotaHistory === 'object') quotaHistory = { ...quotaHistory, ...res.quotaHistory };
         if (res?.error) {
           accountLoaded = true;
           showFeedback(formatAccError(res), { tone: 'error', autoClearMs: 4000 });
@@ -2169,7 +2160,6 @@ export const AccountManagerSection = defineComponent({
           accountList = Array.isArray(res?.accounts) ? res.accounts : [];
           accountSelectedEmail = res?.selectedEmail || '';
           if (typeof res?.actionNonce === 'string' && res.actionNonce) actionNonce = res.actionNonce;
-          if (res?.quotaHistory && typeof res.quotaHistory === 'object') quotaHistory = { ...quotaHistory, ...res.quotaHistory };
           if (res?.autoSwitchStatus) latestAutoSwitchStatus = res.autoSwitchStatus;
           mergeAccountMeta(res?.accountMeta);
           accountLoaded = true;
@@ -2218,15 +2208,12 @@ export const AccountManagerSection = defineComponent({
       }
     }
 
-    const quotaTrendCard = AccountQuotaTrendCard();
-
     const rootEl = h('div', { className: 'acc-root' }, [
       toolbarEl,
       autoSwitchCardEl,
       agyCliCardEl,
       addPanelEl,
       gridEl,
-      quotaTrendCard.el,
     ]);
 
     function onShow() {
@@ -2320,7 +2307,6 @@ export const AccountManagerSection = defineComponent({
       if (copyFlashTimer) clearTimeout(copyFlashTimer);
       unsubTelemetry();
       autoRefreshSelect.destroy();
-      quotaTrendCard.destroy();
       if (oauthState.sessionId && oauthState.status === 'pending') {
         void dispatchAccountApiUpdate({ action: 'oauthCancel', sessionId: oauthState.sessionId }, 3000).catch(() => {});
       }

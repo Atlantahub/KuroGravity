@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "2026.12.14.1",
-  "updatedAt": "2026-12-14T05:40:00+08:00",
-  "latestPluginVersion": "2.0.0",
+  "catalogVersion": "2026.12.17.1",
+  "updatedAt": "2026-12-17T17:15:00+08:00",
+  "latestPluginVersion": "2.1.0",
   "releaseUrl": "https://github.com/Atlantahub/KuroGravity/releases/latest",
   "downloadUrl": "",
   "archiveFallbackUrl": "https://codeload.github.com/Atlantahub/KuroGravity/zip/refs/heads/main",

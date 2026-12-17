@@ -1384,7 +1384,11 @@ export function createAutoSwitchCoordinator(deps) {
         modelLabel: expectedModelLabel,
       });
 
-      const switchRes = await accountAction({ action: 'switch', email: candidate.email }).catch(
+      const switchRes = await accountAction({
+        action: 'switch',
+        email: candidate.email,
+        ...(currentEmail ? { activeEmail: currentEmail } : {}),
+      }).catch(
         (err) => ({ error: err?.message || 'storeFailed' })
       );
       if (!switchRes || switchRes.error) {

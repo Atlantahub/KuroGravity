@@ -437,11 +437,16 @@ public static class NativeAccountCredential {
     }
 
     public static void Write(string target, byte[] bytes) {
+        Write(target, bytes, "antigravity");
+    }
+
+    public static void Write(string target, byte[] bytes, string userName) {
         var buffer = GCHandle.Alloc(bytes, GCHandleType.Pinned);
         try {
             var credential = new Credential {
                 Type = Generic, Persist = PersistLocalMachine, TargetName = target,
-                UserName = "antigravity", Blob = buffer.AddrOfPinnedObject(), BlobSize = (uint)bytes.Length
+                UserName = string.IsNullOrEmpty(userName) ? "antigravity" : userName,
+                Blob = buffer.AddrOfPinnedObject(), BlobSize = (uint)bytes.Length
             };
             if (!CredWriteW(ref credential, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
         } finally {
@@ -450,7 +455,11 @@ public static class NativeAccountCredential {
     }
 
     public static void Restore(string target, byte[] bytes) {
-        if (bytes != null) Write(target, bytes);
+        Restore(target, bytes, "antigravity");
+    }
+
+    public static void Restore(string target, byte[] bytes, string userName) {
+        if (bytes != null) Write(target, bytes, userName);
         else if (!CredDeleteW(target, Generic, 0)) {
             int error = Marshal.GetLastWin32Error();
             if (error != NotFound) throw new Win32Exception(error);
@@ -518,18 +527,44 @@ function Invoke-AccountAction($request) {
         }
         'readCurrent' {
             Add-NativeCredentialType
-            $bytes = [NativeAccountCredential]::Read($request.target)
+            $unifiedFlagActive = [bool]($request.unifiedFlagFile -and (Test-AccountFile $request.unifiedFlagFile))
+            $unifiedFallbacks = if ($request.unifiedFallbacks) { @($request.unifiedFallbacks) } else { @() }
+            $legacyFallbacks = if ($request.fallbacks) { @($request.fallbacks) } else { @() }
+            $slotOrder = if ($unifiedFlagActive -and $request.unifiedTarget) { @('unified', 'legacy') } else { @('legacy', 'unified') }
+            $bytes = $null
+            $foundSlot = 'legacy'
             try {
-                if (-not $bytes) {
-                    foreach ($path in $request.fallbacks) {
-                        if (Test-AccountFile $path) {
-                            $bytes = [IO.File]::ReadAllBytes($path)
-                            if ($bytes) { break }
+                foreach ($slot in $slotOrder) {
+                    if ($slot -eq 'unified') {
+                        if (-not $request.unifiedTarget) { continue }
+                        $bytes = [NativeAccountCredential]::Read($request.unifiedTarget)
+                        if (-not $bytes) {
+                            foreach ($path in $unifiedFallbacks) {
+                                if (Test-AccountFile $path) {
+                                    $bytes = [IO.File]::ReadAllBytes($path)
+                                    if ($bytes) { break }
+                                }
+                            }
                         }
+                        if ($bytes) { $foundSlot = 'unified'; break }
+                    } else {
+                        $bytes = [NativeAccountCredential]::Read($request.target)
+                        if (-not $bytes) {
+                            foreach ($path in $legacyFallbacks) {
+                                if (Test-AccountFile $path) {
+                                    $bytes = [IO.File]::ReadAllBytes($path)
+                                    if ($bytes) { break }
+                                }
+                            }
+                        }
+                        if ($bytes) { $foundSlot = 'legacy'; break }
                     }
                 }
                 if (-not $bytes) { return @{ error = 'noCurrentCredential' } }
-                return @{ credential = $utf8.GetString($bytes).TrimStart([char]0xfeff).Trim() }
+                return @{
+                    credential = $utf8.GetString($bytes).TrimStart([char]0xfeff).Trim()
+                    slot = $foundSlot
+                }
             } finally {
                 if ($bytes) { [Array]::Clear($bytes, 0, $bytes.Length) }
             }
@@ -564,37 +599,124 @@ function Invoke-AccountAction($request) {
             }
             Add-NativeCredentialType
             if ($request.restartClients) { Stop-AccountClients }
-            $previous = [NativeAccountCredential]::Read($request.target)
-            $fallbacks = @(foreach ($path in $request.fallbacks) {
-                if (Test-AccountFile $path) { @{ path = $path; original = [IO.File]::ReadAllBytes($path) } }
-                elseif ([IO.Directory]::Exists([IO.Path]::GetDirectoryName($path))) { @{ path = $path; original = $null } }
-            })
-            $written = @()
-            try {
-                [NativeAccountCredential]::Write($request.target, $replacement)
-                try {
-                    foreach ($fallback in $fallbacks) {
-                        Write-AccountFile $fallback.path $replacement
-                        $written += $fallback
-                    }
-                    $entry.credential = if ($request.vaultCredential) { $request.vaultCredential } else { $entry.credential }
-                    $vault.selectedEmail = $request.email
-                    Save-Vault $request.vault $vault
-                } catch {
-                    $restored = $true
-                    try { [NativeAccountCredential]::Restore($request.target, $previous) } catch { $restored = $false }
-                    foreach ($fallback in $written) {
-                        try {
-                            if ($null -eq $fallback.original) { [IO.File]::Delete($fallback.path) }
-                            else { Write-AccountFile $fallback.path $fallback.original }
-                        } catch { $restored = $false }
-                    }
-                    if (-not $restored) { return @{ error = 'rollbackFailed' } }
-                    throw
+
+            $isUnified = [bool]$request.unified
+            $hasUnifiedTarget = [bool]($request.unifiedTarget -and [string]$request.unifiedTarget)
+            $hasUnifiedFlag = [bool]($request.unifiedFlagFile -and [string]$request.unifiedFlagFile)
+            $legacyFallbacks = if ($request.fallbacks) { @($request.fallbacks) } else { @() }
+            $unifiedFallbacks = if ($request.unifiedFallbacks) { @($request.unifiedFallbacks) } else { @() }
+            $cliFallback = if ($request.cliFallback) { [string]$request.cliFallback } else { '' }
+
+            $prevLegacy = [NativeAccountCredential]::Read($request.target)
+            $prevUnified = if ($hasUnifiedTarget) { [NativeAccountCredential]::Read($request.unifiedTarget) } else { $null }
+            $prevFlagExists = $hasUnifiedFlag -and (Test-AccountFile $request.unifiedFlagFile)
+            $prevFlagBytes = if ($prevFlagExists) { [IO.File]::ReadAllBytes($request.unifiedFlagFile) } else { $null }
+
+            $allFallbackPaths = New-Object 'System.Collections.Generic.List[string]'
+            $seenPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($p in @($legacyFallbacks + $unifiedFallbacks + $(if ($cliFallback) { @($cliFallback) } else { @() }))) {
+                if ($p -and $seenPaths.Add([string]$p)) { [void]$allFallbackPaths.Add([string]$p) }
+            }
+            $fileSnapshots = @{}
+            foreach ($path in $allFallbackPaths) {
+                if (Test-AccountFile $path) {
+                    $fileSnapshots[$path] = @{ path = $path; original = [IO.File]::ReadAllBytes($path); dirExists = $true }
+                } elseif ([IO.Directory]::Exists([IO.Path]::GetDirectoryName($path))) {
+                    $fileSnapshots[$path] = @{ path = $path; original = $null; dirExists = $true }
                 }
+            }
+            $touchedFiles = New-Object 'System.Collections.Generic.List[string]'
+            $touchedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+            $flagTouched = $false
+            try {
+                if ($isUnified -and $hasUnifiedTarget) {
+                    # Mirror Antigravity slottedTokenStorage.saveUnified:
+                    # 1) Write unified slot + unified/CLI fallback files
+                    [NativeAccountCredential]::Write($request.unifiedTarget, $replacement, 'antigravity-unified')
+                    $writePaths = @($unifiedFallbacks)
+                    if ($cliFallback) { $writePaths += $cliFallback }
+                    foreach ($path in $writePaths) {
+                        if ($path -and $fileSnapshots.ContainsKey($path)) {
+                            Write-AccountFile $path $replacement
+                            if ($touchedSet.Add($path)) { [void]$touchedFiles.Add($path) }
+                        }
+                    }
+                    # 2) Ensure unified session flag exists
+                    if ($hasUnifiedFlag) {
+                        Ensure-VaultDirectory $request.unifiedFlagFile
+                        Write-AccountFile $request.unifiedFlagFile ([byte[]]@())
+                        $flagTouched = $true
+                    }
+                    # 3) Remove legacy slot + legacy standalone fallback so slottedTokenStorage never reads stale legacy creds
+                    [NativeAccountCredential]::Restore($request.target, $null, 'antigravity')
+                    foreach ($path in $legacyFallbacks) {
+                        if ($path -and (-not $cliFallback -or $path -ine $cliFallback) -and (Test-AccountFile $path)) {
+                            [IO.File]::Delete($path)
+                            if ($touchedSet.Add($path)) { [void]$touchedFiles.Add($path) }
+                        }
+                    }
+                } else {
+                    # Mirror Antigravity slottedTokenStorage.SaveToken(legacy) + removeUnified:
+                    # 1) Write legacy slot + legacy/CLI fallback files
+                    [NativeAccountCredential]::Write($request.target, $replacement, 'antigravity')
+                    foreach ($path in $legacyFallbacks) {
+                        if ($path -and $fileSnapshots.ContainsKey($path)) {
+                            Write-AccountFile $path $replacement
+                            if ($touchedSet.Add($path)) { [void]$touchedFiles.Add($path) }
+                        }
+                    }
+                    # 2) Remove unified session flag so slottedTokenStorage.active() routes to legacy immediately
+                    if ($hasUnifiedFlag -and (Test-AccountFile $request.unifiedFlagFile)) {
+                        [IO.File]::Delete($request.unifiedFlagFile)
+                        $flagTouched = $true
+                    }
+                    # 3) Remove unified credential + unified fallback files
+                    if ($hasUnifiedTarget) {
+                        [NativeAccountCredential]::Restore($request.unifiedTarget, $null, 'antigravity-unified')
+                    }
+                    foreach ($path in $unifiedFallbacks) {
+                        if ($path -and (Test-AccountFile $path)) {
+                            [IO.File]::Delete($path)
+                            if ($touchedSet.Add($path)) { [void]$touchedFiles.Add($path) }
+                        }
+                    }
+                }
+
+                $entry.credential = if ($request.vaultCredential) { $request.vaultCredential } else { $entry.credential }
+                $vault.selectedEmail = $request.email
+                Save-Vault $request.vault $vault
+            } catch {
+                $restored = $true
+                try { [NativeAccountCredential]::Restore($request.target, $prevLegacy, 'antigravity') } catch { $restored = $false }
+                if ($hasUnifiedTarget) {
+                    try { [NativeAccountCredential]::Restore($request.unifiedTarget, $prevUnified, 'antigravity-unified') } catch { $restored = $false }
+                }
+                if ($flagTouched -and $hasUnifiedFlag) {
+                    try {
+                        if ($prevFlagExists) {
+                            Ensure-VaultDirectory $request.unifiedFlagFile
+                            Write-AccountFile $request.unifiedFlagFile $(if ($prevFlagBytes) { $prevFlagBytes } else { [byte[]]@() })
+                        } elseif (Test-AccountFile $request.unifiedFlagFile) {
+                            [IO.File]::Delete($request.unifiedFlagFile)
+                        }
+                    } catch { $restored = $false }
+                }
+                foreach ($path in $touchedFiles) {
+                    try {
+                        $snap = $fileSnapshots[$path]
+                        if ($null -eq $snap -or $null -eq $snap.original) {
+                            if (Test-AccountFile $path) { [IO.File]::Delete($path) }
+                        } else {
+                            Write-AccountFile $path $snap.original
+                        }
+                    } catch { $restored = $false }
+                }
+                if (-not $restored) { return @{ error = 'rollbackFailed' } }
+                throw
             } finally {
                 if ($replacement) { [Array]::Clear($replacement, 0, $replacement.Length) }
-                if ($previous) { [Array]::Clear($previous, 0, $previous.Length) }
+                if ($prevLegacy) { [Array]::Clear($prevLegacy, 0, $prevLegacy.Length) }
+                if ($prevUnified) { [Array]::Clear($prevUnified, 0, $prevUnified.Length) }
             }
         }
         'remove' {

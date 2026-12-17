@@ -166,13 +166,27 @@ async function forwardApiCall(pathname, method, data) {
     return mod.dispatchBridgeApiRequest(pathname, method, data);
   }
   const upperMethod = String(method || 'GET').toUpperCase();
+  const rpcTimeoutMs =
+    pathname === '/api/plugin-update'
+      ? 90000
+      : pathname === '/api/accounts/update'
+        ? 125000
+        : 30000;
   try {
     const worker = await ensureActiveWorker();
-    return await sendWorkerMessage(worker, { type: 'api', pathname, method: upperMethod, data });
+    return await sendWorkerMessage(
+      worker,
+      { type: 'api', pathname, method: upperMethod, data },
+      rpcTimeoutMs
+    );
   } catch (err) {
     if (upperMethod === 'GET') {
       const retryWorker = await ensureActiveWorker();
-      return sendWorkerMessage(retryWorker, { type: 'api', pathname, method: upperMethod, data });
+      return sendWorkerMessage(
+        retryWorker,
+        { type: 'api', pathname, method: upperMethod, data },
+        rpcTimeoutMs
+      );
     }
     throw err;
   }

@@ -28,15 +28,18 @@
   const PLUGIN_VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '2.0.0';
+      : '2.1.0';
   window.__AGY_CODEX_THEME_VERSION__ = PLUGIN_VERSION;
 
-  const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'frosted-rays-v2', 'off']);
-  const RUNNING_EFFECT = VALID_RUNNING_EFFECTS.has(window.__KUROMI_RUNNING_EFFECT__)
-    ? window.__KUROMI_RUNNING_EFFECT__
+  const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'off']);
+  const RAW_RUNNING_EFFECT =
+    window.__KUROMI_RUNNING_EFFECT__ === 'frosted-rays-v2'
+      ? 'frosted-rays'
+      : window.__KUROMI_RUNNING_EFFECT__;
+  const RUNNING_EFFECT = VALID_RUNNING_EFFECTS.has(RAW_RUNNING_EFFECT)
+    ? RAW_RUNNING_EFFECT
     : 'webgl-flame';
-  const IS_FROSTED_RAYS = RUNNING_EFFECT === 'frosted-rays' || RUNNING_EFFECT === 'frosted-rays-v2';
-  const FROSTED_RAYS_VARIANT = RUNNING_EFFECT === 'frosted-rays-v2' ? 1.0 : 0.0;
+  const IS_FROSTED_RAYS = RUNNING_EFFECT === 'frosted-rays';
   const THEME_PRESET = window.__KUROMI_THEME_PRESET__ === 'claude' ? 'claude' : 'kuromi';
   window.__AGY_CODEX_THEME_PRESET__ = THEME_PRESET;
   const clampRunningNum = (val, min, max, fallback) => {
@@ -50,6 +53,7 @@
     clampRunningNum(window.__KUROMI_RUNNING_EFFECT_RANGE__, 140, 360, 220)
   );
   const INNER_FLAME_ENABLED = window.__KUROMI_INNER_FLAME_ENABLED__ !== false;
+  const IDLE_DITHER_BEAM_ENABLED = window.__KUROMI_IDLE_DITHER_BEAM_ENABLED__ === true;
   const COMPOSER_SNOW_ENABLED = window.__KUROMI_COMPOSER_SNOW_ENABLED__ === true;
   const VALID_PERF_MODES = new Set(['off', 'balanced', 'eco']);
   let PERFORMANCE_MODE = VALID_PERF_MODES.has(window.__KUROMI_PERFORMANCE_MODE__)
@@ -64,6 +68,7 @@
   const OUTER_PARTICLE_CANVAS_ID = 'agy-kuromi-outer-particle-canvas';
   const OUTER_VOICE_CANVAS_ID = 'agy-kuromi-voice-glow-canvas';
   const OUTER_FROSTED_CANVAS_ID = 'agy-kuromi-frosted-rays-canvas';
+  const IDLE_DITHER_CANVAS_ID = 'agy-kuromi-idle-dither-canvas';
   const COMPOSER_SNOW_CANVAS_ID = 'agy-kuromi-composer-snow-canvas';
   const COMPOSER_SNOWCAP_ID = 'agy-kuromi-composer-snowcap';
   const COMPOSER_FROST_ID = 'agy-kuromi-composer-frost';
@@ -127,6 +132,41 @@
   let outerFlameLastTs = 0;
   let outerFlameFade = 0;
   let outerFlameDesired = false;
+  let idleDitherCanvas = null;
+  let idleDitherGl = null;
+  let idleDitherProgram = null;
+  let idleDitherUniforms = null;
+  let idleDither2dCtx = null;
+  let idleDitherRaf = 0;
+  let idleDitherStartTs = 0;
+  let idleDitherLastTs = 0;
+  let idleDitherLastDrawTs = 0;
+  let idleDitherFade = 0;
+  let idleDitherDesired = false;
+  let idleDitherExitProg = 0;
+  let idleDitherExitStartTs = 0;
+  let idleDitherWasActive = false;
+  let idleDitherFrozenTime = 0;
+  let idleDitherCalm = 0;
+  let idleDitherCalmTarget = 0;
+  let idleDitherCalmHoldUntil = 0;
+  let moodLastX = 0;
+  let moodLastY = 0;
+  let moodLastDx = 0;
+  let moodLastTs = 0;
+  let moodReversalScore = 0;
+  let lastIdleDitherGeom = '';
+  let idleDitherGeom = {
+    left: 0,
+    width: 820,
+    bottom: 0,
+    height: 204,
+    cardCx: 410,
+    cardCy: 102,
+    cardHx: 0,
+    cardHy: 0,
+    cardRadius: 18,
+  };
   let isWindowBlurred =
     typeof document !== 'undefined' && typeof document.hasFocus === 'function'
       ? !document.hasFocus()
@@ -1840,7 +1880,6 @@
       uniform float u_rangePx;
       uniform float u_isDark;
       uniform float u_fade;
-      uniform float u_variant;
       uniform vec2 u_cardCenter;
       uniform vec2 u_cardHalf;
       uniform float u_cardRadius;
@@ -1878,20 +1917,6 @@
         return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
       }
 
-      // Asymmetric frosted-glass caustic ribbon: crisp leading refraction edge + silky frosted trailing scatter
-      float causticRibbon(vec2 p, vec2 origin, vec2 dir, float wSharp, float wSoft, float reach) {
-        vec2 d = p - origin;
-        float along = dot(d, dir);
-        float perp = dot(d, vec2(-dir.y, dir.x));
-        float s = max(0.0, along);
-        float spread = 1.0 + s * 0.45;
-        float side = perp >= 0.0
-          ? exp(-pow(perp / max(0.025, wSharp * spread), 1.85))
-          : exp(-pow(-perp / max(0.04, wSoft * spread), 1.38));
-        float axial = smoothstep(-0.32, 0.10, along) * exp(-s / max(0.18, reach));
-        return side * axial;
-      }
-
       void main() {
         if (u_fade <= 0.001) {
           gl_FragColor = vec4(0.0);
@@ -1905,33 +1930,26 @@
         float cardW = max(240.0, u_cardHalf.x * 2.0);
         float t = u_time;
 
-        // Normalized composer-relative horizontal coord (-1..+1 spans slightly wider than composer, NOT raw 100% viewport corners)
         float spanW = max(cardW * 0.72, min(W * 0.46, cardW * 0.92));
         float x = (pxPos.x - u_cardCenter.x) / max(220.0, spanW);
         float yNorm = pxPos.y / max(120.0, cardTopY + 56.0);
 
-        // Strict vertical ceiling anchored to composer top edge:
-        // At default range=220 -> visible mist stays <= 16-22px above composer top border (0% before chat text!)
         float aboveCardPx = pxPos.y - cardTopY;
         float ceilingPx = mix(16.0, 62.0, clamp((u_rangePx - 140.0) / 220.0, 0.0, 1.0));
         float aboveMask = (1.0 - smoothstep(-8.0, ceilingPx, aboveCardPx)) *
           exp(-max(0.0, aboveCardPx) / max(8.0, ceilingPx * 0.40));
-        // Soft canvas-top safety feather
         float topSafe = 1.0 - smoothstep(0.84, 1.0, v_uv.y);
 
-        // Sculpted horizontal envelope: keeps outer 15-20% viewport corners cleanly dark/neutral (ZERO IPS backlight bleed!)
         float horizVignette = exp(-pow(abs(x) / 1.18, 2.45));
         float vpEdgeSafe = smoothstep(0.0, 0.14, v_uv.x) * smoothstep(1.0, 0.86, v_uv.x);
         float horizMask = horizVignette * mix(0.35, 1.0, vpEdgeSafe);
 
-        // Subtle organic frosted-acrylic fluid drift
         vec2 warp = vec2(
           fbm(vec2(x * 1.5 + t * 0.05, yNorm * 1.8 - t * 0.03)) - 0.5,
           fbm(vec2(x * 1.5 - t * 0.04, yNorm * 1.8 + t * 0.04) + vec2(4.2, 1.9)) - 0.5
         ) * 0.055;
         vec2 pw = vec2(x, yNorm) + warp;
 
-        // Steep vertical bottom-hug focus: 80%+ of luminance sits cleanly below & tightly flanking the composer
         float belowHug = exp(-max(0.0, pxPos.y - (cardBotY + 18.0)) / max(42.0, u_cardHalf.y * 1.32));
         float horizonLine = exp(-pow(pxPos.y / 22.0, 1.55));
         float cardRimDist = u_cardHalf.x > 1.0
@@ -1942,121 +1960,42 @@
         vec3 col;
         float aBase;
 
-        if (u_variant < 0.5) {
-          // === V1: Serene Centered Frosted Sapphire Pool (Restrained, Velvety, Low-Exposure Luxury) ===
-          float sway = 0.12 * sin(t * 0.22);
-          float pulse = 0.90 + 0.10 * sin(t * 0.42);
+        // Serene Centered Frosted Sapphire Pool
+        float sway = 0.12 * sin(t * 0.22);
+        float pulse = 0.90 + 0.10 * sin(t * 0.42);
 
-          // Single sculpted centered elliptical cushion cradling composer underside & flanks
-          vec2 dPool = (pw - vec2(sway, 0.18)) * vec2(0.92, 1.65);
-          float pool = exp(-dot(dPool, dPool) * 1.45) * pulse;
+        vec2 dPool = (pw - vec2(sway, 0.18)) * vec2(0.92, 1.65);
+        float pool = exp(-dot(dPool, dPool) * 1.45) * pulse;
 
-          // Focused luminous core right beneath composer bottom center
-          vec2 dCore = (pw - vec2(sway * 0.6, 0.06)) * vec2(1.22, 2.40);
-          float core = exp(-dot(dCore, dCore) * 1.85) * (0.88 + 0.12 * cos(t * 0.36 + 0.8));
+        vec2 dCore = (pw - vec2(sway * 0.6, 0.06)) * vec2(1.22, 2.40);
+        float core = exp(-dot(dCore, dCore) * 1.85) * (0.88 + 0.12 * cos(t * 0.36 + 0.8));
 
-          float mistTex = 0.90 + 0.14 * fbm(vec2(pw.x * 2.2 - t * 0.05, pw.y * 2.4 + t * 0.03));
-          float energy = clamp((pool * 0.68 + core * 0.62 + tightRimHalo * 0.28 + horizonLine * 0.32 * horizVignette) * mistTex * belowHug, 0.0, 1.25);
+        float mistTex = 0.90 + 0.14 * fbm(vec2(pw.x * 2.2 - t * 0.05, pw.y * 2.4 + t * 0.03));
+        float energy = clamp((pool * 0.68 + core * 0.62 + tightRimHalo * 0.28 + horizonLine * 0.32 * horizVignette) * mistTex * belowHug, 0.0, 1.25);
 
-          if (u_isDark > 0.5) {
-            // Deep jewel-tone exponential curve: midnight indigo -> royal sapphire -> razor-thin glacier-ice specular rim
-            vec3 midnightIndigo = vec3(0.045, 0.095, 0.265);
-            vec3 velvetSapphire = vec3(0.115, 0.345, 0.885);
-            vec3 glacierIce = vec3(0.560, 0.835, 0.995);
+        if (u_isDark > 0.5) {
+          vec3 midnightIndigo = vec3(0.045, 0.095, 0.265);
+          vec3 velvetSapphire = vec3(0.115, 0.345, 0.885);
+          vec3 glacierIce = vec3(0.560, 0.835, 0.995);
 
-            col = mix(midnightIndigo, velvetSapphire, smoothstep(0.06, 0.62, energy));
-            col = mix(col, glacierIce, smoothstep(0.58, 1.15, energy) * 0.48 + tightRimHalo * 0.18);
-            // Restrained exposure (no chalky IPS backlight bleed!)
-            aBase = clamp(
-              (pow(smoothstep(0.02, 0.82, energy), 1.28) * 0.46 + tightRimHalo * 0.16 + horizonLine * core * 0.14) * aboveMask * horizMask,
-              0.0,
-              0.56
-            );
-          } else {
-            // Clean airy ice-sapphire centered pool beneath composer, spotless white outer corners
-            vec3 paleSky = vec3(0.360, 0.625, 0.985);
-            vec3 sapphireCore = vec3(0.195, 0.475, 0.945);
-            col = mix(paleSky, sapphireCore, smoothstep(0.20, 0.90, core + horizonLine * 0.35));
-            aBase = clamp(
-              (pow(smoothstep(0.03, 0.80, energy), 1.18) * 0.22 + tightRimHalo * 0.08) * aboveMask * horizMask,
-              0.0,
-              0.28
-            );
-          }
+          col = mix(midnightIndigo, velvetSapphire, smoothstep(0.06, 0.62, energy));
+          col = mix(col, glacierIce, smoothstep(0.58, 1.15, energy) * 0.48 + tightRimHalo * 0.18);
+          aBase = clamp(
+            (pow(smoothstep(0.02, 0.82, energy), 1.28) * 0.46 + tightRimHalo * 0.16 + horizonLine * core * 0.14) * aboveMask * horizMask,
+            0.0,
+            0.56
+          );
         } else {
-          // === V2: Centered Symmetric 32-deg Frosted Opalescent Prism Sheen (Cyan -> Ice -> Periwinkle -> Amethyst) ===
-          vec2 diagDir = normalize(vec2(0.54, 0.84)); // ~32 deg crisp architectural slant
-          float glide = 0.16 * sin(t * 0.24);
-
-          // Left-compensated origins so at composer mid-height (yNorm ~ 0.52) the 3 diagonal bands sit symmetrically at [-0.48, +0.02, +0.52]
-          float r1 = causticRibbon(pw, vec2(-0.84 + glide * 0.65, -0.06), diagDir, 0.125, 0.30, 1.18) * (0.90 + 0.10 * sin(t * 0.44));
-          float r2 = causticRibbon(pw, vec2(-0.34 + glide,        -0.05), diagDir, 0.135, 0.32, 1.24) * (0.94 + 0.06 * cos(t * 0.38 + 1.1));
-          float r3 = causticRibbon(pw, vec2( 0.16 + glide * 0.68, -0.06), diagDir, 0.125, 0.30, 1.16) * (0.86 + 0.10 * sin(t * 0.46 + 2.2));
-
-          // Soft silky specular glass refraction ridges along the leading edge of each diagonal fold
-          float e1 = causticRibbon(pw, vec2(-0.82 + glide * 0.65, -0.06), diagDir, 0.042, 0.090, 1.08);
-          float e2 = causticRibbon(pw, vec2(-0.32 + glide,        -0.05), diagDir, 0.045, 0.095, 1.14);
-          float e3 = causticRibbon(pw, vec2( 0.18 + glide * 0.68, -0.06), diagDir, 0.040, 0.088, 1.04);
-
-          // Continuous subtle frosted-glass base bed centered behind composer (eliminates pitch-black trenches between diagonal folds)
-          vec2 dBed = (pw - vec2(0.0, 0.14)) * vec2(0.88, 1.72);
-          float frostedBed = exp(-dot(dBed, dBed) * 1.42) * belowHug;
-
-          // Subtle fluted frosted-glass micro-refraction shimmer along diagonal axis
-          float flute = 0.92 + 0.08 * sin((pxPos.x * 0.10 - pxPos.y * 0.06) + t * 0.32);
-
-          float ribbonBody = clamp((r1 * 0.88 + r2 * 1.00 + r3 * 0.82) * flute, 0.0, 1.32);
-          float ribbonEdge = clamp(e1 * 0.72 + e2 * 0.88 + e3 * 0.66, 0.0, 1.05);
-
-          // Symmetrically centered opalescent spectral phase:
-          // Left flank: Glacier Cyan -> Center: Periwinkle Indigo -> Right flank: Soft Cool Amethyst
-          float specT = clamp(0.50 + pw.x * 0.48 - (pw.y - 0.35) * 0.12 + 0.05 * sin(t * 0.22), 0.0, 1.0);
-
-          if (u_isDark > 0.5) {
-            vec3 glacierCyan = vec3(0.175, 0.725, 0.955);
-            vec3 periwinkle  = vec3(0.365, 0.425, 0.960);
-            vec3 coolAmethyst = vec3(0.615, 0.475, 0.965);
-            vec3 iceSpecular = vec3(0.840, 0.920, 0.995);
-
-            vec3 prismCol = specT < 0.5
-              ? mix(glacierCyan, periwinkle, specT * 2.0)
-              : mix(periwinkle, coolAmethyst, (specT - 0.5) * 2.0);
-
-            // Deep cohesive indigo-amethyst frosted glass bed beneath the caustic folds
-            vec3 deepBase = mix(vec3(0.040, 0.085, 0.235), vec3(0.085, 0.068, 0.235), specT);
-            float combined = clamp(ribbonBody * 0.74 + frostedBed * 0.42 + ribbonEdge * 0.26, 0.0, 1.28);
-            col = mix(deepBase, prismCol, smoothstep(0.08, 0.72, combined));
-            // Restrained silky ice-specular glint along diagonal caustic ridges (no harsh whitish brush slashes)
-            col = mix(col, iceSpecular, clamp(ribbonEdge * 0.34 + tightRimHalo * 0.18, 0.0, 0.46));
-
-            aBase = clamp(
-              (pow(smoothstep(0.03, 0.84, combined), 1.22) * 0.46 + frostedBed * 0.14 + ribbonEdge * belowHug * 0.11 + tightRimHalo * 0.14) *
-                (0.48 + 0.52 * belowHug) * aboveMask * horizMask,
-              0.0,
-              0.56
-            );
-          } else {
-            // Light mode: symmetrically centered translucent aqua / periwinkle / soft-lilac diagonal frosted glass bands
-            vec3 aquaLight = vec3(0.115, 0.655, 0.910);
-            vec3 indigoLight = vec3(0.360, 0.415, 0.945);
-            vec3 lilacLight = vec3(0.585, 0.455, 0.935);
-            vec3 glassGlint = vec3(0.955, 0.975, 1.000);
-
-            vec3 prismCol = specT < 0.5
-              ? mix(aquaLight, indigoLight, specT * 2.0)
-              : mix(indigoLight, lilacLight, (specT - 0.5) * 2.0);
-
-            col = mix(prismCol, glassGlint, clamp(ribbonEdge * 0.30, 0.0, 0.36));
-            aBase = clamp(
-              (pow(smoothstep(0.08, 0.86, ribbonBody), 1.28) * 0.22 + frostedBed * 0.05 + ribbonEdge * 0.11 + tightRimHalo * 0.06) *
-                (0.45 + 0.55 * belowHug) * aboveMask * horizMask,
-              0.0,
-              0.32
-            );
-          }
+          vec3 paleSky = vec3(0.360, 0.625, 0.985);
+          vec3 sapphireCore = vec3(0.195, 0.475, 0.945);
+          col = mix(paleSky, sapphireCore, smoothstep(0.20, 0.90, core + horizonLine * 0.35));
+          aBase = clamp(
+            (pow(smoothstep(0.03, 0.80, energy), 1.18) * 0.22 + tightRimHalo * 0.08) * aboveMask * horizMask,
+            0.0,
+            0.28
+          );
         }
 
-        // Ultra-fine STATIC frosted satin micro-grain strictly inside the visible glow (zero flickering, zero dark-area dirt)
         vec2 grainPx = floor(gl_FragCoord.xy);
         float triGrain = hash21(grainPx) + hash21(grainPx + vec2(37.17, 19.43)) - 1.0;
         float grainMask = smoothstep(0.03, 0.26, aBase) * aboveMask;
@@ -2067,7 +2006,6 @@
           aBase = clamp(aBase + triGrain * 0.005 * grainMask, 0.0, 0.38);
         }
 
-        // Clean composer rounded-box cutout
         float cutout = 1.0;
         if (u_cardHalf.x > 1.0 && u_cardHalf.y > 1.0) {
           float sdf = sdRoundedBox(pxPos - u_cardCenter, u_cardHalf, u_cardRadius);
@@ -2153,7 +2091,6 @@
       rangePx: gl.getUniformLocation(prog, 'u_rangePx'),
       isDark: gl.getUniformLocation(prog, 'u_isDark'),
       fade: gl.getUniformLocation(prog, 'u_fade'),
-      variant: gl.getUniformLocation(prog, 'u_variant'),
       cardCenter: gl.getUniformLocation(prog, 'u_cardCenter'),
       cardHalf: gl.getUniformLocation(prog, 'u_cardHalf'),
       cardRadius: gl.getUniformLocation(prog, 'u_cardRadius'),
@@ -2225,7 +2162,6 @@
       gl.uniform1f(outerFrostedUniforms.rangePx, RUNNING_EFFECT_RANGE);
       gl.uniform1f(outerFrostedUniforms.isDark, isLight ? 0.0 : 1.0);
       gl.uniform1f(outerFrostedUniforms.fade, outerFlameFade);
-      gl.uniform1f(outerFrostedUniforms.variant, FROSTED_RAYS_VARIANT);
       gl.uniform2f(outerFrostedUniforms.cardCenter, outerFlameGeom.cardCx, outerFlameGeom.cardCy);
       gl.uniform2f(outerFrostedUniforms.cardHalf, outerFlameGeom.cardHx, outerFlameGeom.cardHy);
       gl.uniform1f(outerFrostedUniforms.cardRadius, outerFlameGeom.cardRadius);
@@ -2279,6 +2215,854 @@
     }
   }
 
+  // === Standalone Idle Dither Border Beam Engine (flows while idle -> shatters into 0-deg pixel embers on chat start) ===
+  function resetIdleDitherGlHandles() {
+    idleDitherGl = null;
+    idleDitherProgram = null;
+    idleDitherUniforms = null;
+  }
+
+  function initIdleDitherWebGL(canvas) {
+    if (!canvas) return;
+    let gl = null;
+    try {
+      gl =
+        canvas.getContext?.('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' })
+        || canvas.getContext?.('experimental-webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false })
+        || null;
+    } catch {
+      gl = null;
+    }
+    if (!gl) {
+      resetIdleDitherGlHandles();
+      try {
+        idleDither2dCtx = canvas.getContext?.('2d') || null;
+      } catch {
+        idleDither2dCtx = null;
+      }
+      canvas.dataset.renderer = 'fallback';
+      return;
+    }
+
+    const vsSrc = `
+      attribute vec2 a_pos;
+      varying vec2 v_uv;
+      void main() {
+        v_uv = a_pos * 0.5 + 0.5;
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+
+    const fsSrc = `
+      precision highp float;
+      varying vec2 v_uv;
+      uniform vec2 u_res;
+      uniform vec2 u_cssSize;
+      uniform float u_dpr;
+      uniform float u_time;
+      uniform float u_intensity;
+      uniform float u_rangePx;
+      uniform float u_isDark;
+      uniform float u_fade;
+      uniform float u_exitProg;
+      uniform float u_moodCalm;
+      uniform vec2 u_cardCenter;
+      uniform vec2 u_cardHalf;
+      uniform float u_cardRadius;
+
+      const float PI = 3.14159265359;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.31, 311.73));
+        p += dot(p, p + 34.57);
+        return fract(p.x * p.y);
+      }
+
+      float sdRoundedBox(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + vec2(r);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+      }
+
+      // 4x4 Ordered Bayer matrix in [1/17, 16/17], strictly > 0 so zero-energy interior never leaks ghost dots
+      float bayer4(vec2 cell) {
+        vec2 m = mod(floor(cell), 4.0);
+        float x0 = mod(m.x, 2.0);
+        float y0 = mod(m.y, 2.0);
+        float x1 = floor(m.x * 0.5);
+        float y1 = floor(m.y * 0.5);
+        float v0 = abs(x0 - y0);
+        float v1 = abs(x1 - y1);
+        float idx = (v0 * 2.0 + y0) * 4.0 + (v1 * 2.0 + y1);
+        return (idx + 1.0) / 17.0;
+      }
+
+      // True physical arc-length parameterization u in [0, 1) clockwise around rounded rectangle
+      // Exact C1 nearest-point projection outside + smooth quadrant blending inside (zero 45-deg seam)
+      float roundedBoxPerimT(vec2 p, vec2 b, float r) {
+        float cr = clamp(r, 1.0, min(b.x, b.y) - 0.5);
+        float hx = max(0.0, b.x - cr);
+        float hy = max(0.0, b.y - cr);
+        float cArc = 0.5 * PI * cr;
+        float P = max(1.0, 4.0 * hx + 4.0 * hy + 2.0 * PI * cr);
+        float s = 0.0;
+
+        if (abs(p.x) > hx && abs(p.y) > hy) {
+          if (p.x >= 0.0 && p.y >= 0.0) {
+            s = hx + cr * atan(p.x - hx, p.y - hy);
+          } else if (p.x >= 0.0 && p.y < 0.0) {
+            s = hx + cArc + 2.0 * hy + cr * atan(-hy - p.y, p.x - hx);
+          } else if (p.x < 0.0 && p.y < 0.0) {
+            s = 3.0 * hx + 2.0 * cArc + 2.0 * hy + cr * atan(-hx - p.x, -hy - p.y);
+          } else {
+            s = 3.0 * hx + 3.0 * cArc + 4.0 * hy + cr * atan(p.y - hy, -hx - p.x);
+          }
+        } else if (abs(p.y) > hy) {
+          if (p.y >= 0.0) {
+            s = p.x >= 0.0 ? p.x : (P + p.x);
+          } else {
+            s = hx + 2.0 * cArc + 2.0 * hy + (hx - p.x);
+          }
+        } else if (abs(p.x) > hx) {
+          if (p.x >= 0.0) {
+            s = hx + cArc + (hy - p.y);
+          } else {
+            s = 3.0 * hx + 3.0 * cArc + 2.0 * hy + (p.y + hy);
+          }
+        } else {
+          float dx = b.x - abs(p.x);
+          float dy = b.y - abs(p.y);
+          float blendW = max(10.0, min(dx, dy) * 0.90);
+          float wHoriz = smoothstep(-blendW, blendW, dx - dy);
+          if (p.x >= 0.0 && p.y >= 0.0) {
+            float sH = clamp(p.x, 0.0, hx);
+            float sV = hx + cArc + (hy - clamp(p.y, 0.0, hy));
+            s = mix(sV, sH, wHoriz);
+          } else if (p.x >= 0.0 && p.y < 0.0) {
+            float sV = hx + cArc + hy + clamp(-p.y, 0.0, hy);
+            float sH = hx + 2.0 * cArc + 2.0 * hy + (hx - clamp(p.x, 0.0, hx));
+            s = mix(sV, sH, wHoriz);
+          } else if (p.x < 0.0 && p.y < 0.0) {
+            float sH = 2.0 * hx + 2.0 * cArc + 2.0 * hy + clamp(-p.x, 0.0, hx);
+            float sV = 3.0 * hx + 3.0 * cArc + 2.0 * hy + (hy - clamp(-p.y, 0.0, hy));
+            s = mix(sV, sH, wHoriz);
+          } else {
+            float sV = 3.0 * hx + 3.0 * cArc + 3.0 * hy + clamp(p.y, 0.0, hy);
+            float sH = P - clamp(-p.x, 0.0, hx);
+            s = mix(sV, sH, wHoriz);
+          }
+        }
+        return fract(s / P);
+      }
+
+      float circSigned(float u, float head) {
+        return fract(u - head + 0.5) - 0.5;
+      }
+
+      vec3 ditherBeamPalette(float h, float isDark) {
+        float phase = fract(h) * 5.0;
+        vec3 c0 = isDark > 0.5 ? vec3(0.16, 0.96, 0.46) : vec3(0.02, 0.56, 0.38);
+        vec3 c1 = isDark > 0.5 ? vec3(0.02, 0.62, 1.00) : vec3(0.01, 0.45, 0.86);
+        vec3 c2 = isDark > 0.5 ? vec3(0.85, 0.24, 1.00) : vec3(0.62, 0.16, 0.90);
+        vec3 c3 = isDark > 0.5 ? vec3(1.00, 0.40, 0.20) : vec3(0.90, 0.26, 0.16);
+        vec3 c4 = isDark > 0.5 ? vec3(1.00, 0.82, 0.18) : vec3(0.86, 0.52, 0.04);
+        if (phase < 1.0) return mix(c0, c1, smoothstep(0.0, 1.0, phase));
+        if (phase < 2.0) return mix(c1, c2, smoothstep(0.0, 1.0, phase - 1.0));
+        if (phase < 3.0) return mix(c2, c3, smoothstep(0.0, 1.0, phase - 2.0));
+        if (phase < 4.0) return mix(c3, c4, smoothstep(0.0, 1.0, phase - 3.0));
+        return mix(c4, c0, smoothstep(0.0, 1.0, phase - 4.0));
+      }
+
+      void evalBorderBeamArcs(float perimU, float t, float calm, float isDark, out float energy, out vec3 hueCol) {
+        float speedScale = mix(1.0, 0.40, calm);
+        float te = t * speedScale;
+
+        // Dominant blazing hero arc with fast leading edge + long silky sparkle tail
+        float head1 = fract(te * 0.138 + 0.08);
+        float d1 = circSigned(perimU, head1);
+        float leadW1 = mix(0.044, 0.035, calm);
+        float tailW1 = mix(0.175, 0.112, calm);
+        float arc1 = (d1 >= 0.0
+          ? exp(-pow(max(0.00001, d1 / leadW1), 2.05))
+          : exp(-pow(max(0.00001, -d1 / tailW1), 1.35))) * 1.12;
+        arc1 *= (0.93 + 0.07 * sin(te * 1.15));
+
+        // Subordinate complementary secondary arc (~60% peak for cinematic asymmetry)
+        float head2 = fract(te * 0.094 + 0.56);
+        float d2 = circSigned(perimU, head2);
+        float leadW2 = mix(0.038, 0.030, calm);
+        float tailW2 = mix(0.128, 0.090, calm);
+        float arc2 = (d2 >= 0.0
+          ? exp(-pow(max(0.00001, d2 / leadW2), 2.05))
+          : exp(-pow(max(0.00001, -d2 / tailW2), 1.40))) * mix(0.66, 0.72, calm);
+        arc2 *= (0.91 + 0.09 * cos(te * 0.88 + 1.4));
+
+        float raw = max(arc1, arc2) + min(arc1, arc2) * 0.30;
+        float gated = smoothstep(0.018, 0.095, raw) * raw;
+        energy = clamp(gated * mix(1.0, 0.54, calm), 0.0, 1.32);
+
+        float h1 = fract(te * 0.048 - d1 * 0.92);
+        float h2 = fract(te * 0.048 + 0.46 - d2 * 0.82);
+        vec3 col1 = ditherBeamPalette(h1, isDark);
+        vec3 col2 = ditherBeamPalette(h2, isDark);
+        float w1 = arc1 * arc1 + 0.0001;
+        float w2 = arc2 * arc2 + 0.0001;
+        hueCol = (col1 * w1 + col2 * w2) / (w1 + w2);
+      }
+
+      void main() {
+        if (u_fade <= 0.001 && (u_exitProg <= 0.001 || u_exitProg >= 0.999)) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
+        if (u_cardHalf.x <= 2.0 || u_cardHalf.y <= 2.0) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
+        vec2 pxPos = v_uv * u_cssSize;
+        float t = u_time;
+        vec2 b = u_cardHalf;
+        float r = clamp(u_cardRadius, 4.0, min(b.x, b.y) - 1.0);
+        float calm = clamp(u_moodCalm, 0.0, 1.0);
+        float exitP = clamp(u_exitProg, 0.0, 1.0);
+        float invExit = 1.0 - exitP;
+        float exitEase = 1.0 - invExit * invExit * invExit;
+        float intensityGain = pow(clamp(u_intensity, 0.35, 1.6), 0.78);
+
+        // Tighter crystalline square grid (~2.15px lit square + ~0.6px glowing seam)
+        float pitch = 2.75;
+        vec2 gridOrigin = u_cardCenter - b;
+        vec2 relGrid = pxPos - gridOrigin;
+        vec2 cellIdx = floor(relGrid / pitch);
+        vec2 cellUv = fract(relGrid / pitch);
+        vec2 cellCenterPx = gridOrigin + (cellIdx + 0.5) * pitch;
+
+        float pxUnit = 1.0 / max(1.0, pitch * max(1.0, u_dpr));
+        float fillRatio = 0.78;
+        vec2 cellBox = smoothstep(0.0, pxUnit * 0.50, cellUv) *
+                       (1.0 - smoothstep(fillRatio - pxUnit * 0.50, fillRatio + pxUnit * 0.22, cellUv));
+        float dotMask = cellBox.x * cellBox.y;
+
+        float rangeNorm = clamp((u_rangePx - 140.0) / 220.0, 0.0, 1.0);
+        float maxDitherDepth = min(b.y * 0.29, mix(11.0, 14.5, rangeNorm) * mix(1.0, 0.56, calm));
+        float bloomDepthPx = min(
+          b.y * 0.52,
+          (u_isDark > 0.5 ? mix(24.0, 32.0, rangeNorm) : mix(13.0, 18.0, rangeNorm)) * mix(1.0, 0.60, calm)
+        );
+
+        vec2 pFrag = pxPos - u_cardCenter;
+        float sdfFrag = sdRoundedBox(pFrag, b, r);
+        float insideFrag = 1.0 - smoothstep(-0.35, 0.65, sdfFrag);
+        float depthInFrag = max(0.0, -sdfFrag);
+
+        // Two-stage creamy inner plasma bloom + blazing 1.5px inner rim spine + 2px peak optical lip
+        float bloomAlpha = 0.0;
+        vec3 bloomCol = vec3(0.0);
+        if (exitP < 0.38 && ((insideFrag > 0.001 && depthInFrag < bloomDepthPx) || (u_isDark > 0.5 && sdfFrag >= -0.5 && sdfFrag < 5.0))) {
+          float perimFrag = roundedBoxPerimT(pFrag, b, r);
+          float fragEnergy;
+          vec3 fragHue;
+          evalBorderBeamArcs(perimFrag, t, calm, u_isDark, fragEnergy, fragHue);
+
+          float bloomExitLin = clamp(1.0 - exitP * 2.8, 0.0, 1.0);
+          float bloomExitMask = bloomExitLin * bloomExitLin;
+          float deepNorm = clamp(1.0 - depthInFrag / max(6.0, bloomDepthPx), 0.0, 1.0);
+
+          if (u_isDark > 0.5) {
+            float rimLine = exp(-depthInFrag / 1.55) * smoothstep(0.24, 0.94, fragEnergy) * insideFrag;
+            float tightBed = exp(-depthInFrag / 4.8) * smoothstep(14.5, 0.0, depthInFrag) * insideFrag;
+            float deepWash = exp(-depthInFrag / max(5.0, bloomDepthPx * 0.46)) * (deepNorm * deepNorm) * insideFrag;
+            float outerLip = sdfFrag > 0.0
+              ? exp(-sdfFrag / 1.55) * pow(smoothstep(0.54, 1.05, fragEnergy), 1.55) * 0.18
+              : 0.0;
+
+            bloomAlpha = (tightBed * 0.46 + deepWash * 0.32 + rimLine * 0.28 + outerLip) *
+                         fragEnergy * mix(1.0, 0.50, calm) * bloomExitMask;
+
+            vec3 deepBloomHue = pow(max(fragHue, vec3(0.001)), vec3(1.26));
+            vec3 midBloomCol = mix(deepBloomHue, fragHue, exp(-depthInFrag / 9.0));
+            float rimWhite = clamp(
+              rimLine * 0.52 + tightBed * smoothstep(0.58, 1.04, fragEnergy) * 0.36 + outerLip * 0.45,
+              0.0,
+              0.86
+            );
+            bloomCol = mix(midBloomCol, vec3(1.0, 0.985, 1.0), rimWhite);
+          } else {
+            float rimLine = exp(-depthInFrag / 1.35) * smoothstep(0.28, 0.96, fragEnergy) * insideFrag;
+            float tightBed = exp(-depthInFrag / 3.8) * smoothstep(10.0, 0.0, depthInFrag) * insideFrag;
+            float deepWash = exp(-depthInFrag / max(4.0, bloomDepthPx * 0.42)) * (deepNorm * deepNorm) * insideFrag;
+
+            bloomAlpha = (tightBed * 0.16 + deepWash * 0.09 + rimLine * 0.24) *
+                         fragEnergy * mix(1.0, 0.55, calm) * bloomExitMask;
+            bloomCol = mix(fragHue, pow(max(fragHue, vec3(0.001)), vec3(0.88)), rimLine * 0.35);
+          }
+        }
+
+        // Packed stochastic crystalline pixel cloud (zero rigid Bayer plaid; 1-row sparkle crust along tails)
+        float ditherAlpha = 0.0;
+        vec3 ditherCol = vec3(0.0);
+        if (insideFrag > 0.001 && depthInFrag < maxDitherDepth + 3.5 && exitP < 0.44) {
+          vec2 pCell = cellCenterPx - u_cardCenter;
+          float sdfCell = sdRoundedBox(pCell, b, r);
+          float depthInCell = max(0.0, -sdfCell);
+          if (sdfCell <= 0.6 && depthInCell < maxDitherDepth) {
+            float perimCell = roundedBoxPerimT(pCell, b, r);
+            float cellEnergy;
+            vec3 cellHue;
+            evalBorderBeamArcs(perimCell, t, calm, u_isDark, cellEnergy, cellHue);
+
+            float localDepth = mix(3.2, maxDitherDepth, pow(clamp(cellEnergy, 0.0, 1.0), 0.75));
+            if (depthInCell < localDepth) {
+              float rLin = clamp(1.0 - depthInCell / max(2.5, localDepth), 0.0, 1.0);
+              float radialDither = pow(max(0.0001, rLin), mix(1.45, 1.25, calm));
+              float rimPackBoost = exp(-depthInCell / 3.8) * smoothstep(0.32, 0.94, cellEnergy) * 0.74;
+              float density = cellEnergy * radialDither * 1.28 + rimPackBoost;
+
+              if (density > 0.045) {
+                float hCell = hash21(cellIdx + vec2(17.13, 53.71));
+                float hTwinkle = hash21(cellIdx + vec2(91.7, 23.4));
+                float twinkle = 0.5 + 0.5 * sin(t * mix(4.0, 1.8, calm) + hTwinkle * 6.28318);
+                float thr = mix(hCell, bayer4(cellIdx), 0.15) + (twinkle - 0.5) * 0.14;
+                float exitBoost = exitP * 1.55;
+                float lit = smoothstep(thr + exitBoost - 0.055, thr + exitBoost + 0.048, density);
+                lit *= smoothstep(0.045, 0.09, density);
+
+                float rimCore = exp(-depthInCell / 5.2);
+                float cellSpark = mix(0.52, 1.18, pow(hTwinkle, 0.65)) * mix(0.86, 1.12, twinkle);
+                float cellLuma = lit * clamp(mix(0.40, 1.0, pow(clamp(density, 0.0, 1.0), 0.45)) * cellSpark, 0.0, 1.0);
+                float earlyExitFade = 1.0 - smoothstep(0.10, 0.42, exitP);
+                ditherAlpha = dotMask * cellLuma * insideFrag * earlyExitFade * (u_isDark > 0.5 ? 0.98 : 0.92);
+
+                if (u_isDark > 0.5) {
+                  float hotCore = pow(smoothstep(0.34, 0.94, cellEnergy), 1.05) * rimCore * mix(1.0, 0.52, calm);
+                  float whitePop = clamp(hotCore * 1.06 + smoothstep(0.76, 0.98, hTwinkle) * hotCore * 0.42, 0.0, 0.96);
+                  vec3 deepTint = pow(max(cellHue, vec3(0.001)), vec3(1.18));
+                  vec3 baseCellCol = mix(deepTint, cellHue, rimCore);
+                  ditherCol = mix(baseCellCol, vec3(1.0, 0.99, 1.0), whitePop);
+                } else {
+                  ditherCol = mix(cellHue, cellHue * 0.76, rimCore * 0.36);
+                }
+              }
+            }
+          }
+        }
+
+        // Bold glowing jewel-tile shatter dissolve (white-hot tile core + soft colored halo, additive bloom)
+        float emberAlpha = 0.0;
+        vec3 emberPremul = vec3(0.0);
+        if (exitP > 0.001 && exitP < 0.999 && sdfFrag > -16.0 && sdfFrag < 68.0) {
+          float botHeadroom = max(8.0, (u_cardCenter.y - b.y) - 6.0);
+          float downScale = clamp(botHeadroom / 44.0, 0.30, 1.0);
+          vec2 outNormApprox = normalize(vec2(
+            sign(pFrag.x) * max(0.12, abs(pFrag.x) - (b.x - r) + 3.0),
+            sign(pFrag.y) * max(0.12, abs(pFrag.y) - (b.y - r) + 3.0)
+          ) + vec2(0.0001));
+          vec2 meanDrift = vec2(
+            (outNormApprox.x * 21.0 + 5.5) * exitEase,
+            (outNormApprox.y * 21.0 * (outNormApprox.y < 0.0 ? downScale : 1.0) - 8.5 * downScale) * exitEase
+          );
+          vec2 approxSrcPx = pxPos - meanDrift;
+          vec2 pApprox = approxSrcPx - u_cardCenter;
+          float sdfApprox = sdRoundedBox(pApprox, b, r);
+
+          if (sdfApprox <= 22.0 && sdfApprox >= -28.0) {
+            float ePitch = 7.2;
+            vec2 baseCell = floor((approxSrcPx - gridOrigin) / ePitch);
+            float aa = 0.45 / max(1.0, u_dpr);
+            float birth = smoothstep(0.01, 0.09, exitP);
+
+            for (int oy = -2; oy <= 2; oy++) {
+              for (int ox = -2; ox <= 2; ox++) {
+                vec2 ec = baseCell + vec2(float(ox), float(oy));
+                float h3 = hash21(ec + vec2(91.7, 73.3));
+                if (h3 >= 0.64) continue;
+                float h1 = hash21(ec + vec2(11.3, 47.9));
+                float h2 = hash21(ec + vec2(63.1, 21.7));
+                float h4 = hash21(ec + vec2(27.9, 53.1));
+
+                vec2 srcPx = gridOrigin + (ec + vec2(h1, h2)) * ePitch;
+                vec2 pSrc = srcPx - u_cardCenter;
+                float sdfSrc = sdRoundedBox(pSrc, b, r);
+                if (sdfSrc <= 1.8 && sdfSrc >= -14.0) {
+                  float perimSrc = roundedBoxPerimT(pSrc, b, r);
+                  float pEnergy;
+                  vec3 pHue;
+                  evalBorderBeamArcs(perimSrc, t, calm, u_isDark, pEnergy, pHue);
+                  float spawnStrength = smoothstep(0.06, 0.44, pEnergy);
+
+                  if (spawnStrength > 0.04 && h3 < spawnStrength * 0.62) {
+                    vec2 nSrc = normalize(vec2(
+                      sign(pSrc.x) * max(0.12, abs(pSrc.x) - (b.x - r) + 3.0),
+                      sign(pSrc.y) * max(0.12, abs(pSrc.y) - (b.y - r) + 3.0)
+                    ) + vec2(0.0001));
+                    vec2 tSrc = vec2(-nSrc.y, nSrc.x);
+                    bool isHero = h4 > 0.66;
+                    float outDist = mix(6.0, isHero ? 38.0 : 28.0, pow(h1, 1.35));
+                    float tangDist = (h2 - 0.5) * 26.0 + sin(exitP * 4.2 + h4 * 6.28318) * 4.0;
+                    vec2 rawShift = (nSrc * outDist + tSrc * tangDist) * exitEase +
+                                    vec2(5.5 * exitEase, -(8.5 * exitEase + 4.5 * exitP * exitP));
+                    if (rawShift.y < 0.0) {
+                      rawShift.y *= downScale;
+                    }
+                    vec2 curPos = srcPx + rawShift;
+                    float edgeFade = smoothstep(0.0, 10.0, curPos.y) *
+                                     smoothstep(0.0, 10.0, u_cssSize.y - curPos.y) *
+                                     smoothstep(0.0, 10.0, curPos.x) *
+                                     smoothstep(0.0, 10.0, u_cssSize.x - curPos.x);
+
+                    float halfSz = isHero ? mix(1.45, 2.02, h2) : mix(0.98, 1.44, h1);
+                    vec2 dPx = abs(pxPos - curPos);
+                    if (dPx.x < halfSz * 3.8 && dPx.y < halfSz * 3.8 && edgeFade > 0.01) {
+                      float sq = (1.0 - smoothstep(halfSz - aa, halfSz + aa, dPx.x)) *
+                                 (1.0 - smoothstep(halfSz - aa, halfSz + aa, dPx.y));
+                      float halo = exp(-dot(dPx, dPx) / max(1.0, halfSz * halfSz * 4.2)) * (isHero ? 0.58 : 0.34);
+                      float shape = max(sq, halo);
+                      if (shape > 0.01) {
+                        float lifeEnd = isHero ? mix(0.84, 1.0, h3) : mix(0.60, 0.90, h3);
+                        float fadeLife = 1.0 - smoothstep(lifeEnd * 0.42, lifeEnd, exitP);
+                        float lum = isHero ? mix(0.92, 1.0, h1) : mix(0.52, 0.84, h2);
+                        float a = shape * birth * fadeLife * lum * edgeFade * mix(0.76, 1.0, spawnStrength);
+                        vec3 tileCol;
+                        if (u_isDark > 0.5) {
+                          vec3 coreCol = isHero ? mix(pHue, vec3(1.0, 0.98, 1.0), 0.78) : mix(pHue, vec3(1.0), 0.36);
+                          tileCol = mix(pHue, coreCol, sq);
+                        } else {
+                          vec3 coreCol = isHero ? mix(pHue, pHue * 0.68, 0.30) : pHue;
+                          tileCol = mix(pHue, coreCol, sq);
+                        }
+                        emberPremul += tileCol * a;
+                        emberAlpha = clamp(emberAlpha + a * (1.0 - emberAlpha * 0.55), 0.0, 1.0);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        float runFade = exitP > 0.001 ? 1.0 : u_fade;
+        float aBloom = clamp(bloomAlpha * runFade * intensityGain, 0.0, u_isDark > 0.5 ? 0.86 : 0.24);
+        float aDither = clamp(ditherAlpha * runFade * intensityGain, 0.0, u_isDark > 0.5 ? 0.99 : 0.94);
+        float aEmber = clamp(emberAlpha * intensityGain, 0.0, u_isDark > 0.5 ? 0.99 : 0.94);
+
+        vec3 premul = bloomCol * aBloom;
+        float outA = aBloom;
+        float ditherOcclude = u_isDark > 0.5 ? 0.42 : 0.82;
+        premul = clamp(premul * (1.0 - aDither * ditherOcclude) + ditherCol * aDither, vec3(0.0), vec3(1.0));
+        outA = clamp(aDither + outA * (1.0 - aDither * ditherOcclude), 0.0, 1.0);
+
+        vec3 emberNorm = emberAlpha > 0.001 ? clamp(emberPremul / emberAlpha, vec3(0.0), vec3(1.0)) : vec3(0.0);
+        float emberOcclude = u_isDark > 0.5 ? 0.48 : 0.85;
+        premul = clamp(premul * (1.0 - aEmber * emberOcclude) + emberNorm * aEmber, vec3(0.0), vec3(1.0));
+        outA = clamp(aEmber + outA * (1.0 - aEmber * emberOcclude), 0.0, u_isDark > 0.5 ? 0.99 : 0.95);
+        gl_FragColor = vec4(premul, outA);
+      }
+    `;
+
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+
+    const replaceIdleDitherCanvasFor2dFallback = (oldCanvas) => {
+      try {
+        gl.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+      } catch {}
+      const fresh = document.createElement('canvas');
+      fresh.id = oldCanvas.id;
+      fresh.setAttribute('aria-hidden', 'true');
+      fresh.dataset.renderer = 'fallback';
+      if (oldCanvas.parentElement) oldCanvas.parentElement.replaceChild(fresh, oldCanvas);
+      idleDitherCanvas = fresh;
+      return fresh.getContext?.('2d') || null;
+    };
+
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      resetIdleDitherGlHandles();
+      idleDither2dCtx = replaceIdleDitherCanvasFor2dFallback(canvas);
+      return;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      resetIdleDitherGlHandles();
+      idleDither2dCtx = replaceIdleDitherCanvasFor2dFallback(canvas);
+      return;
+    }
+
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+    const posLoc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+    idleDitherGl = gl;
+    idleDitherProgram = prog;
+    idleDither2dCtx = null;
+    idleDitherUniforms = {
+      res: gl.getUniformLocation(prog, 'u_res'),
+      cssSize: gl.getUniformLocation(prog, 'u_cssSize'),
+      dpr: gl.getUniformLocation(prog, 'u_dpr'),
+      time: gl.getUniformLocation(prog, 'u_time'),
+      intensity: gl.getUniformLocation(prog, 'u_intensity'),
+      rangePx: gl.getUniformLocation(prog, 'u_rangePx'),
+      isDark: gl.getUniformLocation(prog, 'u_isDark'),
+      fade: gl.getUniformLocation(prog, 'u_fade'),
+      exitProg: gl.getUniformLocation(prog, 'u_exitProg'),
+      moodCalm: gl.getUniformLocation(prog, 'u_moodCalm'),
+      cardCenter: gl.getUniformLocation(prog, 'u_cardCenter'),
+      cardHalf: gl.getUniformLocation(prog, 'u_cardHalf'),
+      cardRadius: gl.getUniformLocation(prog, 'u_cardRadius'),
+    };
+    canvas.dataset.renderer = 'webgl';
+  }
+
+  function ensureIdleDitherCanvas() {
+    const body = document.body;
+    if (!body) return null;
+    let canvas = idleDitherCanvas || document.getElementById(IDLE_DITHER_CANVAS_ID);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.id = IDLE_DITHER_CANVAS_ID;
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.addEventListener?.('webglcontextlost', (e) => {
+        try {
+          e?.preventDefault?.();
+        } catch {}
+        resetIdleDitherGlHandles();
+        stopIdleDitherLoop();
+      });
+      canvas.addEventListener?.('webglcontextrestored', () => {
+        if (idleDitherCanvas === canvas && idleDitherDesired) {
+          initIdleDitherWebGL(canvas);
+          ensureIdleDitherLoop();
+        }
+      });
+    }
+    if (!canvas.parentElement) {
+      body.appendChild(canvas);
+    }
+    idleDitherCanvas = canvas;
+    if (!idleDitherGl && !idleDither2dCtx) {
+      initIdleDitherWebGL(canvas);
+    }
+    return canvas;
+  }
+
+  function resizeIdleDitherCanvas() {
+    if (!idleDitherCanvas) return;
+    const dpr = Math.min(2.0, window.devicePixelRatio || 1);
+    const w = Math.max(160, Math.min(2048, Math.round(idleDitherGeom.width * dpr)));
+    const h = Math.max(120, Math.min(1200, Math.round(idleDitherGeom.height * dpr)));
+    if (idleDitherCanvas.width !== w || idleDitherCanvas.height !== h) {
+      idleDitherCanvas.width = w;
+      idleDitherCanvas.height = h;
+      if (idleDitherGl) {
+        idleDitherGl.viewport(0, 0, w, h);
+      }
+    }
+  }
+
+  function renderIdleDitherFrame(timeSec) {
+    if (!idleDitherCanvas) return;
+    const isLight = isLightTheme();
+    const dpr = Math.min(2.0, window.devicePixelRatio || 1);
+    const testOverride =
+      typeof window !== 'undefined' && (window.__KUROMI_TEST_IDLE_DITHER_STATE__ || window.__KUROMI_TEST_FROSTED_V2_STATE__)
+        ? (window.__KUROMI_TEST_IDLE_DITHER_STATE__ || window.__KUROMI_TEST_FROSTED_V2_STATE__)
+        : null;
+    const effectiveTime =
+      testOverride && Number.isFinite(testOverride.timeSec)
+        ? Number(testOverride.timeSec)
+        : idleDitherExitProg > 0.001
+          ? idleDitherFrozenTime
+          : timeSec;
+    const effectiveExit =
+      testOverride && Number.isFinite(testOverride.exitProg)
+        ? Math.max(0, Math.min(1, Number(testOverride.exitProg)))
+        : idleDitherExitProg;
+    const effectiveCalm =
+      testOverride && Number.isFinite(testOverride.moodCalm)
+        ? Math.max(0, Math.min(1, Number(testOverride.moodCalm)))
+        : idleDitherCalm;
+    const isExitingVisible = effectiveExit > 0.001 && effectiveExit < 0.999;
+
+    if (idleDitherCanvas.dataset) {
+      if (isExitingVisible) {
+        if (idleDitherCanvas.dataset.exiting !== '1') {
+          idleDitherCanvas.dataset.exiting = '1';
+        }
+        if (idleDitherCanvas.dataset.cleared) {
+          delete idleDitherCanvas.dataset.cleared;
+        }
+      } else {
+        if (idleDitherCanvas.dataset.exiting) {
+          delete idleDitherCanvas.dataset.exiting;
+        }
+        if (!idleDitherDesired && idleDitherFade <= 0.004) {
+          if (idleDitherCanvas.dataset.cleared !== '1') {
+            idleDitherCanvas.dataset.cleared = '1';
+          }
+        } else if (idleDitherCanvas.dataset.cleared) {
+          delete idleDitherCanvas.dataset.cleared;
+        }
+      }
+    }
+
+    if (idleDitherGl && idleDitherProgram && idleDitherUniforms) {
+      const gl = idleDitherGl;
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (idleDitherFade <= 0.004 && !isExitingVisible) return;
+      gl.useProgram(idleDitherProgram);
+      gl.uniform2f(idleDitherUniforms.res, idleDitherCanvas.width, idleDitherCanvas.height);
+      gl.uniform2f(idleDitherUniforms.cssSize, idleDitherGeom.width, idleDitherGeom.height);
+      gl.uniform1f(idleDitherUniforms.dpr, dpr);
+      gl.uniform1f(idleDitherUniforms.time, effectiveTime);
+      gl.uniform1f(idleDitherUniforms.intensity, RUNNING_EFFECT_INTENSITY);
+      gl.uniform1f(idleDitherUniforms.rangePx, RUNNING_EFFECT_RANGE);
+      gl.uniform1f(idleDitherUniforms.isDark, isLight ? 0.0 : 1.0);
+      gl.uniform1f(idleDitherUniforms.fade, idleDitherFade);
+      gl.uniform1f(idleDitherUniforms.exitProg, effectiveExit);
+      gl.uniform1f(idleDitherUniforms.moodCalm, effectiveCalm);
+      gl.uniform2f(idleDitherUniforms.cardCenter, idleDitherGeom.cardCx, idleDitherGeom.cardCy);
+      gl.uniform2f(idleDitherUniforms.cardHalf, idleDitherGeom.cardHx, idleDitherGeom.cardHy);
+      gl.uniform1f(idleDitherUniforms.cardRadius, idleDitherGeom.cardRadius);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    } else if (idleDither2dCtx) {
+      const ctx = idleDither2dCtx;
+      const w = idleDitherCanvas.width;
+      const h = idleDitherCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (idleDitherFade <= 0.004 && !isExitingVisible) return;
+      const sx = w / Math.max(1, idleDitherGeom.width);
+      const sy = h / Math.max(1, idleDitherGeom.height);
+      if (idleDitherGeom.cardHx > 1 && idleDitherGeom.cardHy > 1 && typeof ctx.roundRect === 'function') {
+        ctx.save();
+        const rx = (idleDitherGeom.cardCx - idleDitherGeom.cardHx) * sx;
+        const ry = (idleDitherGeom.height - (idleDitherGeom.cardCy + idleDitherGeom.cardHy)) * sy;
+        const rw = idleDitherGeom.cardHx * 2 * sx;
+        const rh = idleDitherGeom.cardHy * 2 * sy;
+        const rr = idleDitherGeom.cardRadius * Math.min(sx, sy);
+        const fadeOut = isExitingVisible ? Math.max(0, 1 - effectiveExit) : idleDitherFade;
+        const a = Math.min(0.92, (isLight ? 0.68 : 0.88) * RUNNING_EFFECT_INTENSITY * fadeOut * (1 - effectiveCalm * 0.42));
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, rr);
+        ctx.clip();
+        const pitchX = 2.75 * sx;
+        const pitchY = 2.75 * sy;
+        const dotW = 2.15 * sx;
+        const dotH = 2.15 * sy;
+        const bands = [
+          { x: rx + rw * ((effectiveTime * 0.138) % 1), y: ry, col: isLight ? [3, 115, 220] : [6, 158, 255] },
+          { x: rx + rw * (1 - ((effectiveTime * 0.094 + 0.48) % 1)), y: ry + rh, col: isLight ? [158, 40, 230] : [216, 62, 255] },
+        ];
+        const insetPx = 14 * Math.min(sx, sy);
+        for (let gy = ry; gy < ry + rh; gy += pitchY) {
+          for (let gx = rx; gx < rx + rw; gx += pitchX) {
+            const distEdge = Math.min(gx - rx, rx + rw - gx, gy - ry, ry + rh - gy);
+            if (distEdge > insetPx) continue;
+            const dNorm = Math.pow(1 - distEdge / insetPx, 1.45);
+            const cxCell = Math.floor((gx - rx) / pitchX);
+            const cyCell = Math.floor((gy - ry) / pitchY);
+            const hCell = Math.abs(Math.sin(cxCell * 127.31 + cyCell * 311.73) * 43758.5453) % 1;
+            const near0 = Math.exp(-Math.hypot((gx - bands[0].x) / (rw * 0.20), (gy - bands[0].y) / (rh * 0.65))) * 1.12;
+            const near1 = Math.exp(-Math.hypot((gx - bands[1].x) / (rw * 0.16), (gy - bands[1].y) / (rh * 0.65))) * 0.68;
+            const en = Math.max(near0, near1) * dNorm * 1.25;
+            if (en > 0.045 && en > hCell) {
+              const c = near0 >= near1 ? bands[0].col : bands[1].col;
+              ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${Math.min(0.96, a * en * 1.45)})`;
+              ctx.fillRect(gx, gy, dotW, dotH);
+            }
+          }
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  function isIdleDitherExiting() {
+    return (
+      IDLE_DITHER_BEAM_ENABLED &&
+      ((!idleDitherDesired && idleDitherWasActive) ||
+        (idleDitherExitProg > 0.001 && idleDitherExitProg < 1.0))
+    );
+  }
+
+  function stopIdleDitherLoop() {
+    if (idleDitherRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(idleDitherRaf);
+    }
+    idleDitherRaf = 0;
+  }
+
+  function tickIdleDither(now) {
+    idleDitherRaf = 0;
+    const tier = resolveSleepTier();
+    if (tier === 'sleep') return;
+    const ts = typeof now === 'number' ? now : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const minFrameMs = tier === 'throttle' ? 83 : (isIdleDitherExiting() ? 20 : 33);
+    if (idleDitherLastDrawTs && ts - idleDitherLastDrawTs < minFrameMs) {
+      if ((idleDitherDesired || idleDitherFade > 0.005 || isIdleDitherExiting()) && typeof requestAnimationFrame === 'function') {
+        idleDitherRaf = requestAnimationFrame(tickIdleDither);
+      }
+      return;
+    }
+    idleDitherLastDrawTs = ts;
+    if (!idleDitherStartTs) idleDitherStartTs = ts;
+    const dt = idleDitherLastTs ? Math.min(0.12, Math.max(0.001, (ts - idleDitherLastTs) / 1000)) : 0.016;
+    idleDitherLastTs = ts;
+
+    const target = idleDitherDesired ? 1.0 : 0.0;
+    idleDitherFade += (target - idleDitherFade) * Math.min(1, dt * 6.5);
+    if (Math.abs(target - idleDitherFade) < 0.004) {
+      idleDitherFade = target;
+    }
+
+    const elapsedSec = ((ts - idleDitherStartTs) * 0.001) % 3600;
+    if (idleDitherDesired) {
+      idleDitherWasActive = true;
+      idleDitherExitProg = 0;
+      idleDitherExitStartTs = 0;
+      idleDitherFrozenTime = elapsedSec;
+    } else if (idleDitherWasActive) {
+      if (idleDitherExitProg <= 0.0001 || !idleDitherExitStartTs) {
+        idleDitherFrozenTime = elapsedSec;
+        idleDitherExitStartTs = ts;
+        idleDitherExitProg = 0.002;
+      } else {
+        const wallElapsed = ts - idleDitherExitStartTs;
+        idleDitherExitProg =
+          wallElapsed >= 1350
+            ? 1.0
+            : Math.min(1.0, idleDitherExitProg + Math.max(0.012, dt / 0.78));
+      }
+      if (idleDitherExitProg >= 1.0) {
+        idleDitherExitProg = 0;
+        idleDitherExitStartTs = 0;
+        idleDitherWasActive = false;
+        idleDitherFade = 0;
+      }
+    }
+
+    if (ts > idleDitherCalmHoldUntil) {
+      idleDitherCalmTarget = Math.max(0, idleDitherCalmTarget - dt * 0.34);
+    }
+    const calmRate = idleDitherCalmTarget > idleDitherCalm ? 4.2 : 1.8;
+    idleDitherCalm += (idleDitherCalmTarget - idleDitherCalm) * Math.min(1, dt * calmRate);
+    if (Math.abs(idleDitherCalmTarget - idleDitherCalm) < 0.003) {
+      idleDitherCalm = idleDitherCalmTarget;
+    }
+
+    renderIdleDitherFrame(elapsedSec);
+
+    if (idleDitherDesired || idleDitherFade > 0.005 || isIdleDitherExiting()) {
+      if (typeof requestAnimationFrame === 'function') {
+        idleDitherRaf = requestAnimationFrame(tickIdleDither);
+      }
+    }
+  }
+
+  function ensureIdleDitherLoop() {
+    if (!IDLE_DITHER_BEAM_ENABLED) {
+      stopIdleDitherLoop();
+      return;
+    }
+    if (resolveSleepTier() === 'sleep') {
+      stopIdleDitherLoop();
+      return;
+    }
+    if (!idleDitherDesired && idleDitherFade <= 0.005 && !isIdleDitherExiting()) {
+      idleDitherFade = 0;
+      renderIdleDitherFrame(0);
+      stopIdleDitherLoop();
+      return;
+    }
+    if (idleDitherRaf) return;
+    if (typeof requestAnimationFrame === 'function') {
+      const nowTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (!idleDitherStartTs) idleDitherStartTs = nowTs;
+      idleDitherLastTs = nowTs;
+      idleDitherRaf = requestAnimationFrame(tickIdleDither);
+    } else {
+      idleDitherFade = idleDitherDesired ? 1.0 : 0.0;
+      renderIdleDitherFrame(0);
+    }
+  }
+
+  function applyIdleDitherGeometry(body, chatStage, composerCard) {
+    if (!body || !composerCard) return false;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1200;
+    const cardRect = composerCard.getBoundingClientRect?.();
+    if (!cardRect || cardRect.width <= 4 || cardRect.height <= 4) return false;
+    const cardCss = getComputedStyle(composerCard);
+    const padX = 72;
+    const padTop = 72;
+    const padBot = 64;
+    const leftPx = Math.max(0, Math.round(cardRect.left - padX));
+    const rightPx = Math.min(vw, Math.round(cardRect.right + padX));
+    const topPx = Math.max(0, Math.round(cardRect.top - padTop));
+    const bottomEdgePx = Math.min(vh, Math.round(cardRect.bottom + padBot));
+    const widthPx = Math.max(160, rightPx - leftPx);
+    const heightPx = Math.max(120, bottomEdgePx - topPx);
+    const bottomPx = Math.max(0, Math.round(vh - bottomEdgePx));
+    const cardHx = cardRect.width * 0.5;
+    const cardHy = cardRect.height * 0.5;
+    const cardCx = (cardRect.left + cardHx) - leftPx;
+    const cardCy = bottomEdgePx - (cardRect.top + cardHy);
+    const cardRadius = Math.max(8, Math.min(28, parseFloat(cardCss?.borderTopLeftRadius || cardCss?.borderRadius || '18') || 18));
+    idleDitherGeom = { left: leftPx, width: widthPx, bottom: bottomPx, height: heightPx, cardCx, cardCy, cardHx, cardHy, cardRadius };
+
+    const geomKey = `${leftPx}|${widthPx}|${bottomPx}|${heightPx}|${Math.round(cardCx)}|${Math.round(cardCy)}|${Math.round(cardHx)}|${Math.round(cardHy)}`;
+    if (geomKey !== lastIdleDitherGeom) {
+      lastIdleDitherGeom = geomKey;
+      body.style?.setProperty?.('--kuromi-dither-left', `${leftPx}px`);
+      body.style?.setProperty?.('--kuromi-dither-width', `${widthPx}px`);
+      body.style?.setProperty?.('--kuromi-dither-bottom', `${bottomPx}px`);
+      body.style?.setProperty?.('--kuromi-dither-height', `${heightPx}px`);
+      try {
+        themeObserver?.takeRecords?.();
+      } catch {}
+    }
+    return true;
+  }
+
+  function syncIdleDitherGeometryOnly() {
+    try {
+      const body = document.body;
+      if (!body || (!idleDitherDesired && !isIdleDitherExiting()) || !cachedComposerCard || cachedComposerCard.isConnected === false) return false;
+      applyIdleDitherGeometry(body, cachedChatStage, cachedComposerCard);
+      resizeIdleDitherCanvas();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function renderAllOuterCanvasEffects(dt, timeSec) {
     if (RUNNING_EFFECT === 'webgl-flame') {
       renderOuterFlameFrame(timeSec);
@@ -2321,6 +3105,47 @@
     } catch {}
   }
 
+  function onIdleDitherMoodMouseMove(e) {
+    if (!idleDitherDesired || !IDLE_DITHER_BEAM_ENABLED) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const x = typeof e?.clientX === 'number' ? e.clientX : 0;
+    const y = typeof e?.clientY === 'number' ? e.clientY : 0;
+    if (!moodLastTs) {
+      moodLastX = x;
+      moodLastY = y;
+      moodLastDx = 0;
+      moodLastTs = now;
+      return;
+    }
+    const dtMs = now - moodLastTs;
+    if (dtMs < 18) return;
+    if (dtMs > 420) {
+      moodReversalScore *= 0.35;
+      moodLastDx = 0;
+    }
+    const dx = x - moodLastX;
+    const dy = y - moodLastY;
+    const dist = Math.hypot(dx, dy);
+    const speed = dist / Math.max(1, dtMs);
+    if (Math.abs(dx) >= 16 && speed > 0.52) {
+      if (moodLastDx !== 0 && Math.sign(dx) !== Math.sign(moodLastDx)) {
+        moodReversalScore = Math.min(9.5, moodReversalScore + 1.15);
+      } else {
+        moodReversalScore = Math.max(0, moodReversalScore - 0.18);
+      }
+      moodLastDx = dx;
+    } else {
+      moodReversalScore = Math.max(0, moodReversalScore - dtMs * 0.0022);
+    }
+    if (moodReversalScore >= 4.0) {
+      idleDitherCalmTarget = Math.min(0.68, Math.max(idleDitherCalmTarget, 0.24 + (moodReversalScore - 4.0) * 0.14));
+      idleDitherCalmHoldUntil = now + 2400;
+    }
+    moodLastX = x;
+    moodLastY = y;
+    moodLastTs = now;
+  }
+
   function syncWindowActivityState() {
     const tier = resolveSleepTier();
     const body = document.body;
@@ -2328,11 +3153,13 @@
       syncInactivePauseStyle(true);
       body?.setAttribute?.('data-kuromi-window-inactive', '1');
       stopOuterFlameLoop();
+      stopIdleDitherLoop();
       stopComposerSnowLoop();
       if (outerFlameCanvas) outerFlameCanvas.style.visibility = 'hidden';
       if (outerParticleCanvas) outerParticleCanvas.style.visibility = 'hidden';
       if (outerVoiceCanvas) outerVoiceCanvas.style.visibility = 'hidden';
       if (outerFrostedCanvas) outerFrostedCanvas.style.visibility = 'hidden';
+      if (idleDitherCanvas) idleDitherCanvas.style.visibility = 'hidden';
       if (composerSnowCanvas) composerSnowCanvas.style.visibility = 'hidden';
     } else {
       syncInactivePauseStyle(false);
@@ -2341,6 +3168,7 @@
       if (outerParticleCanvas) outerParticleCanvas.style.visibility = '';
       if (outerVoiceCanvas) outerVoiceCanvas.style.visibility = '';
       if (outerFrostedCanvas) outerFrostedCanvas.style.visibility = '';
+      if (idleDitherCanvas) idleDitherCanvas.style.visibility = '';
       if (composerSnowCanvas) composerSnowCanvas.style.visibility = '';
       if (pendingDomSyncOnWake) {
         pendingDomSyncOnWake = false;
@@ -2348,6 +3176,9 @@
       }
       if (outerFlameDesired || outerFlameFade > 0.005) {
         ensureOuterFlameLoop();
+      }
+      if (idleDitherDesired || idleDitherFade > 0.005 || isIdleDitherExiting()) {
+        ensureIdleDitherLoop();
       }
       if (composerSnowDesired) {
         ensureComposerSnowLoop();
@@ -3207,12 +4038,13 @@
         : null;
       cachedChatStage = chatStage || null;
       cachedComposerCard = composerCard || null;
-      const outerFlameActive = Boolean(
+      const inChatCanvasContext = Boolean(
         composerCard &&
-          isCurrentChatRunning &&
           !settingsRoot &&
-          RUNNING_EFFECT !== 'off' &&
           body.getAttribute('data-agy-kuromi-suite-active') !== 'true'
+      );
+      const outerFlameActive = Boolean(
+        inChatCanvasContext && isCurrentChatRunning && RUNNING_EFFECT !== 'off'
       );
       if (outerFlameActive) {
         applyOuterFlameGeometry(body, chatStage, composerCard);
@@ -3243,6 +4075,42 @@
         if (outerFlameCanvas || outerParticleCanvas || outerVoiceCanvas || outerFrostedCanvas) {
           ensureOuterFlameLoop();
         }
+      }
+      // Standalone Idle Dither Border Beam: active while idle -> shatters into embers when chat starts
+      const idleDitherActive = Boolean(
+        IDLE_DITHER_BEAM_ENABLED && inChatCanvasContext && !isCurrentChatRunning
+      );
+      if (!IDLE_DITHER_BEAM_ENABLED || !inChatCanvasContext) {
+        idleDitherWasActive = false;
+        idleDitherExitProg = 0;
+        idleDitherExitStartTs = 0;
+        idleDitherFade = 0;
+        if (idleDitherCanvas?.dataset) {
+          delete idleDitherCanvas.dataset.exiting;
+          idleDitherCanvas.dataset.cleared = '1';
+        }
+      }
+      idleDitherDesired = idleDitherActive;
+      const shouldStartIdleDitherShatter = Boolean(
+        IDLE_DITHER_BEAM_ENABLED && !idleDitherActive && inChatCanvasContext && isCurrentChatRunning && isIdleDitherExiting()
+      );
+      if (shouldStartIdleDitherShatter && idleDitherCanvas?.dataset) {
+        delete idleDitherCanvas.dataset.cleared;
+        idleDitherCanvas.dataset.exiting = '1';
+      }
+      if (idleDitherActive || shouldStartIdleDitherShatter) {
+        applyIdleDitherGeometry(body, chatStage, composerCard);
+      }
+      syncBoolAttr(body, 'data-kuromi-idle-dither', idleDitherActive);
+      if (idleDitherActive) {
+        ensureIdleDitherCanvas();
+        resizeIdleDitherCanvas();
+        if (idleDitherCanvas?.dataset?.cleared) {
+          delete idleDitherCanvas.dataset.cleared;
+        }
+        ensureIdleDitherLoop();
+      } else if (idleDitherCanvas) {
+        ensureIdleDitherLoop();
       }
       const composerSnowActive = Boolean(
         COMPOSER_SNOW_ENABLED &&
@@ -3610,6 +4478,9 @@
       if (composerSnowDesired) {
         syncComposerSnowGeometryOnly();
       }
+      if (idleDitherDesired || isIdleDitherExiting()) {
+        syncIdleDitherGeometryOnly();
+      }
       if (outerFlameDesired) {
         if (!syncOuterFlameGeometryOnly()) {
           scheduleKuromiDomEnhance();
@@ -3628,6 +4499,53 @@
       resizeSyncIsRaf = false;
       resizeSyncRaf = setTimeout(flush, 16);
     }
+  }
+
+  function buildIdleDitherStyles() {
+    return `
+      #agy-kuromi-idle-dither-canvas {
+        position: fixed !important;
+        left: var(--kuromi-dither-left, 0px) !important;
+        width: var(--kuromi-dither-width, 0px) !important;
+        bottom: var(--kuromi-dither-bottom, 0px) !important;
+        height: var(--kuromi-dither-height, 0px) !important;
+        border-radius: 0 !important;
+        pointer-events: none !important;
+        z-index: 16 !important;
+        opacity: 0 !important;
+        display: block !important;
+        transition: opacity 320ms ease !important;
+      }
+      body[data-kuromi-idle-dither="1"] #agy-kuromi-idle-dither-canvas {
+        opacity: 1 !important;
+      }
+      body #agy-kuromi-idle-dither-canvas[data-exiting="1"] {
+        opacity: 1 !important;
+        transition: none !important;
+      }
+      body #agy-kuromi-idle-dither-canvas[data-cleared="1"] {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        transition: none !important;
+      }
+      body.theme-dark #agy-kuromi-idle-dither-canvas,
+      body.dark #agy-kuromi-idle-dither-canvas {
+        mix-blend-mode: screen !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark) #agy-kuromi-idle-dither-canvas {
+        mix-blend-mode: normal !important;
+      }
+      body.theme-dark[data-kuromi-idle-dither="1"] [data-kuromi-composer="1"],
+      body.dark[data-kuromi-idle-dither="1"] [data-kuromi-composer="1"],
+      body.theme-dark[data-kuromi-idle-dither="1"] [data-main-content-body] [data-kuromi-composer="1"],
+      body.dark[data-kuromi-idle-dither="1"] [data-main-content-body] [data-kuromi-composer="1"] {
+        border-color: rgba(255, 255, 255, 0.055) !important;
+      }
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-idle-dither="1"] [data-kuromi-composer="1"],
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-idle-dither="1"] [data-main-content-body] [data-kuromi-composer="1"] {
+        border-color: rgba(15, 23, 42, 0.065) !important;
+      }
+    `;
   }
 
   function buildComposerSnowStyles() {
@@ -5729,19 +6647,6 @@
           0 12px 32px -8px rgba(2, 6, 18, 0.78),
           0 2px 18px -4px rgba(37, 99, 235, 0.24) !important;
       }
-      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
-      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
-      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
-      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
-        border-color: rgba(165, 195, 255, 0.24) !important;
-        backdrop-filter: blur(20px) saturate(1.30) !important;
-        -webkit-backdrop-filter: blur(20px) saturate(1.30) !important;
-        box-shadow:
-          inset 0 1px 0 rgba(214, 224, 255, 0.18),
-          inset 0 -1px 0 rgba(125, 211, 252, 0.24),
-          0 12px 32px -8px rgba(3, 6, 20, 0.80),
-          0 2px 20px -4px rgba(99, 102, 241, 0.26) !important;
-      }
       body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
       body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
         border-color: rgba(59, 130, 246, 0.22) !important;
@@ -5751,15 +6656,6 @@
           inset 0 1px 0 rgba(255, 255, 255, 0.90),
           0 10px 26px -10px rgba(37, 99, 235, 0.16) !important;
       }
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
-        border-color: rgba(99, 102, 241, 0.24) !important;
-        backdrop-filter: blur(16px) saturate(1.22) !important;
-        -webkit-backdrop-filter: blur(16px) saturate(1.22) !important;
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.92),
-          0 10px 28px -10px rgba(99, 102, 241, 0.18) !important;
-      }
       body[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
       body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
       body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
@@ -5767,19 +6663,12 @@
       body[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
       body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
       body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
-      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
-      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
-      body[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
         opacity: 0 !important;
         background-image: none !important;
         animation: none !important;
       }
+      ${buildIdleDitherStyles()}
       ${buildComposerSnowStyles()}
     `;
   }
@@ -6964,19 +7853,6 @@
           0 12px 32px -8px rgba(2, 6, 18, 0.78),
           0 2px 18px -4px rgba(37, 99, 235, 0.24) !important;
       }
-      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
-      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
-      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
-      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
-        border-color: rgba(165, 195, 255, 0.24) !important;
-        backdrop-filter: blur(20px) saturate(1.30) !important;
-        -webkit-backdrop-filter: blur(20px) saturate(1.30) !important;
-        box-shadow:
-          inset 0 1px 0 rgba(214, 224, 255, 0.18),
-          inset 0 -1px 0 rgba(125, 211, 252, 0.24),
-          0 12px 32px -8px rgba(3, 6, 20, 0.80),
-          0 2px 20px -4px rgba(99, 102, 241, 0.26) !important;
-      }
       body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
       body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
         border-color: rgba(59, 130, 246, 0.22) !important;
@@ -6986,15 +7862,6 @@
           inset 0 1px 0 rgba(255, 255, 255, 0.90),
           0 10px 26px -10px rgba(37, 99, 235, 0.16) !important;
       }
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"],
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-main-content-body] [data-kuromi-composer="1"][data-kuromi-composer-running="1"] {
-        border-color: rgba(99, 102, 241, 0.24) !important;
-        backdrop-filter: blur(16px) saturate(1.22) !important;
-        -webkit-backdrop-filter: blur(16px) saturate(1.22) !important;
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.92),
-          0 10px 28px -10px rgba(99, 102, 241, 0.18) !important;
-      }
       body[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
       body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
       body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
@@ -7002,19 +7869,12 @@
       body[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
       body.theme-dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
       body.dark[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
-      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
-      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::before,
-      body[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body.theme-dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body.dark[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after,
-      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays-v2"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
+      body.theme-light:not(.dark):not(.theme-dark)[data-kuromi-outer-effect="frosted-rays"] [data-kuromi-composer="1"][data-kuromi-composer-running="1"]::after {
         opacity: 0 !important;
         background-image: none !important;
         animation: none !important;
       }
+      ${buildIdleDitherStyles()}
       ${buildComposerSnowStyles()}
     `;
   }
@@ -7097,6 +7957,9 @@
     window.addEventListener?.('blur', onWindowBlur);
     window.addEventListener?.('focus', onWindowFocus);
     window.addEventListener?.('kurogravity:performance-mode-change', onPerformanceModeChange);
+    if (IDLE_DITHER_BEAM_ENABLED) {
+      window.addEventListener?.('mousemove', onIdleDitherMoodMouseMove, { passive: true });
+    }
     document.addEventListener?.('visibilitychange', onOuterFlameVisibilityChange);
   }
 
@@ -7106,6 +7969,7 @@
     window.removeEventListener?.('blur', onWindowBlur);
     window.removeEventListener?.('focus', onWindowFocus);
     window.removeEventListener?.('kurogravity:performance-mode-change', onPerformanceModeChange);
+    window.removeEventListener?.('mousemove', onIdleDitherMoodMouseMove);
     document.removeEventListener?.('visibilitychange', onOuterFlameVisibilityChange);
     if (blurSleepTimer) {
       clearTimeout(blurSleepTimer);
@@ -7113,6 +7977,7 @@
     }
     pendingDomSyncOnWake = false;
     stopOuterFlameLoop();
+    stopIdleDitherLoop();
     stopComposerSnowLoop();
     clearClaudeGlidePill(true);
     try {
@@ -7144,6 +8009,24 @@
     outerFlameStartTs = 0;
     outerFlameLastTs = 0;
     outerFlameLastDrawTs = 0;
+    lastIdleDitherGeom = '';
+    idleDitherDesired = false;
+    idleDitherFade = 0;
+    idleDitherStartTs = 0;
+    idleDitherLastTs = 0;
+    idleDitherLastDrawTs = 0;
+    idleDitherExitProg = 0;
+    idleDitherExitStartTs = 0;
+    idleDitherWasActive = false;
+    idleDitherFrozenTime = 0;
+    idleDitherCalm = 0;
+    idleDitherCalmTarget = 0;
+    idleDitherCalmHoldUntil = 0;
+    moodLastX = 0;
+    moodLastY = 0;
+    moodLastDx = 0;
+    moodLastTs = 0;
+    moodReversalScore = 0;
     lastComposerSnowGeom = '';
     composerSnowDesired = false;
     composerSnowLastTs = 0;
@@ -7156,6 +8039,7 @@
     outerEmbersTheme = null;
     outerVoice2dCtx = null;
     outerFrosted2dCtx = null;
+    idleDither2dCtx = null;
     try {
       outerFlameGl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
     } catch {}
@@ -7165,9 +8049,13 @@
     try {
       outerFrostedGl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
     } catch {}
+    try {
+      idleDitherGl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+    } catch {}
     resetOuterFlameGlHandles();
     resetOuterVoiceGlHandles();
     resetOuterFrostedGlHandles();
+    resetIdleDitherGlHandles();
     try {
       outerFlameCanvas?.remove?.();
     } catch {}
@@ -7188,6 +8076,11 @@
     } catch {}
     outerFrostedCanvas = null;
     document.getElementById(OUTER_FROSTED_CANVAS_ID)?.remove?.();
+    try {
+      idleDitherCanvas?.remove?.();
+    } catch {}
+    idleDitherCanvas = null;
+    document.getElementById(IDLE_DITHER_CANVAS_ID)?.remove?.();
     try {
       composerSnowCanvas?.remove?.();
     } catch {}
@@ -7240,11 +8133,16 @@
     }
     document.body?.removeAttribute('data-kuromi-outer-flame');
     document.body?.removeAttribute('data-kuromi-outer-effect');
+    document.body?.removeAttribute('data-kuromi-idle-dither');
     document.body?.removeAttribute('data-kuromi-composer-snow');
     document.body?.style?.removeProperty?.('--kuromi-flame-left');
     document.body?.style?.removeProperty?.('--kuromi-flame-width');
     document.body?.style?.removeProperty?.('--kuromi-flame-bottom');
     document.body?.style?.removeProperty?.('--kuromi-flame-height');
+    document.body?.style?.removeProperty?.('--kuromi-dither-left');
+    document.body?.style?.removeProperty?.('--kuromi-dither-width');
+    document.body?.style?.removeProperty?.('--kuromi-dither-bottom');
+    document.body?.style?.removeProperty?.('--kuromi-dither-height');
     document.body?.style?.removeProperty?.('--kuromi-effect-intensity');
     document.body?.style?.removeProperty?.('--kuromi-effect-range');
     document.body?.style?.removeProperty?.('--kuromi-card-left');

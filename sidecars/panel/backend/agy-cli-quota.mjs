@@ -412,6 +412,7 @@ function serializeAgyOAuthTokenPayload(credential, email = '') {
       expiry,
     },
     auth_method: String(credential?.auth_method || 'consumer').trim() || 'consumer',
+    ...(credential?.unified === true ? { unified: true } : {}),
     ...(typeof credential?.id_token === 'string' && credential.id_token
       ? { id_token: credential.id_token }
       : {}),
@@ -513,6 +514,7 @@ function extractRefreshedCredential(rawJson, fallbackEmail = '') {
       expiry,
     },
     auth_method: String(rawJson?.auth_method || 'consumer').trim() || 'consumer',
+    ...(rawJson?.unified === true ? { unified: true } : {}),
     ...(cleanEmail ? { id_token_email: cleanEmail } : {}),
     ...(typeof rawJson?.id_token === 'string' && rawJson.id_token ? { id_token: rawJson.id_token } : {}),
   };
