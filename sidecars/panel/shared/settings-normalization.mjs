@@ -28,6 +28,7 @@ export const TOPBAR_SLOT_KEYS = Object.freeze([
   'cache_ttl',
   'session_tokens',
   'quota_auto',
+  'current_model_quota',
   'gemini_5h',
   'gemini_weekly',
   'argon_weekly',
@@ -1095,6 +1096,18 @@ export function normalizeDisplayCurrency(raw) {
   if (clean.toLowerCase() === 'auto') return 'auto';
   const upper = clean.toUpperCase();
   return Object.prototype.hasOwnProperty.call(CURRENCY_META, upper) ? upper : DEFAULT_DISPLAY_CURRENCY;
+}
+
+export const TOKEN_UNIT_MODES = Object.freeze(['compact', 'cjk', 'auto']);
+export const DEFAULT_TOKEN_UNIT_MODE = 'compact';
+
+export function normalizeTokenUnitMode(raw) {
+  const clean = String(raw ?? '').trim().toLowerCase();
+  if (!clean) return DEFAULT_TOKEN_UNIT_MODE;
+  if (clean === 'cjk' || clean === 'zh' || clean === 'wan') return 'cjk';
+  if (clean === 'auto') return 'auto';
+  if (clean === 'compact' || clean === 'en' || clean === 'intl') return 'compact';
+  return DEFAULT_TOKEN_UNIT_MODE;
 }
 
 export const QUOTA_RESET_TIME_FORMATS = Object.freeze(['relative', 'exact']);

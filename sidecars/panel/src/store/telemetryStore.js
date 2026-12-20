@@ -3,7 +3,7 @@
  * and granular slice updates.
  */
 
-import { setDisplayCurrencyRuntime } from '../core/formatters.js';
+import { setDisplayCurrencyRuntime, setTokenUnitModeRuntime } from '../core/formatters.js';
 import { setMetricStageRulesRuntime } from '../../shared/telemetry-display-rules.mjs';
 import {
   normalizeAgyCliPath,
@@ -24,6 +24,7 @@ import {
   normalizeSafetyAuditMonitorEnabled,
   normalizeShowStepSafetyBadge,
   normalizeStructurePresets,
+  normalizeTokenUnitMode,
 } from '../../shared/settings-normalization.mjs';
 import { createReactiveStore } from '../core/reactive.js';
 import {
@@ -40,7 +41,7 @@ import {
   formatLiveActivityLabel,
   getAgentBadgeClass,
 } from '../core/formatters.js';
-import { normalizeI18nLanguage, t } from '../i18n/index.js';
+import { i18nStore, normalizeI18nLanguage, t } from '../i18n/index.js';
 import {
   normalizeClientFontScale,
   normalizeClientModernUi,
@@ -188,14 +189,23 @@ export const telemetryStore = createReactiveStore({
 telemetryStore.subscribe(
   (st) => ({
     currency: st.telemetry?.settings?.displayCurrency,
+    tokenUnitMode: st.telemetry?.settings?.tokenUnitMode,
     fxRates: st.telemetry?.fxRates,
     metricStageRules: st.telemetry?.settings?.metricStageRules,
   }),
-  ({ currency, fxRates, metricStageRules }) => {
+  ({ currency, tokenUnitMode, fxRates, metricStageRules }) => {
     setDisplayCurrencyRuntime({ currency, fxRates });
+    setTokenUnitModeRuntime(tokenUnitMode);
     if (metricStageRules) {
       setMetricStageRulesRuntime(metricStageRules);
     }
+  }
+);
+
+i18nStore.subscribe(
+  (st) => st.locale,
+  () => {
+    setTokenUnitModeRuntime(telemetryStore.getState().telemetry?.settings?.tokenUnitMode);
   }
 );
 
@@ -430,6 +440,7 @@ function recordConsumptionSliceToCache(
     session: cons.session,
     account: cons.account,
     trendSeries: Array.isArray(cons.trendSeries) ? cons.trendSeries : [],
+    congestionRadar: cons.congestionRadar || null,
     sourcesBreakdown: Array.isArray(cons.sourcesBreakdown) ? cons.sourcesBreakdown : [],
     topConversations: Array.isArray(cons.topConversations) ? cons.topConversations : [],
     topWorkspaces: Array.isArray(cons.topWorkspaces) ? cons.topWorkspaces : [],
@@ -449,6 +460,7 @@ function applyCachedConsumptionSlice(baseTelemetry, cachedEntry, targetRevision 
       session: cachedEntry.session ?? prevCons.session,
       account: cachedEntry.account ?? prevCons.account,
       trendSeries: cachedEntry.trendSeries,
+      congestionRadar: cachedEntry.congestionRadar ?? prevCons.congestionRadar ?? null,
       sourcesBreakdown: cachedEntry.sourcesBreakdown,
       topConversations: Array.isArray(cachedEntry.topConversations)
         ? cachedEntry.topConversations
@@ -759,6 +771,7 @@ export function isEquivalentTelemetry(prev, next) {
   if (!sameArr(pSet?.stepTableColumns, nSet?.stepTableColumns)) return false;
   if (
     (pSet?.displayCurrency || 'auto') !== (nSet?.displayCurrency || 'auto') ||
+    (pSet?.tokenUnitMode || 'compact') !== (nSet?.tokenUnitMode || 'compact') ||
     (pSet?.quotaDisplayMode || 'remaining') !== (nSet?.quotaDisplayMode || 'remaining') ||
     (pSet?.quotaVisualStyle || 'bar') !== (nSet?.quotaVisualStyle || 'bar') ||
     (pSet?.quotaResetTimeFormat || 'relative') !== (nSet?.quotaResetTimeFormat || 'relative') ||
@@ -1216,6 +1229,20 @@ export function isEquivalentTelemetry(prev, next) {
     }
   }
 
+  const pRadarModels = prev.consumption?.congestionRadar?.models || [];
+  const nRadarModels = next.consumption?.congestionRadar?.models || [];
+  if (pRadarModels.length !== nRadarModels.length) return false;
+  for (let i = 0; i < pRadarModels.length; i += 1) {
+    if (
+      pRadarModels[i]?.key !== nRadarModels[i]?.key ||
+      pRadarModels[i]?.totalCalls !== nRadarModels[i]?.totalCalls ||
+      pRadarModels[i]?.status !== nRadarModels[i]?.status ||
+      pRadarModels[i]?.smoothPct !== nRadarModels[i]?.smoothPct
+    ) {
+      return false;
+    }
+  }
+
   // 8. 比对账号订阅档位与动态多配额池
   if (
     prev.account?.email !== next.account?.email ||
@@ -1561,6 +1588,7 @@ async function requestTelemetry(params, force) {
             session: latestSt.telemetry.consumption.session,
             account: latestSt.telemetry.consumption.account,
             trendSeries: latestSt.telemetry.consumption.trendSeries,
+            congestionRadar: latestSt.telemetry.consumption.congestionRadar,
             sourcesBreakdown: latestSt.telemetry.consumption.sourcesBreakdown,
             topConversations: latestSt.telemetry.consumption.topConversations,
             topWorkspaces: latestSt.telemetry.consumption.topWorkspaces,
@@ -2153,6 +2181,10 @@ export async function saveSettingsPatch(patch) {
   }
   if (Object.prototype.hasOwnProperty.call(safePatch, 'displayCurrency')) {
     safePatch.displayCurrency = normalizeDisplayCurrency(safePatch.displayCurrency);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'tokenUnitMode')) {
+    safePatch.tokenUnitMode = normalizeTokenUnitMode(safePatch.tokenUnitMode);
+    setTokenUnitModeRuntime(safePatch.tokenUnitMode);
   }
   if (Object.prototype.hasOwnProperty.call(safePatch, 'quotaDisplayMode')) {
     safePatch.quotaDisplayMode = normalizeQuotaDisplayMode(safePatch.quotaDisplayMode);

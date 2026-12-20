@@ -2221,6 +2221,7 @@ export async function buildTelemetryPayloadInternal(
     finalizedSelectedAccount,
     finalizedPresets,
     trendSeries,
+    congestionRadar,
     sourcesBreakdown,
     currentYear,
     monthlySeries,
@@ -2883,6 +2884,7 @@ export async function buildTelemetryPayloadInternal(
       account: finalizedSelectedAccount,
       presets: finalizedPresets,
       trendSeries,
+      congestionRadar,
       sourcesBreakdown,
       topConversations: enrichTopConversationTitles(topConversations, conversations),
       topWorkspaces: enrichTopWorkspaces(topWorkspaces, conversations),
@@ -3324,6 +3326,7 @@ function tryBuildFastConsumptionPayload(filterOpts = {}) {
       session: agg.finalizedSelectedSession,
       account: agg.finalizedSelectedAccount,
       trendSeries: agg.trendSeries,
+      congestionRadar: agg.congestionRadar || null,
       sourcesBreakdown: agg.sourcesBreakdown,
       topConversations: enrichTopConversationTitles(
         agg.topConversations,

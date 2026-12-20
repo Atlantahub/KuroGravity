@@ -804,6 +804,7 @@ function cliResolveQuotaSlotPrefix(metricKey, isEn) {
   if (metricKey === 'argon_weekly') return isEn ? 'Aw' : 'A周';
   if (metricKey === 'claude_5h') return 'C5h';
   if (metricKey === 'claude_weekly') return isEn ? 'Cw' : 'C周';
+  if (metricKey === 'current_model_quota') return isEn ? 'Mod' : '当前';
   return isEn ? '5h' : '余';
 }
 
@@ -946,7 +947,12 @@ function cliRenderSingleSlot(
     return `${valid ? SGR_FG_NORMAL : SGR_FG_MUTED}${textVal}${SGR_RESET}`;
   }
 
-  const quotaPct = hasTelemetry ? cliResolveQuotaPct(slotCtx.quotas, metricKey) : null;
+  const quotaPct = hasTelemetry
+    ? cliResolveQuotaPct(slotCtx.quotas, metricKey, {
+        model: slotCtx.activeModel || slotCtx.modelLabel || '',
+        family: slotCtx.activeModelFamily || slotCtx.modelFamily || '',
+      })
+    : null;
   const prefix = cliResolveQuotaSlotPrefix(metricKey, isEn);
   const isDanger = quotaPct != null && quotaPct <= 15;
   const isWarn = !isDanger && quotaPct != null && quotaPct <= 30;
@@ -1044,6 +1050,7 @@ function detectCliHostLanguageIsEn() {
 const CLI_STATUS_SLOT_KEEP_PRIORITY = Object.freeze({
   context: 100,
   tps: 90,
+  current_model_quota: 82,
   quota_auto: 80,
   gemini_5h: 78,
   claude_5h: 76,

@@ -692,10 +692,21 @@ export function readLocalSummarySnapshot(productRoots = PRODUCT_DATA_ROOTS, { fo
             },
           };
 
+          // CLI 进程可能在将最终 IDLE 状态刷盘前退出；若新行明确为已完成的 IDLE 且步数/时间更新，覆盖残留 RUNNING 行
+          const supersedesRunning = (done, running) =>
+            done.appDataDir === 'antigravity-cli' &&
+            running.appDataDir === done.appDataDir &&
+            done.status === 'CASCADE_RUN_STATUS_IDLE' &&
+            !done.notFullyIdle &&
+            running.status === 'CASCADE_RUN_STATUS_RUNNING' &&
+            done.lastModifiedMs > running.lastModifiedMs &&
+            done.stepCount >= running.stepCount;
+
           const prev = nextMap.get(cidLower);
           if (
             !prev ||
-            (entry.isNativeRootRow && !prev.isNativeRootRow) ||
+            supersedesRunning(entry, prev) ||
+            (entry.isNativeRootRow && !prev.isNativeRootRow && !supersedesRunning(prev, entry)) ||
             (entry.isNativeRootRow === prev.isNativeRootRow &&
               entry.lastModifiedMs >= prev.lastModifiedMs)
           ) {

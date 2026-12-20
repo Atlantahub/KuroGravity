@@ -8,7 +8,7 @@
 
 *A customizable theme, metrics & account hot-switch suite for Antigravity with modular indicators — aesthetics are subjective; it's your call, not mine.*
 
-![Version](https://img.shields.io/badge/Version-2.1.0-7c4ddb?style=flat-square)
+![Version](https://img.shields.io/badge/Version-2.2.0-7c4ddb?style=flat-square)
 ![Themes](https://img.shields.io/badge/Themes-Kuromi%20%2F%20Claude-d97757?style=flat-square)
 ![Indicators](https://img.shields.io/badge/Indicators-8%20Styles-10b981?style=flat-square)
 ![License](https://img.shields.io/badge/License-GPL--3.0--only-5e4398?style=flat-square)

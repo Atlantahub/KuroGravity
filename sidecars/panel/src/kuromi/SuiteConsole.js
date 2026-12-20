@@ -34,6 +34,7 @@ import {
   DISPLAY_CURRENCIES,
   normalizeDisplayCurrency,
   normalizePluginUpdateMode,
+  normalizeTokenUnitMode,
 } from '../../shared/settings-normalization.mjs';
 
 function getKsDisplayCurrencyOptions() {
@@ -43,6 +44,14 @@ function getKsDisplayCurrencyOptions() {
       const m = CURRENCY_META[code];
       return { value: code, label: `${m.code} (${m.symbol})` };
     }),
+  ];
+}
+
+function getKsTokenUnitOptions() {
+  return [
+    { value: 'compact', label: t('settings.gen.tokenUnitCompact') },
+    { value: 'cjk', label: t('settings.gen.tokenUnitCjk') },
+    { value: 'auto', label: t('settings.gen.tokenUnitAuto') },
   ];
 }
 function formatKsSyncTime(tsMs, updatedAt) {
@@ -1397,6 +1406,7 @@ const KuromiSuiteGeneralView = defineComponent({
     );
 
     let draftDisplayCurrency = 'auto';
+    let draftTokenUnitMode = 'compact';
     let latestFxRates = null;
 
     const currencySelect = CustomSelect({
@@ -1416,10 +1426,33 @@ const KuromiSuiteGeneralView = defineComponent({
       },
     });
 
+    const tokenUnitSelect = CustomSelect({
+      ariaLabel: t('settings.gen.tokenUnitLabel'),
+      modelValue: draftTokenUnitMode,
+      options: getKsTokenUnitOptions(),
+      onUpdateModelValue: async (val) => {
+        draftTokenUnitMode = normalizeTokenUnitMode(val);
+        tokenUnitSelect.setProps({ modelValue: draftTokenUnitMode });
+        notifyFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch({ tokenUnitMode: draftTokenUnitMode });
+          notifyFeedback(t('settings.saved'), 1500);
+        } catch {
+          notifyFeedback(t('settings.saveFailed'), 2500);
+        }
+      },
+    });
+
     const rowCurrency = createSettingRow({
       title: t('settings.gen.currencyLabel'),
       desc: t('settings.gen.fxFallback'),
       controlEl: currencySelect.el,
+    });
+
+    const rowTokenUnit = createSettingRow({
+      title: t('settings.gen.tokenUnitLabel'),
+      desc: t('settings.gen.tokenUnitHint'),
+      controlEl: tokenUnitSelect.el,
     });
 
     const rowPricing = createSettingRow({
@@ -1434,7 +1467,7 @@ const KuromiSuiteGeneralView = defineComponent({
     });
     const pricingSection = h('section', { className: 'ks-section' }, [
       secPricingTitle,
-      h('div', { className: 'ks-group' }, [rowCurrency.el, rowPricing.el]),
+      h('div', { className: 'ks-group' }, [rowCurrency.el, rowTokenUnit.el, rowPricing.el]),
     ]);
 
     const rootEl = h('div', { className: 'ks-stack' }, [
@@ -1571,6 +1604,12 @@ const KuromiSuiteGeneralView = defineComponent({
         ariaLabel: t('settings.gen.currencyLabel'),
         modelValue: draftDisplayCurrency,
         options: getKsDisplayCurrencyOptions(),
+      });
+      draftTokenUnitMode = normalizeTokenUnitMode(settings.tokenUnitMode);
+      tokenUnitSelect.setProps({
+        ariaLabel: t('settings.gen.tokenUnitLabel'),
+        modelValue: draftTokenUnitMode,
+        options: getKsTokenUnitOptions(),
       });
       renderComposerQuotaButtons();
       if (!suiteLoadedOnce) {
@@ -1744,6 +1783,13 @@ const KuromiSuiteGeneralView = defineComponent({
         options: getKsDisplayCurrencyOptions(),
       });
       renderFxStatus(latestFxRates);
+      rowTokenUnit.setTitle(t('settings.gen.tokenUnitLabel'));
+      rowTokenUnit.setDesc(t('settings.gen.tokenUnitHint'));
+      tokenUnitSelect.setProps({
+        ariaLabel: t('settings.gen.tokenUnitLabel'),
+        modelValue: draftTokenUnitMode,
+        options: getKsTokenUnitOptions(),
+      });
       if (!syncBtn.hasAttribute('disabled')) patchText(syncBtnText, t('settings.gen.syncBtn'));
       if (latestCloudStatus) {
         renderCloudStatus(latestCloudStatus);
@@ -1820,6 +1866,7 @@ const KuromiSuiteGeneralView = defineComponent({
       fontSelect.destroy();
       fontSizeSelect.destroy();
       currencySelect.destroy();
+      tokenUnitSelect.destroy();
       if (bridgeUnsub) {
         bridgeUnsub();
         bridgeUnsub = null;
@@ -2072,7 +2119,7 @@ export const KuromiSuiteConsole = defineComponent({
   setup({ props, onCleanup }) {
     let activeTab = uiStore.getState().suiteStageTab || 'suite';
     let feedbackTimer = null;
-    let latestPluginVersion = '2.1.0';
+    let latestPluginVersion = '2.2.0';
 
     const versionTextEl = h('span', {
       className: 'ks-mode-text',
@@ -2313,7 +2360,7 @@ export const KuromiSuiteConsole = defineComponent({
       }
       if (!cs) return;
       lastAboutCloudStatus = cs;
-      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.1.0').trim();
+      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.2.0').trim();
       if (curVer) {
         latestPluginVersion = curVer;
         patchText(versionTextEl, `v${curVer}`);

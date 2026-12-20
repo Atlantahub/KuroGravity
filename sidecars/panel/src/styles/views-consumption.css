@@ -1546,3 +1546,209 @@
   font-weight: 700;
   color: var(--text-primary);
 }
+
+/* Phase 5: Model Congestion Radar & Collapsible Model Ranking */
+.cons-expand-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-hairline);
+  background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background var(--dur-instant) var(--ease-fast),
+    border-color var(--dur-instant) var(--ease-fast),
+    color var(--dur-instant) var(--ease-fast);
+}
+
+.cons-expand-btn[hidden] {
+  display: none !important;
+}
+
+.cons-expand-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent-primary-border);
+  color: var(--accent-primary);
+}
+
+.cons-radar-panel[hidden] {
+  display: none !important;
+}
+
+.cons-radar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cons-radar-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+}
+
+.cons-radar-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cons-radar-dot,
+.cons-radar-status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.cons-radar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cons-radar-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 128px) minmax(0, 1fr) minmax(78px, auto);
+  align-items: center;
+  gap: 10px;
+}
+
+.cons-radar-model-col {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cons-radar-model-name {
+  min-width: 0;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cons-radar-slots {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 3px;
+  align-items: center;
+}
+
+.cons-radar-cell {
+  height: 14px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition:
+    transform var(--dur-instant) var(--ease-fast),
+    filter var(--dur-instant) var(--ease-fast);
+}
+
+.cons-radar-cell:hover {
+  transform: scaleY(1.22);
+  filter: brightness(1.08);
+}
+
+.cons-radar-dot.is-smooth,
+.cons-radar-status-dot.is-smooth,
+.cons-radar-cell.is-smooth {
+  background: var(--metric-good, #22c55e);
+}
+
+.cons-radar-dot.is-slow,
+.cons-radar-status-dot.is-slow,
+.cons-radar-cell.is-slow {
+  background: var(--metric-warn, #f59e0b);
+}
+
+.cons-radar-dot.is-congested,
+.cons-radar-status-dot.is-congested,
+.cons-radar-cell.is-congested {
+  background: var(--metric-danger, #ef4444);
+}
+
+.cons-radar-dot.is-idle,
+.cons-radar-status-dot.is-idle,
+.cons-radar-cell.is-idle {
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+}
+
+.cons-radar-model-meta {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cons-radar-tooltip {
+  position: absolute;
+  z-index: 60;
+  pointer-events: none;
+  min-width: 176px;
+  max-width: 260px;
+  padding: 7px 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-popover, var(--surface-panel));
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cons-radar-tooltip[hidden] {
+  display: none !important;
+}
+
+.cons-radar-tip-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cons-radar-tooltip[data-level="congested"] .cons-radar-tip-title {
+  color: var(--metric-danger);
+}
+
+.cons-radar-tooltip[data-level="slow"] .cons-radar-tip-title {
+  color: var(--metric-warn);
+}
+
+.cons-radar-tooltip[data-level="smooth"] .cons-radar-tip-title {
+  color: var(--metric-good);
+}
+
+.cons-radar-tip-time {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.cons-radar-tip-body {
+  font-size: var(--fs-2xs);
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+@media (max-width: 420px) {
+  .cons-radar-row {
+    grid-template-columns: minmax(80px, 100px) minmax(0, 1fr);
+  }
+  .cons-radar-model-meta {
+    display: none;
+  }
+}

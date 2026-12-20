@@ -33,8 +33,11 @@ import {
   speedReasonText,
 } from '../core/formatters.js';
 import {
+  annotateStepCacheMisses,
+  buildTurnRollups,
   computeStepQuickChipCounts,
   filterStepsBySearchAndChip,
+  getStepSelectionKey,
 } from '../core/stepInspector.js';
 import {
   buildStepsExportBaseName,
@@ -70,7 +73,7 @@ import { CustomSelect } from '../components/ui/CustomSelect.js';
 import { createFourSegmentBar } from '../components/ui/FourSegmentBar.js';
 import { createSearchInput } from '../components/ui/SearchInput.js';
 import { SegmentedControl } from '../components/ui/SegmentedControl.js';
-import { StepTableWidget } from '../components/widgets/StepTableWidget.js';
+import { StepTableWidget, formatTurnPromptText } from '../components/widgets/StepTableWidget.js';
 import { sortStepsByColumn } from '../registries/stepColumnRegistry.js';
 
 export function mergeSelectedAgentUnits(units) {
@@ -303,6 +306,22 @@ export const StepsDetailView = defineComponent({
     let cachedSortSrc = null;
     let cachedSortSig = '';
     let cachedSortedOut = [];
+    let stepsViewMode = 'step'; // 'step' | 'turn'
+    const expandedTurnKeys = new Set();
+    let cachedMissSrc = null;
+    let cachedMissTtlSig = '';
+    let cachedMissMap = new Map();
+
+    function getMemoizedCacheMissMap(allSteps, familyTtlSec = null) {
+      const ttlSig = familyTtlSec ? JSON.stringify(familyTtlSec) : '';
+      if (cachedMissSrc === allSteps && cachedMissTtlSig === ttlSig) {
+        return cachedMissMap;
+      }
+      cachedMissSrc = allSteps;
+      cachedMissTtlSig = ttlSig;
+      cachedMissMap = annotateStepCacheMisses(allSteps, { familyTtlSec });
+      return cachedMissMap;
+    }
 
     function applyAgentScopesSelection(nextScopes) {
       selectedAgentScopes = nextScopes;
@@ -374,6 +393,23 @@ export const StepsDetailView = defineComponent({
       },
     });
 
+    const getStepsViewModeOptions = () => [
+      { value: 'step', label: t('steps.viewByStep') },
+      { value: 'turn', label: t('steps.viewByTurn') },
+    ];
+    const stepsViewModeSwitch = SegmentedControl({
+      ariaLabel: t('steps.viewModeAria'),
+      className: 'steps-view-mode-switch',
+      modelValue: stepsViewMode,
+      options: getStepsViewModeOptions(),
+      onUpdateModelValue: (nextMode) => {
+        stepsViewMode = nextMode === 'turn' ? 'turn' : 'step';
+        hideTurnTip();
+        hideAnomalyTip();
+        if (latestSlice) renderStepsData(latestSlice);
+      },
+    });
+
     // --- 子视图 1：单步明细表（委托给可复用的 `StepTableWidget` 解耦组件） ---
     let stepsScroll = null;
     const stepTableWidget = StepTableWidget({
@@ -403,6 +439,19 @@ export const StepsDetailView = defineComponent({
       contentEl: stepsTablePane,
       className: 'table-scroll-host',
     });
+
+    const turnsListEl = h('div', { className: 'steps-turn-list' });
+    const turnsEmptyEl = h('div', {
+      className: 'steps-turn-empty text-muted',
+      hidden: true,
+      text: t('steps.empty'),
+    });
+    const turnsPaneEl = h('div', { className: 'steps-turns-pane' }, [turnsListEl, turnsEmptyEl]);
+    const turnsScroll = CustomScrollbar({
+      contentEl: turnsPaneEl,
+      className: 'table-scroll-host steps-turns-scroll',
+    });
+    turnsScroll.el.setAttribute('hidden', '');
 
     const anomalyFilterLabelEl = h('span', { className: 'steps-anomaly-filter-label text-mono' });
     const anomalyFilterClearBtn = h('button', {
@@ -460,6 +509,7 @@ export const StepsDetailView = defineComponent({
 
     const QUICK_CHIP_DEFS = [
       { key: 'anomaly', i18nKey: 'steps.chipAnomaly', tone: 'is-warn' },
+      { key: 'cache_miss', i18nKey: 'steps.chipCacheMiss', tipKey: 'steps.chipCacheMissTip', tone: 'is-warn' },
       { key: 'compaction', i18nKey: 'steps.chipCompaction', tone: 'is-info' },
       { key: 'low_cache', i18nKey: 'steps.chipLowCache', tipKey: 'steps.chipLowCacheTip', tone: 'is-warn' },
       { key: 'slow_ttft', i18nKey: 'steps.chipSlowTtft', tipKey: 'steps.chipSlowTtftTip', tone: 'is-danger' },
@@ -703,7 +753,10 @@ export const StepsDetailView = defineComponent({
       [
         h('div', { className: 'panel-header steps-panel-header' }, [
           h('div', { className: 'steps-header-controls' }, [
-            subTabSwitch.el,
+            h('div', { className: 'steps-header-left' }, [
+              subTabSwitch.el,
+              stepsViewModeSwitch.el,
+            ]),
             h('div', { className: 'steps-header-right' }, [
               headerFiltersEl,
               stepsExportMenu.el,
@@ -713,6 +766,7 @@ export const StepsDetailView = defineComponent({
         stepsFilterToolbarEl,
         anomalyFilterBarEl,
         stepsScroll.el,
+        turnsScroll.el,
         modelsScroll.el,
         turnTipEl,
         anomalyTipEl,
@@ -803,6 +857,12 @@ export const StepsDetailView = defineComponent({
         modelValue: selectedFitMetric,
         options: getFitMetricSwitchOptions(),
       });
+      stepsViewModeSwitch.setProps({
+        ariaLabel: t('steps.viewModeAria'),
+        modelValue: stepsViewMode,
+        options: getStepsViewModeOptions(),
+      });
+      patchText(turnsEmptyEl, t('steps.empty'));
       const colKeys = normalizeClientStepColumns(latestSlice?.stepTableColumns);
       syncTableHeaderColumns(colKeys);
       if (!latestSlice) {
@@ -1045,7 +1105,14 @@ export const StepsDetailView = defineComponent({
           stepQuickChip = '';
         }
       }
-      const chipCounts = computeStepQuickChipCounts(modelFilteredSteps);
+      const allConversationSteps = hasSubagents
+        ? aggregated?.recentSteps || []
+        : slice.recentSteps || [];
+      const cacheMissMap = getMemoizedCacheMissMap(
+        allConversationSteps,
+        slice.promptCacheFamilyTtlSec
+      );
+      const chipCounts = computeStepQuickChipCounts(modelFilteredSteps, { cacheMissMap });
       const effectiveQuickChip = onlyAnomalies
         ? 'anomaly'
         : filterToolbarEnabled
@@ -1053,6 +1120,7 @@ export const StepsDetailView = defineComponent({
           : '';
       const showFilterToolbar = filterToolbarEnabled && !showModels && steps.length > 0;
       patchAttr(stepsFilterToolbarEl, 'hidden', !showFilterToolbar);
+      patchAttr(stepsViewModeSwitch.el, 'hidden', showModels || steps.length === 0);
       stepsExportMenu.refs.setHidden(showModels || steps.length === 0);
       if (showFilterToolbar) {
         let visibleChipsCount = 0;
@@ -1077,6 +1145,7 @@ export const StepsDetailView = defineComponent({
         quickChip: effectiveQuickChip,
         anomalyKindFilter: onlyAnomalies ? anomalyKindFilter : '',
         displaySettings,
+        cacheMissMap,
       });
 
       const normTokenFmt = normalizeClientStepTokenComboFormat(slice.stepTokenComboFormat);
@@ -1125,9 +1194,6 @@ export const StepsDetailView = defineComponent({
         ],
       });
 
-      const allConversationSteps = hasSubagents
-        ? aggregated?.recentSteps || []
-        : slice.recentSteps || [];
       currentTableSteps = tableSteps;
       currentAllConvSteps = allConversationSteps;
       currentDisplaySettings = displaySettings;
@@ -1135,6 +1201,174 @@ export const StepsDetailView = defineComponent({
         allowNewRowFade && slice.experimentalModernUi && !showModels
       );
       if (!showModels) {
+        const isTurnView = stepsViewMode === 'turn';
+        patchAttr(stepsScroll.el, 'hidden', isTurnView);
+        patchAttr(turnsScroll.el, 'hidden', !isTurnView);
+        if (isTurnView) {
+          const rollups = buildTurnRollups(tableSteps, {
+            useRootTurn: Boolean(hasSubagents && isMergedMultiAgents),
+            cacheMissMap,
+            displaySettings,
+          });
+          patchAttr(turnsEmptyEl, 'hidden', rollups.length > 0);
+          patchAttr(turnsListEl, 'hidden', rollups.length === 0);
+          const turnLocaleSig = `${locale}:${slice.displayCurrency || 'auto'}:${slice.tokenUnitMode || 'compact'}:${slice.fxRatesUpdatedAtMs || 0}:${displaySettings.modelDisplayMode}:${displaySettings.orchestratorIdMode}`;
+          patchKeyedList(turnsListEl, rollups, {
+            keyFn: (turn) => turn.turnKey,
+            sigFn: (turn) =>
+              `${turnLocaleSig}:${turn.turnKey}:${turn.stepCount}:${turn.endStepIndex}:${turn.totalDurationSec}:${turn.endContextTokens}:${turn.weightedCacheHitPct ?? ''}:${turn.totalCostUsd}:${turn.anomalyCount}:${turn.cacheMissCount}:${expandedTurnKeys.has(turn.turnKey) ? 1 : 0}`,
+            createRow: () => {
+              const chevronEl = h('span', { className: 'steps-turn-chevron', text: '▸' });
+              const badgeEl = h('span', { className: 'steps-turn-idx text-mono' });
+              const promptEl = h('span', { className: 'steps-turn-prompt' });
+              const stepsCountEl = h('span', { className: 'steps-turn-pill text-mono' });
+              const modelEl = h('span', { className: 'steps-turn-model' });
+              const alertBadgeEl = h('span', { className: 'steps-turn-alert-badge text-mono', hidden: true });
+              const durEl = h('span', { className: 'steps-turn-metric text-mono' });
+              const ctxEl = h('span', { className: 'steps-turn-metric text-mono' });
+              const cacheEl = h('span', { className: 'steps-turn-metric text-mono' });
+              const costEl = h('span', { className: 'steps-turn-cost text-mono' });
+              const headBtn = h('button', { type: 'button', className: 'steps-turn-head' }, [
+                h('div', { className: 'steps-turn-head-main' }, [
+                  chevronEl,
+                  badgeEl,
+                  promptEl,
+                ]),
+                h('div', { className: 'steps-turn-head-meta' }, [
+                  stepsCountEl,
+                  modelEl,
+                  alertBadgeEl,
+                  durEl,
+                  ctxEl,
+                  cacheEl,
+                  costEl,
+                ]),
+              ]);
+              const childrenEl = h('div', { className: 'steps-turn-children', hidden: true });
+              const cardEl = h('article', { className: 'steps-turn-card' }, [headBtn, childrenEl]);
+              return {
+                el: cardEl,
+                refs: {
+                  cardEl,
+                  headBtn,
+                  chevronEl,
+                  badgeEl,
+                  promptEl,
+                  stepsCountEl,
+                  modelEl,
+                  alertBadgeEl,
+                  durEl,
+                  ctxEl,
+                  cacheEl,
+                  costEl,
+                  childrenEl,
+                },
+              };
+            },
+            updateRow: (refs, turn) => {
+              const isOpen = expandedTurnKeys.has(turn.turnKey);
+              patchClasses(refs.cardEl, {
+                'is-expanded': isOpen,
+                'has-alert': turn.anomalyCount > 0 || turn.cacheMissCount > 0,
+              });
+              patchText(refs.chevronEl, isOpen ? '▾' : '▸');
+              patchText(refs.badgeEl, `T${turn.turnOrder}`);
+              const promptLabel =
+                formatTurnPromptText(turn.promptText, {
+                  hasMedia: turn.hasMedia,
+                  mediaOnly: turn.mediaOnly,
+                }) || t('steps.turnUntitled', { start: turn.startStepIndex, end: turn.endStepIndex });
+              patchText(refs.promptEl, promptLabel);
+              patchAttr(refs.promptEl, 'title', promptLabel);
+              patchText(refs.stepsCountEl, t('steps.turnStepCount', { count: turn.stepCount }));
+              patchText(
+                refs.modelEl,
+                turn.modelCount > 1
+                  ? `${turn.primaryModelLabel} +${turn.modelCount - 1}`
+                  : turn.primaryModelLabel || '—'
+              );
+              const alertParts = [];
+              if (turn.cacheMissCount > 0) {
+                alertParts.push(t('steps.turnCacheMissTag', { count: turn.cacheMissCount }));
+              }
+              if (turn.anomalyCount > 0) {
+                alertParts.push(t('steps.turnAnomalyTag', { count: turn.anomalyCount }));
+              }
+              patchAttr(refs.alertBadgeEl, 'hidden', alertParts.length === 0);
+              if (alertParts.length > 0) patchText(refs.alertBadgeEl, alertParts.join(' · '));
+              patchText(
+                refs.durEl,
+                turn.totalDurationSec > 0 ? formatTimingDetailSec(turn.totalDurationSec) : '—'
+              );
+              const deltaSign = turn.contextDeltaTokens >= 0 ? '+' : '-';
+              const ctxText =
+                turn.endContextTokens > 0
+                  ? turn.stepCount > 1 && turn.contextDeltaTokens !== 0
+                    ? `${formatTokens(turn.endContextTokens)} (${deltaSign}${formatTokens(Math.abs(turn.contextDeltaTokens))})`
+                    : formatTokens(turn.endContextTokens)
+                  : '—';
+              patchText(refs.ctxEl, ctxText);
+              patchText(
+                refs.cacheEl,
+                turn.weightedCacheHitPct != null
+                  ? `${t('steps.turnCachePrefix')} ${formatPctNumber(turn.weightedCacheHitPct, { withSymbol: true })}`
+                  : '—'
+              );
+              patchText(refs.costEl, formatUsd(turn.totalCostUsd, { precise: true }));
+              refs.headBtn.onclick = () => {
+                if (expandedTurnKeys.has(turn.turnKey)) {
+                  expandedTurnKeys.delete(turn.turnKey);
+                } else {
+                  expandedTurnKeys.add(turn.turnKey);
+                }
+                if (latestSlice) renderStepsData(latestSlice);
+              };
+
+              patchAttr(refs.childrenEl, 'hidden', !isOpen);
+              if (isOpen) {
+                while (refs.childrenEl.firstChild) refs.childrenEl.removeChild(refs.childrenEl.firstChild);
+                for (const st of turn.steps) {
+                  const mInfo = resolveModelDisplayInfo(st, displaySettings);
+                  const miss = cacheMissMap.get(getStepSelectionKey(st)) || null;
+                  const promptTok = Number(st.inputTokens || 0) + Number(st.cacheReadTokens || 0);
+                  const cacheStr =
+                    promptTok > 0
+                      ? formatPctNumber(
+                          st.cacheHitPct != null
+                            ? Number(st.cacheHitPct)
+                            : (Number(st.cacheReadTokens || 0) / promptTok) * 100,
+                          { withSymbol: true }
+                        )
+                      : '—';
+                  const rowEl = h('div', { className: 'steps-turn-child-row' }, [
+                    h('span', { className: 'steps-turn-child-idx text-mono', text: `#${st.stepIndex ?? '—'}` }),
+                    h('span', { className: 'steps-turn-child-model', text: mInfo.text || '—', title: mInfo.title || '' }),
+                    h('span', { className: 'steps-turn-child-num text-mono', text: formatSpeedMetric(st.tokPerSec, ' t/s') }),
+                    h('span', { className: 'steps-turn-child-num text-mono', text: formatMetric(st.ttftSec, 's') }),
+                    h('span', { className: 'steps-turn-child-num text-mono', text: formatTokens(st.contextTokens || promptTok + Number(st.outputTokens || 0)) }),
+                    h('span', { className: 'steps-turn-child-cache text-mono' }, [
+                      h('span', { text: cacheStr }),
+                      ...(miss
+                        ? [
+                            h('span', {
+                              className: `step-cache-miss-badge is-${miss.severity === 'danger' ? 'danger' : 'warn'}`,
+                              text: t(`steps.cacheMissShort.${miss.reason}`),
+                              title: `${t(`steps.cacheMissReason.${miss.reason}`)}: -${formatTokensPrecise(miss.missedTokens)}`,
+                            }),
+                          ]
+                        : []),
+                    ]),
+                    h('span', { className: 'steps-turn-child-cost text-mono', text: formatUsd(st.costUsd, { precise: true }) }),
+                  ]);
+                  refs.childrenEl.appendChild(rowEl);
+                }
+              }
+            },
+          });
+          turnsScroll.refresh();
+          fitPinnedWhileVisible = false;
+          return;
+        }
         const colKeys = normalizeClientStepColumns(slice.stepTableColumns);
         renderStepTable(tableSteps, slice.cascadeId, colKeys, locale, {
           effectiveScopes,
@@ -1144,13 +1378,14 @@ export const StepsDetailView = defineComponent({
           showStepAgentBadge: slice.showStepAgentBadge !== false,
           showStepSpeedColor: slice.showStepSpeedColor === true,
           showStepSafetyBadge: slice.showStepSafetyBadge === true,
-          currencyKey: `${slice.displayCurrency || 'auto'}:${slice.fxRatesUpdatedAtMs || 0}`,
+          currencyKey: `${slice.displayCurrency || 'auto'}:${slice.tokenUnitMode || 'compact'}:${slice.fxRatesUpdatedAtMs || 0}`,
           stepTokenComboFormat: slice.stepTokenComboFormat,
           displaySettings,
           allConversationSteps,
           allowNewRowFade: shouldAnimateNewRows,
           sortKey,
           sortDir,
+          cacheMissMap,
         });
         stepsScroll.refresh();
         fitPinnedWhileVisible = false;
@@ -1719,13 +1954,19 @@ export const StepsDetailView = defineComponent({
           tab !== 'steps' || !toolbarAllowed || (currentTableSteps.length === 0 && !stepSearchQuery && !stepQuickChip)
         );
         stepsExportMenu.refs.setHidden(tab !== 'steps' || currentAllConvSteps.length === 0);
-        patchAttr(stepsScroll.el, 'hidden', tab !== 'steps');
+        patchAttr(stepsViewModeSwitch.el, 'hidden', tab !== 'steps' || currentAllConvSteps.length === 0);
+        patchAttr(stepsScroll.el, 'hidden', tab !== 'steps' || stepsViewMode === 'turn');
+        patchAttr(turnsScroll.el, 'hidden', tab !== 'steps' || stepsViewMode !== 'turn');
         patchAttr(modelsScroll.el, 'hidden', tab !== 'models');
         if (getVisibleMonitorView() === 'steps' && latestSlice) {
           renderStepsData(latestSlice);
         } else if (tab === 'steps') {
-          refreshStepTableViewport();
-          stepsScroll.refresh();
+          if (stepsViewMode === 'turn') {
+            turnsScroll.refresh();
+          } else {
+            refreshStepTableViewport();
+            stepsScroll.refresh();
+          }
         } else {
           modelsScroll.refresh();
         }
@@ -1738,6 +1979,7 @@ export const StepsDetailView = defineComponent({
         cascadeId: st.telemetry?.activeConversation?.cascadeId,
         recentSteps: st.telemetry?.activeConversation?.recentSteps,
         sessionModelBreakdown: st.telemetry?.activeConversation?.modelBreakdown,
+        promptCacheFamilyTtlSec: st.telemetry?.settings?.promptCacheFamilyTtlSec,
         modelDisplayMode: normalizeModelDisplayMode(
           st.telemetry?.settings?.modelDisplayMode,
           st.telemetry?.settings?.showUpstreamModel
@@ -1751,6 +1993,7 @@ export const StepsDetailView = defineComponent({
         showStepSpeedColor: st.telemetry?.settings?.showStepSpeedColor === true,
         showStepSafetyBadge: st.telemetry?.settings?.showStepSafetyBadge === true,
         displayCurrency: st.telemetry?.settings?.displayCurrency || 'auto',
+        tokenUnitMode: st.telemetry?.settings?.tokenUnitMode || 'compact',
         fxRatesUpdatedAtMs: st.telemetry?.fxRates?.updatedAtMs || 0,
         showStepFilterToolbar: st.telemetry?.settings?.showStepFilterToolbar === true,
         stepTokenComboFormat: normalizeClientStepTokenComboFormat(
@@ -1831,11 +2074,13 @@ export const StepsDetailView = defineComponent({
       inlineScopeSelect.destroy();
       stepsModelSelect.destroy();
       subTabSwitch.destroy();
+      stepsViewModeSwitch.destroy();
       lineModelSelect.destroy();
       lineMetricSwitch.destroy();
       fitModelSelect.destroy();
       fitMetricSwitch.destroy();
       stepsScroll.destroy();
+      turnsScroll.destroy();
       modelsScroll.destroy();
     });
 

@@ -2768,6 +2768,102 @@ export async function enumerateAndSyncConversations({
             if (!Array.isArray(trajRes?.trajectory?.steps)) {
               throw new Error('Trajectory steps unavailable');
             }
+            if (
+              !loadedViaSqlite &&
+              Number(trajRes.numTotalSteps) > trajRes.trajectory.steps.length &&
+              trajRes.trajectory.steps.length > 0 &&
+              !(isRemote && endpoint?._remoteIncrementalUnsupported)
+            ) {
+              // 超长对话触发 LS 响应上限截断时，通过 GetCascadeTrajectorySteps 分页续读尾部步骤
+              const expectedTotalSteps = Number(trajRes.numTotalSteps);
+              const combinedSteps = trajRes.trajectory.steps.slice();
+              const combinedGenMeta = Array.isArray(trajRes.trajectory.generatorMetadata)
+                ? trajRes.trajectory.generatorMetadata.slice()
+                : [];
+              try {
+                for (
+                  let page = 0;
+                  page < 16 && combinedSteps.length < expectedTotalSteps;
+                  page += 1
+                ) {
+                  const stepOffset = combinedSteps.length;
+                  const stepsRes = await callLsRpc(
+                    'GetCascadeTrajectorySteps',
+                    { cascadeId: conv.cascadeId, stepOffset },
+                    isRemote ? 6000 : 5000,
+                    endpoint
+                  );
+                  const pageSteps = Array.isArray(stepsRes?.steps) ? stepsRes.steps : [];
+                  if (pageSteps.length === 0) break;
+                  const firstIdx = pageSteps[0]?.metadata?.sourceTrajectoryStepInfo?.stepIndex;
+                  const serverIgnoredOffset =
+                    (firstIdx !== undefined &&
+                      Number.isFinite(Number(firstIdx)) &&
+                      Number(firstIdx) < stepOffset - 1) ||
+                    (pageSteps.length >= expectedTotalSteps && stepOffset >= 8);
+                  if (serverIgnoredOffset) {
+                    if (isRemote && endpoint) endpoint._remoteIncrementalUnsupported = true;
+                    break;
+                  }
+                  let addedInPage = 0;
+                  for (let localIdx = 0; localIdx < pageSteps.length; localIdx += 1) {
+                    const step = pageSteps[localIdx];
+                    const explicitIdx = step?.metadata?.sourceTrajectoryStepInfo?.stepIndex;
+                    if (
+                      explicitIdx !== undefined &&
+                      Number.isFinite(Number(explicitIdx)) &&
+                      Number(explicitIdx) < combinedSteps.length
+                    ) {
+                      continue;
+                    }
+                    combinedSteps.push(step);
+                    addedInPage += 1;
+                  }
+                  if (addedInPage === 0) break;
+                }
+                const expectedTotalGenMeta = Number(trajRes.numTotalGeneratorMetadata);
+                if (
+                  combinedSteps.length >= expectedTotalSteps &&
+                  Number.isFinite(expectedTotalGenMeta) &&
+                  expectedTotalGenMeta > combinedGenMeta.length
+                ) {
+                  for (
+                    let gmPage = 0;
+                    gmPage < 8 && combinedGenMeta.length < expectedTotalGenMeta;
+                    gmPage += 1
+                  ) {
+                    const gmRes = await callLsRpc(
+                      'GetCascadeTrajectoryGeneratorMetadata',
+                      { cascadeId: conv.cascadeId, generatorMetadataOffset: combinedGenMeta.length },
+                      isRemote ? 5000 : 4000,
+                      endpoint
+                    ).catch(() => null);
+                    const pageGm = Array.isArray(gmRes?.generatorMetadata)
+                      ? gmRes.generatorMetadata
+                      : [];
+                    if (pageGm.length === 0) break;
+                    combinedGenMeta.push(...pageGm);
+                  }
+                }
+              } catch (contErr) {
+                const contMsg = String(contErr?.message || '');
+                if (
+                  /\b(?:404|501)\b|unimplemented|not allowed|not found|unknown method/i.test(contMsg)
+                ) {
+                  if (isRemote && endpoint) endpoint._remoteIncrementalUnsupported = true;
+                }
+              }
+              if (combinedSteps.length > trajRes.trajectory.steps.length) {
+                trajRes = {
+                  ...trajRes,
+                  trajectory: {
+                    ...trajRes.trajectory,
+                    steps: combinedSteps,
+                    generatorMetadata: combinedGenMeta,
+                  },
+                };
+              }
+            }
             const rawStepsUnfiltered = trajRes.trajectory.steps;
             if (!loadedViaSqlite && Number(trajRes.numTotalSteps) > rawStepsUnfiltered.length) {
               if (rawStepsUnfiltered.length > 0) {

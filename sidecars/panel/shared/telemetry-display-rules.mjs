@@ -92,8 +92,37 @@ export function classifyTtftTier(ttftSec, rulesOverride = null) {
   return '';
 }
 
-export function formatCompactTokens(num) {
+let runtimeTokenUnitMode = 'compact';
+let runtimeTokenLocaleIsZh = false;
+
+export function setTokenUnitRuntime(mode, isZhLocale = false) {
+  const clean = String(mode ?? '').trim().toLowerCase();
+  if (clean === 'cjk' || clean === 'auto' || clean === 'compact') {
+    runtimeTokenUnitMode = clean;
+  } else {
+    runtimeTokenUnitMode = 'compact';
+  }
+  runtimeTokenLocaleIsZh = Boolean(isZhLocale);
+}
+
+export function getEffectiveTokenUnit(modeOverride = null, isZhOverride = null) {
+  const mode = modeOverride || runtimeTokenUnitMode;
+  if (mode === 'cjk') return 'cjk';
+  if (mode === 'auto') {
+    const isZh = typeof isZhOverride === 'boolean' ? isZhOverride : runtimeTokenLocaleIsZh;
+    return isZh ? 'cjk' : 'compact';
+  }
+  return 'compact';
+}
+
+export function formatCompactTokens(num, opts = null) {
   const n = Number(num || 0);
+  const unit = getEffectiveTokenUnit(opts?.tokenUnitMode || null, opts?.isZhLocale);
+  if (unit === 'cjk') {
+    if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(2)}亿`;
+    if (n >= 10_000) return `${(n / 10_000).toFixed(1)}万`;
+    return String(Math.round(n));
+  }
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
@@ -188,18 +217,117 @@ export function hasArgonWeeklyQuotaPool(quotas) {
   return false;
 }
 
+function resolveCurrentModelMatchedPool(quotas, activeModelInfo = null) {
+  if (!quotas || typeof quotas !== 'object') return null;
+  const pools = Array.isArray(quotas.pools) ? quotas.pools : [];
+  const activePool = quotas.activePool || null;
+  const rawModelText = String(
+    activeModelInfo?.model ||
+      activeModelInfo?.activeModel ||
+      activeModelInfo?.modelLabel ||
+      activeModelInfo?.family ||
+      activeModelInfo?.modelFamily ||
+      ''
+  ).trim();
+  const rawFamilyText = String(
+    activeModelInfo?.family || activeModelInfo?.modelFamily || ''
+  ).trim();
+  const combined = `${rawModelText} ${rawFamilyText}`.trim();
+
+  if (combined) {
+    if (/claude|gpt|opus|sonnet|haiku|fable|oss|astra|\bsol\b|third/i.test(combined)) {
+      const claudePool =
+        pools.find((p) => isClaudePoolObject(p) && hasPoolQuotaNumbers(p)) ||
+        (isClaudePoolObject(activePool) && hasPoolQuotaNumbers(activePool) ? activePool : null);
+      if (claudePool) return claudePool;
+    } else if (/\bargon\b/i.test(combined)) {
+      const argonPool =
+        pools.find((p) => isArgonPoolObject(p) && hasPoolQuotaNumbers(p)) ||
+        (isArgonPoolObject(activePool) && hasPoolQuotaNumbers(activePool) ? activePool : null);
+      if (argonPool) return argonPool;
+    } else if (/gemini|carbon|neon|hydrogen|helium|flash|\bpro\b|nano|orchestrator/i.test(combined)) {
+      const stdGemini =
+        pools.find(
+          (p) =>
+            (p?.poolKey === 'Gemini' ||
+              (/gemini/i.test(String(p?.poolKey || p?.poolLabel || '')) &&
+                !/argon/i.test(String(p?.poolKey || '')))) &&
+            hasPoolQuotaNumbers(p)
+        ) ||
+        pools.find((p) => !isClaudePoolObject(p) && hasPoolQuotaNumbers(p)) ||
+        (!isClaudePoolObject(activePool) && hasPoolQuotaNumbers(activePool) ? activePool : null);
+      if (stdGemini) return stdGemini;
+    }
+  }
+
+  if (hasPoolQuotaNumbers(activePool)) return activePool;
+  return pools.find(hasPoolQuotaNumbers) || null;
+}
+
 /**
- * 解析胶囊指定配额槽位（`quota_auto` / `gemini_5h` / `gemini_weekly` / `argon_weekly` / `claude_5h` / `claude_weekly`）的整数剩余百分比。
+ * 解析当前会话正在使用模型对应的专属配额池摘要（动态随活跃模型在 Gemini / Argon / Claude & GPT 间切换）。
+ *
+ * @param {object|null|undefined} quotas
+ * @param {object|null|undefined} [activeModelInfo]
+ * @param {{ isEn?: boolean }} [opts]
+ * @returns {{ roundedPct: number, poolPrefix: string, poolLabel: string, windowTag: string, subLabelText: string } | null}
+ */
+export function resolveCurrentModelQuotaSlotSummary(
+  quotas,
+  activeModelInfo = null,
+  { isEn = false } = {}
+) {
+  const pool = resolveCurrentModelMatchedPool(quotas, activeModelInfo);
+  if (!pool) return null;
+  const wkTag = isEn ? 'Wk' : '周';
+  const poolLabel = String(pool.poolLabel || pool.poolKey || pool.family || (isEn ? 'Model' : '当前池'));
+  const candidates = [];
+  const p5h = readPool5hRemainingPct(pool);
+  if (p5h != null) candidates.push({ pct: p5h, windowTag: '5h' });
+  const pWk = readPoolWeeklyRemainingPct(pool);
+  if (pWk != null) candidates.push({ pct: pWk, windowTag: wkTag });
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => a.pct - b.pct);
+  const tightest = candidates[0];
+  const runnerUp = candidates.length > 1 ? candidates[1] : null;
+  const roundedPct = Math.max(0, Math.min(100, Math.round(tightest.pct)));
+  const winShort = tightest.windowTag === '5h' ? '5h' : isEn ? 'w' : '周';
+  const poolPrefix = isClaudePoolObject(pool)
+    ? `C${winShort}`
+    : isArgonPoolObject(pool)
+      ? `A${winShort}`
+      : `G${winShort}`;
+  const subLabelText = runnerUp
+    ? `${poolLabel} ${tightest.windowTag} · ${runnerUp.windowTag} ${Math.max(0, Math.min(100, Math.round(runnerUp.pct)))}%`
+    : `${poolLabel} · ${tightest.windowTag}`;
+  return {
+    roundedPct,
+    poolPrefix,
+    poolLabel,
+    windowTag: tightest.windowTag,
+    subLabelText,
+  };
+}
+
+/**
+ * 解析胶囊指定配额槽位（`quota_auto` / `current_model_quota` / `gemini_5h` / `gemini_weekly` / `argon_weekly` / `claude_5h` / `claude_weekly`）的整数剩余百分比。
  *
  * @param {object|null|undefined} quotas
  * @param {string} slotKey
+ * @param {object|null|undefined} [activeModelInfo]
  * @returns {number|null}
  */
-export function resolveCapsuleQuotaSlotPct(quotas, slotKey) {
+export function resolveCapsuleQuotaSlotPct(quotas, slotKey, activeModelInfo = null) {
   if (!quotas || typeof quotas !== 'object') return null;
   const pools = Array.isArray(quotas.pools) ? quotas.pools : [];
   const activePool = quotas.activePool || null;
   const weekly = quotas.weekly || null;
+
+  if (slotKey === 'current_model_quota') {
+    const curSum = resolveCurrentModelQuotaSlotSummary(quotas, activeModelInfo);
+    if (curSum && Number.isFinite(curSum.roundedPct)) return curSum.roundedPct;
+    return resolveCapsuleQuotaSlotPct(quotas, 'quota_auto');
+  }
 
   if (slotKey === 'quota_auto') {
     const candidates = [];

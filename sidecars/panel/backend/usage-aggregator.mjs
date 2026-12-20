@@ -1157,6 +1157,211 @@ function buildUsageTrendSeries(
   return { trend, trendStartMs, trendEndMs, trendSeries };
 }
 
+const CONGESTION_RADAR_BUCKETS = 16;
+const CONGESTION_RADAR_MAX_MODELS = 6;
+
+function classifyCongestionLevel({ calls, anomalyCalls, dangerCalls, avgTtftSec, avgTokPerSec }) {
+  if (!(calls > 0)) return 'idle';
+  const errRate = anomalyCalls / calls;
+  if (
+    dangerCalls > 0 ||
+    errRate >= 0.25 ||
+    (avgTtftSec != null && avgTtftSec >= 12) ||
+    (avgTokPerSec != null && avgTokPerSec > 0 && avgTokPerSec < 18)
+  ) {
+    return 'congested';
+  }
+  if (
+    anomalyCalls > 0 ||
+    errRate >= 0.1 ||
+    (avgTtftSec != null && avgTtftSec >= 5) ||
+    (avgTokPerSec != null && avgTokPerSec > 0 && avgTokPerSec < 35)
+  ) {
+    return 'slow';
+  }
+  return 'smooth';
+}
+
+/**
+ * 构建所选时间窗口内各活跃模型的分时段拥堵健康度雷达（PR #171）：
+ * 按 16 个均分时隙统计每模型 TTFT、TPS 与异常重试率，输出 `smooth` / `slow` / `congested` / `idle` 状态矩阵。
+ */
+export function buildModelCongestionRadar(selectedWindowSteps, trendStartMs, trendEndMs, nowMs = Date.now()) {
+  if (!Array.isArray(selectedWindowSteps) || selectedWindowSteps.length === 0) {
+    return {
+      bucketCount: CONGESTION_RADAR_BUCKETS,
+      startMs: Number(trendStartMs || 0),
+      endMs: Number(trendEndMs || nowMs),
+      slotDurationMs: 0,
+      models: [],
+    };
+  }
+  let minStepMs = Infinity;
+  let maxStepMs = 0;
+  for (const s of selectedWindowSteps) {
+    if (s.tMs > 0) {
+      if (s.tMs < minStepMs) minStepMs = s.tMs;
+      if (s.tMs > maxStepMs) maxStepMs = s.tMs;
+    }
+  }
+  const startMs =
+    Number.isFinite(trendStartMs) && trendStartMs > 0
+      ? trendStartMs
+      : Number.isFinite(minStepMs)
+        ? minStepMs
+        : nowMs - 3600_000;
+  const rawEndMs =
+    Number.isFinite(trendEndMs) && trendEndMs > startMs
+      ? trendEndMs
+      : Math.max(maxStepMs, startMs + 60_000);
+  const endMs = Math.max(rawEndMs, startMs + CONGESTION_RADAR_BUCKETS * 60_000);
+  const spanMs = Math.max(1, endMs - startMs);
+  const slotDurationMs = spanMs / CONGESTION_RADAR_BUCKETS;
+
+  const modelMap = new Map();
+  for (const item of selectedWindowSteps) {
+    const tMs = Number(item.tMs || 0);
+    if (!(tMs > 0)) continue;
+    const mInfo = item.mInfo || {};
+    const groupKey = String(mInfo.label || mInfo.key || 'Unknown');
+    let mEntry = modelMap.get(groupKey);
+    if (!mEntry) {
+      const slots = [];
+      for (let i = 0; i < CONGESTION_RADAR_BUCKETS; i += 1) {
+        slots.push({
+          idx: i,
+          startMs: Math.round(startMs + i * slotDurationMs),
+          endMs: Math.round(startMs + (i + 1) * slotDurationMs),
+          calls: 0,
+          ttftSumSec: 0,
+          ttftCount: 0,
+          speedAcc: createSpeedAccumulator(),
+          anomalyCalls: 0,
+          dangerCalls: 0,
+        });
+      }
+      mEntry = {
+        key: String(mInfo.key || groupKey),
+        label: String(mInfo.label || groupKey),
+        shortName: String(mInfo.shortName || mInfo.label || groupKey),
+        family: String(mInfo.family || 'Other'),
+        totalCalls: 0,
+        anomalyCalls: 0,
+        dangerCalls: 0,
+        ttftSumSec: 0,
+        ttftCount: 0,
+        speedAcc: createSpeedAccumulator(),
+        slots,
+      };
+      modelMap.set(groupKey, mEntry);
+    }
+
+    const slotIdx = Math.max(
+      0,
+      Math.min(CONGESTION_RADAR_BUCKETS - 1, Math.floor((tMs - startMs) / slotDurationMs))
+    );
+    const slot = mEntry.slots[slotIdx];
+    mEntry.totalCalls += 1;
+    slot.calls += 1;
+    if (item.ttftSec != null && Number.isFinite(item.ttftSec) && item.ttftSec >= 0) {
+      mEntry.ttftSumSec += item.ttftSec;
+      mEntry.ttftCount += 1;
+      slot.ttftSumSec += item.ttftSec;
+      slot.ttftCount += 1;
+    }
+    if (item.rawStep) {
+      accumulateSpeed(mEntry.speedAcc, item.rawStep);
+      accumulateSpeed(slot.speedAcc, item.rawStep);
+    }
+    if (item.hasAnomaly) {
+      mEntry.anomalyCalls += 1;
+      slot.anomalyCalls += 1;
+    }
+    if (item.isDangerAnomaly) {
+      mEntry.dangerCalls += 1;
+      slot.dangerCalls += 1;
+    }
+  }
+
+  const models = Array.from(modelMap.values())
+    .filter((m) => m.totalCalls > 0)
+    .sort((a, b) => b.totalCalls - a.totalCalls)
+    .slice(0, CONGESTION_RADAR_MAX_MODELS)
+    .map((m) => {
+      let activeSlots = 0;
+      let smoothSlots = 0;
+      let congestedSlots = 0;
+      let slowSlots = 0;
+      const finalizedSlots = m.slots.map((s) => {
+        const avgTtftSec = s.ttftCount > 0 ? roundMetric(s.ttftSumSec / s.ttftCount, 2) : null;
+        const spd = finishSpeed(s.speedAcc);
+        const avgTokPerSec =
+          spd?.tokPerSec != null && Number.isFinite(spd.tokPerSec)
+            ? roundMetric(spd.tokPerSec, 1)
+            : null;
+        const level = classifyCongestionLevel({
+          calls: s.calls,
+          anomalyCalls: s.anomalyCalls,
+          dangerCalls: s.dangerCalls,
+          avgTtftSec,
+          avgTokPerSec,
+        });
+        if (s.calls > 0) {
+          activeSlots += 1;
+          if (level === 'smooth') smoothSlots += 1;
+          else if (level === 'congested') congestedSlots += 1;
+          else if (level === 'slow') slowSlots += 1;
+        }
+        return {
+          idx: s.idx,
+          startMs: s.startMs,
+          endMs: s.endMs,
+          calls: s.calls,
+          avgTtftSec,
+          avgTokPerSec,
+          anomalyCalls: s.anomalyCalls,
+          level,
+        };
+      });
+
+      const avgTtftSec = m.ttftCount > 0 ? roundMetric(m.ttftSumSec / m.ttftCount, 2) : null;
+      const overallSpd = finishSpeed(m.speedAcc);
+      const avgTokPerSec =
+        overallSpd?.tokPerSec != null && Number.isFinite(overallSpd.tokPerSec)
+          ? roundMetric(overallSpd.tokPerSec, 1)
+          : null;
+      const smoothPct = activeSlots > 0 ? Math.round((smoothSlots / activeSlots) * 100) : 100;
+      const status =
+        congestedSlots > 0 && congestedSlots / Math.max(1, activeSlots) >= 0.25
+          ? 'congested'
+          : congestedSlots > 0 || slowSlots / Math.max(1, activeSlots) >= 0.35
+            ? 'slow'
+            : 'smooth';
+
+      return {
+        key: m.key,
+        label: m.label,
+        shortName: m.shortName,
+        family: m.family,
+        totalCalls: m.totalCalls,
+        anomalyCalls: m.anomalyCalls,
+        avgTtftSec,
+        avgTokPerSec,
+        smoothPct,
+        status,
+        slots: finalizedSlots,
+      };
+    });
+
+  return {
+    bucketCount: CONGESTION_RADAR_BUCKETS,
+    startMs: Math.round(startMs),
+    endMs: Math.round(endMs),
+    slotDurationMs: Math.round(slotDurationMs),
+    models,
+  };
+}
+
 function resolveIntradayStepMinutes(spanMs, windowKey = '') {
   if (windowKey !== 'all') {
     if (spanMs < 15 * 60 * 1000) return 1;
@@ -1834,6 +2039,17 @@ export function aggregateMultiWindowUsage({
         if (tMs > 0) {
           if (tMs < earliestSelectedStepMs) earliestSelectedStepMs = tMs;
           if (tMs > latestSelectedStepMs && tMs <= MAX_TREND_TIMESTAMP_MS) latestSelectedStepMs = tMs;
+          const validStepTtft =
+            !st.isCompactionStep &&
+            !st.isImageGenStep &&
+            st.measurementVersion === MEASUREMENT_VERSION &&
+            st.isComplete &&
+            Number.isFinite(st.totalDurationSec) &&
+            Number.isFinite(st.nativeTtftSec) &&
+            st.nativeTtftSec >= 0 &&
+            st.nativeTtftSec <= st.totalDurationSec + 0.01
+              ? st.nativeTtftSec
+              : null;
           selectedWindowSteps.push({
             tMs,
             tokens: stepTotalTokens,
@@ -1846,6 +2062,10 @@ export function aggregateMultiWindowUsage({
             unpricedCalls: unpriced,
             mInfo,
             responseModel: st.responseModel || '',
+            ttftSec: validStepTtft,
+            hasAnomaly: Boolean(st?.anomaly && Number(st.anomaly.count) > 0),
+            isDangerAnomaly: Boolean(st?.anomaly && st.anomaly.severity === 'danger'),
+            rawStep: st,
           });
         }
 
@@ -1925,6 +2145,12 @@ export function aggregateMultiWindowUsage({
     nowMs,
     earliestSelectedStepMs,
     latestSelectedStepMs
+  );
+  const congestionRadar = buildModelCongestionRadar(
+    selectedWindowSteps,
+    trendStartMs,
+    trendEndMs,
+    nowMs
   );
 
   const finalizedPresets = {};
@@ -2074,6 +2300,7 @@ export function aggregateMultiWindowUsage({
     finalizedSelectedAccount,
     finalizedPresets,
     trendSeries,
+    congestionRadar,
     sourcesBreakdown,
     currentYear,
     monthlySeries: finalizedMonthlySeries,
@@ -2453,6 +2680,17 @@ export function aggregateSelectedWindowUsage({
       if (tMs > 0) {
         if (tMs < earliestSelectedStepMs) earliestSelectedStepMs = tMs;
         if (tMs > latestSelectedStepMs && tMs <= MAX_TREND_TIMESTAMP_MS) latestSelectedStepMs = tMs;
+        const validStepTtft =
+          !st.isCompactionStep &&
+          !st.isImageGenStep &&
+          st.measurementVersion === MEASUREMENT_VERSION &&
+          st.isComplete &&
+          Number.isFinite(st.totalDurationSec) &&
+          Number.isFinite(st.nativeTtftSec) &&
+          st.nativeTtftSec >= 0 &&
+          st.nativeTtftSec <= st.totalDurationSec + 0.01
+            ? st.nativeTtftSec
+            : null;
         selectedWindowSteps.push({
           tMs,
           tokens: stepTotalTokens,
@@ -2465,6 +2703,10 @@ export function aggregateSelectedWindowUsage({
           unpricedCalls: unpriced,
           mInfo,
           responseModel: st.responseModel || '',
+          ttftSec: validStepTtft,
+          hasAnomaly: Boolean(st?.anomaly && Number(st.anomaly.count) > 0),
+          isDangerAnomaly: Boolean(st?.anomaly && st.anomaly.severity === 'danger'),
+          rawStep: st,
         });
       }
 
@@ -2536,6 +2778,12 @@ export function aggregateSelectedWindowUsage({
     earliestSelectedStepMs,
     latestSelectedStepMs
   );
+  const congestionRadar = buildModelCongestionRadar(
+    selectedWindowSteps,
+    trendStartMs,
+    trendEndMs,
+    nowMs
+  );
 
   const finalizedSelectedSession = finalizeUsageBucket(selectedSessionBucket);
   const finalizedSelectedAccount = finalizeUsageBucket(selectedAccountBucket);
@@ -2559,6 +2807,7 @@ export function aggregateSelectedWindowUsage({
     finalizedSelectedSession,
     finalizedSelectedAccount,
     trendSeries,
+    congestionRadar,
     sourcesBreakdown,
     modelBreakdown,
     topConversations,
@@ -2706,6 +2955,7 @@ export function aggregateConsumptionPresetBundle(params) {
     session: agg.finalizedSelectedSession,
     account: agg.finalizedSelectedAccount,
     trendSeries: agg.trendSeries,
+    congestionRadar: agg.congestionRadar || null,
     sourcesBreakdown: agg.sourcesBreakdown,
     modelBreakdown: agg.modelBreakdown,
     topConversations: agg.topConversations || [],

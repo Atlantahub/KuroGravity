@@ -241,6 +241,15 @@ function formatCliPreviewSlot(slotKey, slotCtx, isEn) {
         pillPct: pct,
       };
     }
+    case 'current_model_quota': {
+      const pct = quotaPct('current_model_quota', 64);
+      return {
+        prefix: 'G5h ',
+        text: `${pct}%`,
+        tone: 'good',
+        pillPct: pct,
+      };
+    }
     case 'gemini_5h': {
       const pct = quotaPct('gemini_5h', 64);
       return {

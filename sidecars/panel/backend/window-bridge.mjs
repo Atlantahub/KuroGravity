@@ -1213,6 +1213,14 @@ export function createWindowBridgeController(options) {
   let argvConfigured = false;
   let launcherConfigured = false;
   let hasReadOnlyShortcuts = false;
+  let lastProcessPortScanAtMs = 0;
+  let cachedRecoveredPorts = [];
+  let lastSyncClockMs = Date.now();
+  const enableProcessPortFallback =
+    platform === 'win32' &&
+    options?.env === undefined &&
+    options?.homeDir === undefined &&
+    lsRuntimeEndpoint.addr !== 'test.invalid';
   const currentHostProduct = detectCurrentHostProduct({
     env,
     platform,
@@ -1604,6 +1612,109 @@ export function createWindowBridgeController(options) {
     return serverStartPromise;
   }
 
+  const WIN_PRODUCT_BY_IMAGE_NAME = Object.freeze({
+    'antigravity.exe': 'desktop',
+    'antigravity ide.exe': 'ide',
+  });
+  const BROWSER_CDP_WS_URL_RE = /^ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+(\/devtools\/browser\/[a-z0-9-]+)$/i;
+  const PROCESS_PORT_SCAN_COOLDOWN_MS = 15_000;
+
+  async function probeBrowserCdpVersion(port) {
+    try {
+      const { http } = await loadNodeDeps();
+      const raw = await new Promise((resolve, reject) => {
+        const req = http.get(`http://127.0.0.1:${port}/json/version`, (res) => {
+          if (res.statusCode !== 200) {
+            res.resume();
+            reject(new Error(`HTTP ${res.statusCode}`));
+            return;
+          }
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (c) => {
+            body += c;
+            if (body.length > 32768) req.destroy(new Error('Response too large'));
+          });
+          res.on('end', () => resolve(body));
+        });
+        req.setTimeout(900, () => req.destroy(new Error('timeout')));
+        req.on('error', reject);
+      });
+      const payload = JSON.parse(raw);
+      const wsUrl = String(payload?.webSocketDebuggerUrl || '').trim();
+      const ua = String(payload?.['User-Agent'] || '');
+      return Boolean(BROWSER_CDP_WS_URL_RE.test(wsUrl) && /Antigravity|Electron|Chrome/i.test(ua));
+    } catch {
+      return false;
+    }
+  }
+
+  async function recoverWindowsLiveCdpPorts(excludePorts = new Set()) {
+    if (!enableProcessPortFallback) return [];
+    const now = Date.now();
+    if (cachedRecoveredPorts.length > 0) {
+      const alive = [];
+      for (const p of cachedRecoveredPorts) {
+        if (!excludePorts.has(p) && (await probeBrowserCdpVersion(p))) {
+          alive.push(p);
+        }
+      }
+      cachedRecoveredPorts = alive;
+      if (alive.length > 0) return alive;
+    }
+    if (now - lastProcessPortScanAtMs < PROCESS_PORT_SCAN_COOLDOWN_MS) {
+      return [];
+    }
+    lastProcessPortScanAtMs = now;
+    try {
+      const { execFile } = await import('node:child_process');
+      const runCmd = (bin, args) =>
+        new Promise((resolve) => {
+          execFile(
+            bin,
+            args,
+            { encoding: 'utf8', timeout: 2000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+            (err, stdout) => resolve(err ? '' : String(stdout || ''))
+          );
+        });
+      const taskOut = await runCmd('tasklist', ['/FO', 'CSV', '/NH']);
+      if (!taskOut) return [];
+      const targetPids = new Set();
+      for (const line of taskOut.split(/\r?\n/)) {
+        const m = line.match(/^"([^"]+)","(\d+)"/);
+        if (!m) continue;
+        if (WIN_PRODUCT_BY_IMAGE_NAME[m[1].trim().toLowerCase()]) {
+          targetPids.add(m[2]);
+        }
+      }
+      if (!targetPids.size) return [];
+      const netOut = await runCmd('netstat', ['-ano', '-p', 'TCP']);
+      if (!netOut) return [];
+      const candidatePorts = [];
+      const seen = new Set(excludePorts);
+      for (const line of netOut.split(/\r?\n/)) {
+        const m = line.match(/^\s*TCP\s+(127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$/i);
+        if (!m) continue;
+        if (!targetPids.has(m[3])) continue;
+        const port = Number(m[2]);
+        if (Number.isInteger(port) && port > 1024 && port <= 65535 && !seen.has(port)) {
+          seen.add(port);
+          candidatePorts.push(port);
+          if (candidatePorts.length >= 16) break;
+        }
+      }
+      if (!candidatePorts.length) return [];
+      const checks = await Promise.all(
+        candidatePorts.map(async (p) => ((await probeBrowserCdpVersion(p)) ? p : 0))
+      );
+      const recovered = checks.filter((p) => p > 0);
+      cachedRecoveredPorts = recovered;
+      return recovered;
+    } catch {
+      return [];
+    }
+  }
+
   function findActiveDevToolsPorts() {
     const candidates = resolveDevToolsPortCandidates(env, platform, homeDir);
     const ports = [];
@@ -1618,6 +1729,12 @@ export function createWindowBridgeController(options) {
         }
       } catch {
         // 忽略不可读候选文件
+      }
+    }
+    for (const rp of cachedRecoveredPorts) {
+      if (Number.isInteger(rp) && rp > 0 && rp <= 65535 && !seen.has(rp)) {
+        seen.add(rp);
+        ports.push(rp);
       }
     }
     const rawExplicitPorts = String(env?.ANTIGRAVITY_DEVTOOLS_PORT || '').trim();
@@ -2088,7 +2205,18 @@ export function createWindowBridgeController(options) {
         Date.now() - lastLauncherProvisionAtMs >= launcherRecheckIntervalMs);
     const isInitialLauncherPass = lastLauncherProvisionAtMs === 0;
 
-    const cdpPorts = findActiveDevToolsPorts();
+    // 休眠/待机唤醒检测：时钟跳跃超过 25s 时清空旧端口扫描冷却与分类缓存，确保唤醒后立即自愈挂载
+    const nowWallMs = Date.now();
+    if (nowWallMs - lastSyncClockMs > 25_000) {
+      lastProcessPortScanAtMs = 0;
+      targetClassifyCache.clear();
+    }
+    lastSyncClockMs = nowWallMs;
+
+    let cdpPorts = findActiveDevToolsPorts();
+    if (!cdpPorts.length && enableProcessPortFallback) {
+      cdpPorts = await recoverWindowsLiveCdpPorts(new Set());
+    }
     if (!cdpPorts.length) {
       pruneStaleRemoteEndpoints(new Set());
       const provPending = shouldCheckLaunchers
@@ -2106,7 +2234,15 @@ export function createWindowBridgeController(options) {
       return { ok: false, enabled, reason: 'no_devtools_port', injected: 0 };
     }
 
-    const { reachableCount, targets } = await collectAllMainWindowTargets(cdpPorts);
+    let { reachableCount, targets } = await collectAllMainWindowTargets(cdpPorts);
+    if (reachableCount === 0 && enableProcessPortFallback) {
+      const recovered = await recoverWindowsLiveCdpPorts(new Set(cdpPorts));
+      if (recovered.length > 0) {
+        const retryRes = await collectAllMainWindowTargets(recovered);
+        reachableCount = retryRes.reachableCount;
+        targets = retryRes.targets;
+      }
+    }
     if (reachableCount === 0) {
       pruneStaleRemoteEndpoints(new Set());
       const provPending = shouldCheckLaunchers

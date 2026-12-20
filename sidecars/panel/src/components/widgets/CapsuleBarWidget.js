@@ -25,6 +25,7 @@ export const RING_CIRCUMFERENCE = +(2 * Math.PI * RING_RADIUS).toFixed(2);
 
 export const QUOTA_CAPSULE_SLOT_KEYS = new Set([
   'quota_auto',
+  'current_model_quota',
   'gemini_5h',
   'gemini_weekly',
   'argon_weekly',
@@ -344,6 +345,18 @@ export function buildCapsuleSlotContext(
         : null,
     latestPromptTokens: capActive.latestPromptTokens ?? null,
     sessionTokens,
+    activeModel:
+      capActive.activeModelLabel ||
+      activeConv.activeModelLabel ||
+      activeConv.promptCache?.modelLabel ||
+      capActive.recentSteps?.[0]?.modelLabel ||
+      activeConv.recentSteps?.[0]?.modelLabel ||
+      '',
+    activeModelFamily:
+      activeConv.promptCache?.modelFamily ||
+      capActive.recentSteps?.[0]?.family ||
+      activeConv.recentSteps?.[0]?.family ||
+      '',
     quotas: data.quotas,
     promptCache: activeConv.promptCache || null,
     settings: data.settings || null,
@@ -588,6 +601,8 @@ function getCbMetricLabel(metricKey, isEn, style) {
         return 'cost';
       case 'session_tokens':
         return 'tok';
+      case 'current_model_quota':
+        return 'mod';
       default:
         return metricKey;
     }
@@ -610,6 +625,8 @@ function getCbMetricLabel(metricKey, isEn, style) {
         return 'COST';
       case 'session_tokens':
         return 'TOKENS';
+      case 'current_model_quota':
+        return 'MODEL';
       default:
         return String(metricKey || '').toUpperCase();
     }
@@ -630,6 +647,8 @@ function getCbMetricLabel(metricKey, isEn, style) {
         return isEn ? 'Cost' : '费用';
       case 'session_tokens':
         return isEn ? 'Tok' : '总量';
+      case 'current_model_quota':
+        return isEn ? 'Model' : '当前';
       default:
         return '';
     }
@@ -649,6 +668,8 @@ function getCbMetricLabel(metricKey, isEn, style) {
       return isEn ? 'Cost' : '费用';
     case 'session_tokens':
       return isEn ? 'Tok' : '总量';
+    case 'current_model_quota':
+      return isEn ? 'Model' : '当前';
     default:
       return '';
   }

@@ -234,7 +234,7 @@
   font-weight: 500;
 }
 
-/* 顶栏居中碎甲弹代理（Agarmor Divert Proxy）状态胶囊宿主与指示器 */
+/* 顶栏居中折甲楔（折甲楔 · SunderWedge）状态胶囊宿主与指示器 */
 :host(.wm-topbar-armor-host) {
   pointer-events: none;
   margin: 0;
@@ -1569,7 +1569,7 @@
 }
 
 .wm-armor-hover-panel {
-  width: 304px;
+  width: 318px;
   max-width: calc(100vw - 24px);
   padding: 10px 12px;
   border-radius: 10px;

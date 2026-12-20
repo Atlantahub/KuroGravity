@@ -652,7 +652,18 @@ export const ConsumptionView = defineComponent({
       modelsSortSwitch.el,
       topConvsSortSwitch.el,
     ]);
+    const MODEL_RANKING_COLLAPSE_LIMIT = 6;
+    let modelsExpanded = false;
     const modelsListEl = h('div', { className: 'cons-item-list' });
+    const modelsToggleBtn = h('button', {
+      type: 'button',
+      className: 'cons-expand-btn',
+      hidden: true,
+      onclick: () => {
+        modelsExpanded = !modelsExpanded;
+        if (latestSlice) renderConsumptionData(latestSlice);
+      },
+    });
     const topConvsListEl = h('div', { className: 'cons-item-list', hidden: true });
     const workspacesListEl = h('div', { className: 'cons-item-list', hidden: true });
     const topConvsEmptyEl = h('div', {
@@ -666,10 +677,117 @@ export const ConsumptionView = defineComponent({
         rankingSortWrap,
       ]),
       modelsListEl,
+      modelsToggleBtn,
       topConvsListEl,
       workspacesListEl,
       topConvsEmptyEl,
     ]);
+
+    // --- Section 3b: 模型拥堵雷达 (按活跃模型的 16 时隙 TTFT/TPS/异常健康度条) ---
+    const radarTitleSpan = h('span', { text: t('cons.radarTitle') });
+    const radarLegendSmoothEl = h('span', { className: 'cons-radar-legend-item' }, [
+      h('span', { className: 'cons-radar-dot is-smooth' }),
+      h('span', { className: 'cons-radar-legend-text', text: t('cons.radarSmooth') }),
+    ]);
+    const radarLegendSlowEl = h('span', { className: 'cons-radar-legend-item' }, [
+      h('span', { className: 'cons-radar-dot is-slow' }),
+      h('span', { className: 'cons-radar-legend-text', text: t('cons.radarSlow') }),
+    ]);
+    const radarLegendCongestedEl = h('span', { className: 'cons-radar-legend-item' }, [
+      h('span', { className: 'cons-radar-dot is-congested' }),
+      h('span', { className: 'cons-radar-legend-text', text: t('cons.radarCongested') }),
+    ]);
+    const radarLegendIdleEl = h('span', { className: 'cons-radar-legend-item' }, [
+      h('span', { className: 'cons-radar-dot is-idle' }),
+      h('span', { className: 'cons-radar-legend-text', text: t('cons.radarIdle') }),
+    ]);
+    const radarLegendEl = h('div', { className: 'cons-radar-legend' }, [
+      radarLegendSmoothEl,
+      radarLegendSlowEl,
+      radarLegendCongestedEl,
+      radarLegendIdleEl,
+    ]);
+    const radarListEl = h('div', { className: 'cons-radar-list' });
+    const radarPanel = h('section', { className: 'panel cons-radar-panel', hidden: true }, [
+      h('div', { className: 'panel-header cons-radar-head' }, [
+        h('span', { className: 'panel-title' }, [
+          createSvgIcon('pulse', { size: 13 }),
+          radarTitleSpan,
+        ]),
+        radarLegendEl,
+      ]),
+      radarListEl,
+    ]);
+
+    const radarTipTitleEl = h('div', { className: 'cons-radar-tip-title' });
+    const radarTipTimeEl = h('div', { className: 'cons-radar-tip-time text-mono' });
+    const radarTipBodyEl = h('div', { className: 'cons-radar-tip-body text-mono' });
+    const radarTooltipEl = h('div', { className: 'cons-radar-tooltip', hidden: true }, [
+      radarTipTitleEl,
+      radarTipTimeEl,
+      radarTipBodyEl,
+    ]);
+
+    function formatRadarSlotTimeRange(startMs, endMs) {
+      const s = new Date(Number(startMs || 0));
+      const e = new Date(Number(endMs || 0));
+      const pad = (n) => String(n).padStart(2, '0');
+      const sameDay =
+        s.getFullYear() === e.getFullYear() &&
+        s.getMonth() === e.getMonth() &&
+        s.getDate() === e.getDate();
+      const sTime = `${pad(s.getHours())}:${pad(s.getMinutes())}`;
+      const eTime = `${pad(e.getHours())}:${pad(e.getMinutes())}`;
+      const sDate = `${pad(s.getMonth() + 1)}/${pad(s.getDate())}`;
+      const eDate = `${pad(e.getMonth() + 1)}/${pad(e.getDate())}`;
+      return sameDay ? `${sDate} ${sTime} – ${eTime}` : `${sDate} ${sTime} – ${eDate} ${eTime}`;
+    }
+
+    function hideRadarTooltip() {
+      patchAttr(radarTooltipEl, 'hidden', true);
+    }
+
+    function showRadarTooltip(anchorEl, modelLabel, slot) {
+      if (!anchorEl || !slot) return;
+      const statusText =
+        slot.level === 'congested'
+          ? t('cons.radarCongested')
+          : slot.level === 'slow'
+            ? t('cons.radarSlow')
+            : slot.level === 'smooth'
+              ? t('cons.radarSmooth')
+              : t('cons.radarIdle');
+      patchText(radarTipTitleEl, `${modelLabel} · ${statusText}`);
+      patchAttr(radarTooltipEl, 'data-level', slot.level || 'idle');
+      patchText(radarTipTimeEl, formatRadarSlotTimeRange(slot.startMs, slot.endMs));
+      if (slot.calls > 0) {
+        const parts = [t('cons.callsCount', { calls: slot.calls })];
+        if (slot.avgTtftSec != null) parts.push(`TTFT ${formatMetric(slot.avgTtftSec, 's')}`);
+        if (slot.avgTokPerSec != null) parts.push(formatSpeedMetric(slot.avgTokPerSec, ' tok/s'));
+        if (slot.anomalyCalls > 0) {
+          parts.push(t('cons.radarAnomalyCount', { count: slot.anomalyCalls }));
+        }
+        patchText(radarTipBodyEl, parts.join(' · '));
+      } else {
+        patchText(radarTipBodyEl, t('cons.radarNoSamples'));
+      }
+      patchAttr(radarTooltipEl, 'hidden', false);
+      const rootRect = rootEl.getBoundingClientRect?.() || { left: 0, top: 0, width: 360, height: 600 };
+      const anchorRect = anchorEl.getBoundingClientRect?.() || { left: 0, top: 0, bottom: 0, width: 12 };
+      const tipW = Number(radarTooltipEl.offsetWidth || 0) || 210;
+      const tipH = Number(radarTooltipEl.offsetHeight || 0) || 68;
+      const rootW = rootRect.width > 0 ? rootRect.width : 360;
+      const rootH = rootRect.height > 0 ? rootRect.height : 600;
+      const cx = anchorRect.left - rootRect.left + anchorRect.width / 2;
+      const leftPx = Math.max(8, Math.min(Math.max(8, rootW - tipW - 8), cx - tipW / 2));
+      const aboveTop = anchorRect.top - rootRect.top - tipH - 8;
+      const topPx =
+        aboveTop >= 6
+          ? aboveTop
+          : Math.min(Math.max(6, rootH - tipH - 6), anchorRect.bottom - rootRect.top + 8);
+      radarTooltipEl.style.left = `${Math.round(leftPx)}px`;
+      radarTooltipEl.style.top = `${Math.round(topPx)}px`;
+    }
 
     // --- Section 4: 客户端来源列表 ---
     const sourcesTitleSpan = h('span', { className: 'panel-title', text: t('cons.clientSources') });
@@ -983,6 +1101,7 @@ export const ConsumptionView = defineComponent({
         overviewPanel,
         safetyAuditPanel,
         trendPanel,
+        radarPanel,
         rankingPanel,
         sourcesPanel,
         monthlyPanel,
@@ -993,11 +1112,15 @@ export const ConsumptionView = defineComponent({
       contentEl: scrollInner,
       className: 'view-pane',
     });
-    viewScrollbar.el.addEventListener?.('scroll', hideBreakdownPopover, { passive: true });
+    viewScrollbar.el.addEventListener?.('scroll', () => {
+      hideBreakdownPopover();
+      hideRadarTooltip();
+    }, { passive: true });
 
     const rootEl = h('div', { className: 'cons-view-stage' }, [
       viewScrollbar.el,
       breakdownPopoverEl,
+      radarTooltipEl,
     ]);
 
     const {
@@ -1105,6 +1228,7 @@ export const ConsumptionView = defineComponent({
       const renderTuple = [
         locale,
         slice.displayCurrency || 'auto',
+        slice.tokenUnitMode || 'compact',
         slice.fxRatesUpdatedAtMs || 0,
         slice.safetyAudit?.enabled ? Number(slice.safetyAudit?.totalCalls || 0) : -1,
         slice.range,
@@ -1120,9 +1244,11 @@ export const ConsumptionView = defineComponent({
         preset?.label || rangeInfo.label,
         acct,
         cons.trendSeries,
+        cons.congestionRadar,
         slice.modelBreakdown,
         activeRankingTab,
         modelsSortBy,
+        modelsExpanded,
         cons.topConversations,
         topConvsSortBy,
         cons.sourcesBreakdown,
@@ -1209,7 +1335,7 @@ export const ConsumptionView = defineComponent({
       });
 
       // 2-5. 统一解析展示模式与全局确定性模型配色映射（确保趋势浮层、模型排行圆点、客户端来源条、月度堆叠柱四处完全同色）
-      const localeSig = `${i18nStore.getState().locale}:${slice.displayCurrency || 'auto'}:${slice.fxRatesUpdatedAtMs || 0}`;
+      const localeSig = `${i18nStore.getState().locale}:${slice.displayCurrency || 'auto'}:${slice.tokenUnitMode || 'compact'}:${slice.fxRatesUpdatedAtMs || 0}`;
       const displaySettings = {
         modelDisplayMode: normalizeModelDisplayMode(
           slice.modelDisplayMode,
@@ -1460,7 +1586,23 @@ export const ConsumptionView = defineComponent({
         !tabSwitched &&
         nextSortSig !== lastAnimatedSortSig;
 
-      patchKeyedList(modelsListEl, models, {
+      const visibleModels =
+        !modelsExpanded && models.length > MODEL_RANKING_COLLAPSE_LIMIT
+          ? models.slice(0, MODEL_RANKING_COLLAPSE_LIMIT)
+          : models;
+      const hiddenModelsCount = Math.max(0, models.length - MODEL_RANKING_COLLAPSE_LIMIT);
+      const showModelsToggle = showModelsTab && hiddenModelsCount > 0;
+      patchAttr(modelsToggleBtn, 'hidden', !showModelsToggle);
+      if (showModelsToggle) {
+        patchText(
+          modelsToggleBtn,
+          modelsExpanded
+            ? t('cons.modelsCollapseBtn')
+            : t('cons.modelsExpandBtn', { count: hiddenModelsCount })
+        );
+      }
+
+      patchKeyedList(modelsListEl, visibleModels, {
         keyFn: (m) => m.displayText || m.label || m.shortName,
         sigFn: (m) =>
           `${localeSig}:${modelsSortBy}:${m.displayText}:${m.displayTitle}:${m.totalTokens}:${m.inputTokens}:${m.cacheReadTokens}:${m.responseTokens}:${m.thinkingTokens}:${m.costUsd}:${m.unpricedCalls}:${m.calls}:${m.avgTokPerSec ?? ''}:${m.avgTtftSec ?? ''}:${m.cacheHitPct ?? ''}:${modelsTotalTok}:${modelsTotalCost.toFixed(4)}:${modelsTotalCalls}:${modelsMaxAvgTps}`,
@@ -1474,6 +1616,54 @@ export const ConsumptionView = defineComponent({
           );
         },
       });
+
+      // 3b. 同步模型拥堵雷达卡片
+      const radar = cons.congestionRadar;
+      const radarModels = Array.isArray(radar?.models) ? radar.models : [];
+      patchAttr(radarPanel, 'hidden', radarModels.length === 0);
+      if (radarModels.length > 0) {
+        patchKeyedList(radarListEl, radarModels, {
+          keyFn: (rm) => rm.key || rm.label,
+          sigFn: (rm) => {
+            const slotSig = (rm.slots || []).map((s) => `${s.level[0]}${s.calls}`).join('');
+            return `${localeSig}:${rm.key}:${rm.label}:${rm.totalCalls}:${rm.smoothPct}:${rm.avgTtftSec ?? ''}:${rm.avgTokPerSec ?? ''}:${slotSig}`;
+          },
+          createRow: () => {
+            const dotEl = h('span', { className: 'cons-radar-status-dot' });
+            const nameEl = h('span', { className: 'cons-radar-model-name' });
+            const slotsEl = h('div', { className: 'cons-radar-slots' });
+            const metaEl = h('span', { className: 'cons-radar-model-meta text-mono' });
+            const rowEl = h('div', { className: 'cons-radar-row' }, [
+              h('div', { className: 'cons-radar-model-col' }, [dotEl, nameEl]),
+              slotsEl,
+              metaEl,
+            ]);
+            return { el: rowEl, refs: { rowEl, dotEl, nameEl, slotsEl, metaEl } };
+          },
+          updateRow: (refs, rm) => {
+            patchAttr(refs.dotEl, 'class', `cons-radar-status-dot is-${rm.status || 'smooth'}`);
+            patchText(refs.nameEl, rm.shortName || rm.label);
+            patchAttr(refs.nameEl, 'title', rm.label || rm.shortName || '');
+            const metaParts = [];
+            if (rm.avgTtftSec != null) metaParts.push(formatMetric(rm.avgTtftSec, 's'));
+            if (rm.avgTokPerSec != null) metaParts.push(formatSpeedMetric(rm.avgTokPerSec, ' t/s'));
+            if (metaParts.length === 0) metaParts.push(`${rm.smoothPct ?? 100}%`);
+            patchText(refs.metaEl, metaParts.join(' · '));
+            while (refs.slotsEl.firstChild) refs.slotsEl.removeChild(refs.slotsEl.firstChild);
+            const slots = Array.isArray(rm.slots) ? rm.slots : [];
+            for (const slot of slots) {
+              const cell = h('span', {
+                className: `cons-radar-cell is-${slot.level || 'idle'}`,
+              });
+              cell.onmouseenter = () => showRadarTooltip(cell, rm.shortName || rm.label, slot);
+              cell.onmouseleave = hideRadarTooltip;
+              refs.slotsEl.appendChild(cell);
+            }
+          },
+        });
+      } else {
+        hideRadarTooltip();
+      }
 
       const topConvsBaseTokens =
         totalTokens > 0
@@ -1670,6 +1860,7 @@ export const ConsumptionView = defineComponent({
         quotaPools: st.telemetry?.quotas?.pools,
         weeklyLimitMode: st.telemetry?.settings?.weeklyLimitMode,
         displayCurrency: st.telemetry?.settings?.displayCurrency || 'auto',
+        tokenUnitMode: st.telemetry?.settings?.tokenUnitMode || 'compact',
         fxRatesUpdatedAtMs: st.telemetry?.fxRates?.updatedAtMs || 0,
         safetyAudit: st.telemetry?.safetyAudit,
         consumption: st.telemetry?.consumption,
@@ -1765,6 +1956,11 @@ export const ConsumptionView = defineComponent({
         options: getTopConvsSortOptions(),
       });
       patchText(topConvsEmptyEl, t('cons.topConvsEmpty'));
+      patchText(radarTitleSpan, t('cons.radarTitle'));
+      patchText(radarLegendSmoothEl.lastChild, t('cons.radarSmooth'));
+      patchText(radarLegendSlowEl.lastChild, t('cons.radarSlow'));
+      patchText(radarLegendCongestedEl.lastChild, t('cons.radarCongested'));
+      patchText(radarLegendIdleEl.lastChild, t('cons.radarIdle'));
       patchText(sourcesTitleSpan, t('cons.clientSources'));
       patchText(sourcesHoverHint, t('cons.hoverModelsHint'));
       patchText(monthlyTitleSpan, t('cons.monthlyTitle'));
@@ -1790,6 +1986,7 @@ export const ConsumptionView = defineComponent({
     onCleanup(() => {
       clearConsAnimTimers();
       hideBreakdownPopover();
+      hideRadarTooltip();
       unsub();
       unsubView();
       unsubI18n();

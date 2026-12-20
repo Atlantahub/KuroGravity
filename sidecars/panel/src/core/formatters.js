@@ -9,6 +9,7 @@ import {
   normalizeDisplayCurrency,
   normalizeModelDisplayMode,
   normalizeOrchestratorIdMode,
+  normalizeTokenUnitMode,
 } from '../../shared/settings-normalization.mjs';
 import {
   classifyCacheTier,
@@ -16,6 +17,8 @@ import {
   classifyStepCostTier,
   classifyTtftTier,
   formatCompactTokens,
+  getEffectiveTokenUnit,
+  setTokenUnitRuntime,
 } from '../../shared/telemetry-display-rules.mjs';
 
 const EN_MONTH_SHORT = Object.freeze([
@@ -87,9 +90,27 @@ export function getTtftToneClass(ttftSec) {
 
 export const formatTokens = formatCompactTokens;
 
+let activeTokenUnitMode = 'compact';
+
+export function setTokenUnitModeRuntime(mode) {
+  if (mode !== undefined) {
+    activeTokenUnitMode = normalizeTokenUnitMode(mode);
+  }
+  setTokenUnitRuntime(activeTokenUnitMode, !isEnglishLocale());
+}
+
+export function getActiveTokenUnitMode() {
+  return activeTokenUnitMode;
+}
+
 export function formatTokensPrecise(num) {
   const n = Number(num || 0);
   if (n <= 0) return '0';
+  if (getEffectiveTokenUnit() === 'cjk') {
+    if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(2)}亿`;
+    if (n >= 10_000) return `${(n / 10_000).toFixed(2)}万`;
+    return String(Math.round(n));
+  }
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;

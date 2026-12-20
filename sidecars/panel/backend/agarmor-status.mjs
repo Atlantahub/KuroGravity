@@ -1,22 +1,94 @@
 /**
- * @fileoverview 碎甲弹（agarmor divert）本地回环代理健康探测与节流缓存模块。
+ * @fileoverview 折甲楔 · SunderWedge（agarmor divert）本地回环代理健康探测与节流缓存模块。
  *
  * 直接通过 127.0.0.1 无代理回环请求探测 `/__agarmor_health`（兼容回退 `/__agarmor_alive`），
  * 提取端口、工作模式、出口链路、整形/请求计数、运行时长与探活延迟，供顶栏居中 HUD 实时展示。
  */
 
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export const DEFAULT_AGARMOR_DIVERT_PORT = 50100;
 const AGARMOR_PROBE_TTL_MS = 2500;
 const AGARMOR_PROBE_TIMEOUT_MS = 650;
+const AGARMOR_AUTO_HEAL_COOLDOWN_MS = 20000;
 
 let cachedStatus = null;
 let cachedAtMs = 0;
 let inFlightProbe = null;
+let lastAutoHealAtMs = 0;
+
+export function resolveAgarmorCliEntry({
+  env = process.env,
+  existsFn = existsSync,
+  readFileFn = readFileSync,
+} = {}) {
+  const directCli = env?.AGARMOR_CLI_PATH ? String(env.AGARMOR_CLI_PATH).trim() : '';
+  if (directCli && existsFn(directCli)) return directCli;
+
+  const rootEnv = env?.AGARMOR_ROOT ? String(env.AGARMOR_ROOT).trim() : '';
+  if (rootEnv) {
+    const fromRoot = join(rootEnv, 'bin', 'agarmor.mjs');
+    if (existsFn(fromRoot)) return fromRoot;
+  }
+
+  const home = homedir();
+  if (home) {
+    const hooksJsonPath = join(home, '.gemini', 'config', 'hooks.json');
+    try {
+      if (existsFn(hooksJsonPath)) {
+        const parsed = JSON.parse(readFileFn(hooksJsonPath, 'utf8'));
+        const stack = [parsed];
+        while (stack.length) {
+          const cur = stack.pop();
+          if (typeof cur === 'string') {
+            const m = cur.match(
+              /([A-Za-z]:[\\/][^"'\r\n]+?[\\/]state[\\/]hooks[\\/][^"'\r\n]+?\.cjs|\/[^"'\r\n]+?\/state\/hooks\/[^"'\r\n]+?\.cjs)/i
+            );
+            if (m && m[1]) {
+              const kitRoot = resolve(dirname(m[1].trim()), '..', '..');
+              const candidate = join(kitRoot, 'bin', 'agarmor.mjs');
+              if (existsFn(candidate)) return candidate;
+            }
+          } else if (Array.isArray(cur)) {
+            for (const item of cur) stack.push(item);
+          } else if (cur && typeof cur === 'object') {
+            for (const val of Object.values(cur)) stack.push(val);
+          }
+        }
+      }
+    } catch {
+      // 忽略 hooks.json 解析失败
+    }
+  }
+  return '';
+}
+
+function triggerAgarmorAutoEnsure({ force = false, env = process.env } = {}) {
+  if (env?.AGARMOR_DISABLE_AUTO_HEAL === '1') return false;
+  const now = Date.now();
+  if (!force && now - lastAutoHealAtMs < AGARMOR_AUTO_HEAL_COOLDOWN_MS) return false;
+  const cliEntry = resolveAgarmorCliEntry({ env });
+  if (!cliEntry) return false;
+
+  lastAutoHealAtMs = now;
+  try {
+    const kitRoot = resolve(dirname(cliEntry), '..');
+    const child = spawn(process.execPath, [cliEntry, 'divert', 'ensure'], {
+      detached: true,
+      stdio: 'ignore',
+      cwd: kitRoot,
+      windowsHide: true,
+    });
+    child.unref?.();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function parseValidPort(raw) {
   const n = Number(raw);
@@ -380,6 +452,9 @@ export async function getAgarmorProxyStatus({
   }
   inFlightProbe = probeAgarmorDivertOnce({ port, timeoutMs })
     .then((res) => {
+      if (!res.alive) {
+        triggerAgarmorAutoEnsure();
+      }
       cachedStatus = res;
       cachedAtMs = Date.now();
       return res;
@@ -416,12 +491,28 @@ export async function setAgarmorProxyEnabled({
   if (typeof conversationId === 'string' && conversationId.trim()) {
     body.conversationId = conversationId.trim().toLowerCase();
   }
-  const toggleRes = await httpPostFn(
+  let toggleRes = await httpPostFn(
     targetPort,
     '/__agarmor_toggle',
     body,
     timeoutMs
   );
+  // 若代理进程离线且处于默认回环链路，主动触发 divert ensure 自愈并轮询等待上线后补发一次切换请求
+  if (
+    !toggleRes.ok &&
+    httpPostFn === loopbackHttpPostJson &&
+    httpGetFn === loopbackHttpGet &&
+    triggerAgarmorAutoEnsure({ force: true })
+  ) {
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 450));
+      const check = await probeAgarmorDivertOnce({ port: targetPort, timeoutMs: 500, httpGetFn });
+      if (check.alive) {
+        toggleRes = await httpPostFn(targetPort, '/__agarmor_toggle', body, timeoutMs);
+        break;
+      }
+    }
+  }
   clearAgarmorProxyStatusMemo();
   const freshStatus = await probeAgarmorDivertOnce({
     port: targetPort,

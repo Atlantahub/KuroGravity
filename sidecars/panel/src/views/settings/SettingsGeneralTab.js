@@ -36,6 +36,7 @@ import {
   CURRENCY_META,
   DISPLAY_CURRENCIES,
   normalizeDisplayCurrency,
+  normalizeTokenUnitMode,
 } from '../../../shared/settings-normalization.mjs';
 
 function getDisplayCurrencyOptions() {
@@ -45,6 +46,14 @@ function getDisplayCurrencyOptions() {
       const m = CURRENCY_META[code];
       return { value: code, label: `${m.code} (${m.symbol})` };
     }),
+  ];
+}
+
+function getTokenUnitOptions() {
+  return [
+    { value: 'compact', label: t('settings.gen.tokenUnitCompact') },
+    { value: 'cjk', label: t('settings.gen.tokenUnitCjk') },
+    { value: 'auto', label: t('settings.gen.tokenUnitAuto') },
   ];
 }
 
@@ -90,6 +99,7 @@ export const SettingsGeneralTab = defineComponent({
   setup({ props, onCleanup }) {
     let draftLanguage = 'auto';
     let draftDisplayCurrency = 'auto';
+    let draftTokenUnitMode = 'compact';
     let draftThemeAccent = 'host';
     let draftFontScale = 'md';
     let draftModernUi = true;
@@ -595,6 +605,14 @@ export const SettingsGeneralTab = defineComponent({
       className: 'settings-hint-text',
       text: t('settings.gen.fxFallback'),
     });
+    const tokenUnitLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.gen.tokenUnitLabel'),
+    });
+    const tokenUnitHintEl = h('span', {
+      className: 'settings-hint-text',
+      text: t('settings.gen.tokenUnitHint'),
+    });
     const accentLabelEl = h('span', {
       className: 'form-label',
       text: t('settings.gen.themeAccent'),
@@ -650,6 +668,30 @@ export const SettingsGeneralTab = defineComponent({
         showAppearanceFeedback(t('settings.saving'), 0);
         try {
           await saveSettingsPatch({ displayCurrency: nextCur });
+          if (saveToken === appearanceSaveSeq) {
+            showAppearanceFeedback(t('settings.saved'), 1500);
+          }
+        } catch {
+          if (latestSettings) renderSettings(latestSettings);
+          if (saveToken === appearanceSaveSeq) {
+            showAppearanceFeedback(t('settings.saveFailed'), 2500);
+          }
+        }
+      },
+    });
+
+    const tokenUnitSelect = CustomSelect({
+      ariaLabel: t('settings.gen.tokenUnitLabel'),
+      modelValue: draftTokenUnitMode,
+      options: getTokenUnitOptions(),
+      onUpdateModelValue: async (val) => {
+        const nextUnit = normalizeTokenUnitMode(val);
+        draftTokenUnitMode = nextUnit;
+        tokenUnitSelect.setProps({ modelValue: nextUnit });
+        const saveToken = ++appearanceSaveSeq;
+        showAppearanceFeedback(t('settings.saving'), 0);
+        try {
+          await saveSettingsPatch({ tokenUnitMode: nextUnit });
           if (saveToken === appearanceSaveSeq) {
             showAppearanceFeedback(t('settings.saved'), 1500);
           }
@@ -757,6 +799,7 @@ export const SettingsGeneralTab = defineComponent({
       ]),
       h('div', { className: 'form-row' }, [langLabelEl, languageSwitch.el]),
       h('div', { className: 'form-row' }, [currencyLabelEl, currencySelect.el, currencyHintEl]),
+      h('div', { className: 'form-row' }, [tokenUnitLabelEl, tokenUnitSelect.el, tokenUnitHintEl]),
       h('div', { className: 'form-row' }, [accentLabelEl, themeColorPicker.el]),
       h('div', { className: 'form-row' }, [fontLabelEl, fontScaleSwitch.el, fontHintEl]),
       h('div', { className: 'form-row' }, [modernUiLabelEl, modernUiSwitch.el, modernUiHintEl]),
@@ -832,6 +875,7 @@ export const SettingsGeneralTab = defineComponent({
       }
       draftLanguage = normalizeI18nLanguage(settings.language);
       draftDisplayCurrency = normalizeDisplayCurrency(settings.displayCurrency);
+      draftTokenUnitMode = normalizeTokenUnitMode(settings.tokenUnitMode);
       draftThemeAccent = normalizeClientThemeAccent(settings.themeAccent);
       draftFontScale = normalizeClientFontScale(settings.fontScale);
       draftModernUi = resolveSettingsModernUi(settings);
@@ -844,6 +888,11 @@ export const SettingsGeneralTab = defineComponent({
         ariaLabel: t('settings.gen.currencyLabel'),
         modelValue: draftDisplayCurrency,
         options: getDisplayCurrencyOptions(),
+      });
+      tokenUnitSelect.setProps({
+        ariaLabel: t('settings.gen.tokenUnitLabel'),
+        modelValue: draftTokenUnitMode,
+        options: getTokenUnitOptions(),
       });
       themeColorPicker.refs.setValue(draftThemeAccent);
       fontScaleSwitch.setProps({
@@ -938,6 +987,8 @@ export const SettingsGeneralTab = defineComponent({
       patchText(langLabelEl, t('settings.gen.language'));
       patchText(currencyLabelEl, t('settings.gen.currencyLabel'));
       renderFxStatus(latestFxRates);
+      patchText(tokenUnitLabelEl, t('settings.gen.tokenUnitLabel'));
+      patchText(tokenUnitHintEl, t('settings.gen.tokenUnitHint'));
       patchText(accentLabelEl, t('settings.gen.themeAccent'));
       patchText(fontLabelEl, t('settings.gen.fontScale'));
       patchText(fontHintEl, t('settings.gen.fontHint'));
@@ -956,6 +1007,11 @@ export const SettingsGeneralTab = defineComponent({
         ariaLabel: t('settings.gen.currencyLabel'),
         modelValue: draftDisplayCurrency,
         options: getDisplayCurrencyOptions(),
+      });
+      tokenUnitSelect.setProps({
+        ariaLabel: t('settings.gen.tokenUnitLabel'),
+        modelValue: draftTokenUnitMode,
+        options: getTokenUnitOptions(),
       });
       themeColorPicker.refs.refreshLabels();
       fontScaleSwitch.setProps({
@@ -984,6 +1040,7 @@ export const SettingsGeneralTab = defineComponent({
       suiteI18nSwitch.destroy();
       languageSwitch.destroy();
       currencySelect.destroy();
+      tokenUnitSelect.destroy();
       themeColorPicker.destroy();
       fontScaleSwitch.destroy();
       modernUiSwitch.destroy();

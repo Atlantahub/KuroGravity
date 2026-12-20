@@ -19,6 +19,7 @@ import {
   resolveModelDisplayInfo,
   speedReasonText,
 } from '../core/formatters.js';
+import { getStepSelectionKey } from '../core/stepInspector.js';
 import { t } from '../i18n/index.js';
 import {
   DEFAULT_STEP_TABLE_COLUMNS,
@@ -459,8 +460,10 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
     key: 'cache',
     thLabel: () => t('stepCol.cache.th'),
     optLabel: () => t('stepCol.cache.opt'),
-    sigPart: (st) =>
-      `${st.cacheHitPct ?? 0}:${(st.inputTokens || 0) + (st.cacheReadTokens || 0) > 0 ? 1 : 0}`,
+    sigPart: (st, ctx) => {
+      const miss = ctx?.cacheMissMap?.get(getStepSelectionKey(st)) || null;
+      return `${st.cacheHitPct ?? 0}:${(st.inputTokens || 0) + (st.cacheReadTokens || 0) > 0 ? 1 : 0}:${miss ? `${miss.reason}:${miss.missedTokens}` : ''}`;
+    },
     sortValue: (st) => {
       const prompt = Number(st?.inputTokens || 0) + Number(st?.cacheReadTokens || 0);
       return prompt > 0 ? finiteSortNum(st?.cacheHitPct ?? 0) : null;
@@ -470,10 +473,16 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
         className: 'cell-value tone-muted',
         style: 'font-size: var(--fs-base-sm);',
       });
-      const td = h('td', {}, [valEl]);
-      return { td, refs: { td, valEl } };
+      const missBadgeEl = h('span', {
+        className: 'step-cache-miss-badge',
+        hidden: true,
+        text: '!',
+      });
+      const wrapEl = h('span', { className: 'step-cache-cell-wrap' }, [valEl, missBadgeEl]);
+      const td = h('td', {}, [wrapEl]);
+      return { td, refs: { td, valEl, missBadgeEl, wrapEl } };
     },
-    updateCell: (refs, st) => {
+    updateCell: (refs, st, ctx) => {
       const promptTokens = Number(st.inputTokens || 0) + Number(st.cacheReadTokens || 0);
       patchText(refs.valEl, formatCachePct(st.cacheHitPct ?? 0));
       patchAttr(
@@ -481,6 +490,18 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
         'class',
         `cell-value ${getCacheToneClass(st.cacheHitPct ?? 0, promptTokens)}`
       );
+      const miss = ctx?.cacheMissMap?.get(getStepSelectionKey(st)) || null;
+      if (refs.missBadgeEl) {
+        patchAttr(refs.missBadgeEl, 'hidden', !miss);
+        if (miss) {
+          patchText(refs.missBadgeEl, t(`steps.cacheMissShort.${miss.reason}`));
+          patchAttr(
+            refs.missBadgeEl,
+            'class',
+            `step-cache-miss-badge is-${miss.severity === 'danger' ? 'danger' : 'warn'}`
+          );
+        }
+      }
     },
   },
 

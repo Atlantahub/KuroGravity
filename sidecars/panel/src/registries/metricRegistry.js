@@ -30,6 +30,7 @@ import {
   hasArgonWeeklyQuotaPool,
   hasClaudeQuotaPool,
   resolveCapsuleQuotaSlotPct,
+  resolveCurrentModelQuotaSlotSummary,
 } from '../../shared/telemetry-display-rules.mjs';
 
 export {
@@ -481,9 +482,15 @@ export function resolveCapsuleMetricPresentation(metricKey, slotCtx, ringCircumf
 
   const quotaSum = !slotCtx.hasTelemetry
     ? null
-    : metricKey === 'quota_auto'
-      ? resolveQuotaCapsuleSummary(slotCtx.quotas)
-      : resolveSpecificQuotaSlotSummary(slotCtx.quotas, metricKey);
+    : metricKey === 'current_model_quota'
+      ? resolveCurrentModelQuotaSlotSummary(
+          slotCtx.quotas,
+          { model: slotCtx.activeModel, family: slotCtx.activeModelFamily },
+          { isEn: isEnglishLocale() }
+        ) || resolveQuotaCapsuleSummary(slotCtx.quotas)
+      : metricKey === 'quota_auto'
+        ? resolveQuotaCapsuleSummary(slotCtx.quotas)
+        : resolveSpecificQuotaSlotSummary(slotCtx.quotas, metricKey);
   const hasQuotaPct = Boolean(quotaSum && Number.isFinite(quotaSum.roundedPct));
   const clampedPct = hasQuotaPct ? Math.max(0, Math.min(100, quotaSum.roundedPct)) : 0;
   const quotaDashOffset = hasQuotaPct

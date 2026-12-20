@@ -332,7 +332,7 @@ export function mountWindowOverlay() {
   let patchedTopbarActionToolbar = null;
   let patchedTopbarActionToolbarPrevMargin = '';
 
-  // 顶栏居中独立「碎甲弹代理（Agarmor Divert）」实时状态 HUD 宿主
+  // 顶栏居中独立「折甲楔 · SunderWedge」实时状态 HUD 宿主
   const topbarArmorHost = document.createElement('div');
   topbarArmorHost.id = TOPBAR_ARMOR_HOST_ID;
   topbarArmorHost.className = 'wm-capsule-host wm-topbar-armor-host';
@@ -1827,7 +1827,7 @@ export function mountWindowOverlay() {
     [quotaHoverBodyEl]
   );
 
-  // 顶栏居中碎甲弹代理（Agarmor Divert）悬浮状态详情卡片
+  // 顶栏居中折甲楔代理（SunderWedge Divert）悬浮状态详情卡片
   const armorHoverBodyEl = h('div', {
     className: 'wm-armor-pop-body',
     'data-agy-zh-guard': '1',
@@ -3852,7 +3852,7 @@ export function mountWindowOverlay() {
       ]);
       children.push(switchRowEl);
 
-      // 仅在退弹（isPass）状态下才显示「旧会话去头」，且严格按当前窗口会话 ID 独立开关
+      // 仅在退楔（isPass）状态下才显示「旧会话去头」，且严格按当前窗口会话 ID 独立开关
       if (isPass) {
         const hasSession = Boolean(currentCid);
         const cleanLabel = hasSession

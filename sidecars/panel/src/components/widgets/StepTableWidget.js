@@ -18,12 +18,13 @@ import {
   buildStepCompactionDiagnostic,
   buildStepTimingDiagnostic,
   formatMetric,
+  formatTokensPrecise,
   formatUsd,
   hasStepTimingData,
   resolveModelDisplayInfo,
   speedReasonText,
 } from '../../core/formatters.js';
-import { getStepSelectionKey } from '../../core/stepInspector.js';
+import { annotateStepCacheMisses, getStepSelectionKey } from '../../core/stepInspector.js';
 import { getEffectiveLocale, t } from '../../i18n/index.js';
 import { createSvgIcon, patchSvgIcon } from '../../icons/SvgIcon.js';
 import {
@@ -882,6 +883,50 @@ export const StepTableWidget = defineComponent({
       return null;
     }
 
+    function buildStepCacheMissDiagnostic(st, miss) {
+      if (!st || !miss) return null;
+      const reasonTitle = t(`steps.cacheMissReason.${miss.reason}`);
+      const rows = [
+        {
+          text: t('steps.cacheMissRowMissed'),
+          value: formatTokensPrecise(miss.missedTokens),
+          toneClass: miss.severity === 'danger' ? 'tone-danger' : 'tone-warn',
+        },
+        {
+          text: t('steps.cacheMissRowHit'),
+          value: `${miss.cacheHitPct}% (${formatTokensPrecise(miss.cacheReadTokens)} / ${formatTokensPrecise(miss.prevPromptTokens)})`,
+        },
+      ];
+      if (miss.reason === 'ttl_expired' && miss.gapSec != null) {
+        const gapMin = miss.gapSec >= 60 ? `${(miss.gapSec / 60).toFixed(1)}m` : `${miss.gapSec}s`;
+        const ttlMin = miss.ttlSec >= 60 ? `${Math.round(miss.ttlSec / 60)}m` : `${miss.ttlSec}s`;
+        rows.push({
+          text: t('steps.cacheMissRowGap'),
+          value: `${gapMin} (> ${ttlMin})`,
+          toneClass: 'tone-warn',
+        });
+      } else if (miss.reason === 'model_switch' && miss.prevModel && miss.currModel) {
+        rows.push({
+          text: t('steps.cacheMissRowSwitch'),
+          value: `${miss.prevModel} -> ${miss.currModel}`,
+        });
+      }
+      if (miss.extraCostUsd > 0.0001) {
+        rows.push({
+          text: t('steps.cacheMissRowCost'),
+          value: `+${formatUsd(miss.extraCostUsd, { precise: true })}`,
+          toneClass: 'tone-warn',
+        });
+      }
+      return {
+        severity: miss.severity === 'danger' ? 'danger' : 'timing',
+        title: `${t('steps.cacheMissTipTitle')} · ${reasonTitle}`,
+        sub: t(`steps.cacheMissDesc.${miss.reason}`),
+        rows,
+        hint: t('steps.cacheMissHint'),
+      };
+    }
+
     function moveAlongTurnRail(event) {
       const { badge, prompt, rowDiagGetter, timingDiagGetter } = hoverRows.get(this);
       const rect = this.getBoundingClientRect?.();
@@ -1580,6 +1625,10 @@ export const StepTableWidget = defineComponent({
             hoverTd.onmouseleave = leaveStepCell;
           }
 
+          const cacheMissDiag = cellCtx.cacheMissMap?.get(getStepSelectionKey(st)) || null;
+          const cacheMissDiagGetter = cacheMissDiag
+            ? () => buildStepCacheMissDiagnostic(st, cacheMissDiag)
+            : null;
           if (!refs.timingHoverTds) refs.timingHoverTds = new Set();
           const nextTimingTds = new Set();
           if (timingDiagGetter) {
@@ -1595,6 +1644,20 @@ export const StepTableWidget = defineComponent({
               });
               timingTd.onmouseenter = enterTimingCell;
               timingTd.onmouseleave = leaveTimingCell;
+            }
+          }
+          if (cacheMissDiagGetter) {
+            const cacheTd = refs.cellMap.get('cache')?.td || null;
+            if (cacheTd && cacheTd !== hoverTd) {
+              nextTimingTds.add(cacheTd);
+              timingHoverRows.set(cacheTd, {
+                tr,
+                rowAnchorEl: firstTd || tr,
+                rowDiagGetter,
+                timingDiagGetter: cacheMissDiagGetter,
+              });
+              cacheTd.onmouseenter = enterTimingCell;
+              cacheTd.onmouseleave = leaveTimingCell;
             }
           }
           for (const prevTd of refs.timingHoverTds) {
@@ -1716,6 +1779,7 @@ export const StepTableWidget = defineComponent({
         allowNewRowFade = false,
         sortKey = '',
         sortDir = '',
+        cacheMissMap = null,
       } = {}
     ) {
       const normCascadeId = String(cascadeId || '');
@@ -1776,6 +1840,10 @@ export const StepTableWidget = defineComponent({
         lastAbsorbedAllSteps = allConversationSteps;
       }
 
+      const effectiveCacheMissMap =
+        cacheMissMap instanceof Map
+          ? cacheMissMap
+          : annotateStepCacheMisses(allConversationSteps || tableSteps);
       const colOrderSig = colKeys.join(',');
       const normTokenFmt = normalizeClientStepTokenComboFormat(stepTokenComboFormat);
       const normSortKey = String(sortKey || '');
@@ -1786,7 +1854,7 @@ export const StepTableWidget = defineComponent({
         cascadeId, locale, currencyKey, colOrderSig, effectiveScopes, hasSubagents, isMergedMultiAgents,
         effectiveTurnRail, showStepAgentBadge, showStepSpeedColor, showStepSafetyBadge, normTokenFmt,
         displaySettings.modelDisplayMode, displaySettings.showUpstreamModel,
-        displaySettings.orchestratorIdMode, normSortKey, normSortDir,
+        displaySettings.orchestratorIdMode, normSortKey, normSortDir, effectiveCacheMissMap.size,
       ]);
       if (
         lastRenderOptions === renderOptions &&
@@ -1818,6 +1886,7 @@ export const StepTableWidget = defineComponent({
         effectiveScopes,
         scopeSigKey: effectiveScopes.join(','),
         displaySettings,
+        cacheMissMap: effectiveCacheMissMap,
         onSelectAgentScopes,
       };
 

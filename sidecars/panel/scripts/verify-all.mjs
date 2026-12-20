@@ -1225,15 +1225,15 @@ for (const rel of syntaxTargets) {
       const e2eRes = await performPluginUpdate({
         pluginRoot: targetRoot,
         syncFn: async () => ({
-          currentPluginVersion: '2.1.0',
-          latestPluginVersion: '2.2.0',
+          currentPluginVersion: '2.2.0',
+          latestPluginVersion: '9.9.0',
           updateAvailable: true,
-          releaseTag: 'v2.2.0',
-          downloadUrl: 'https://codeload.github.com/Atlantahub/KuroGravity/zip/refs/tags/v2.2.0',
+          releaseTag: 'v9.9.0',
+          downloadUrl: 'https://codeload.github.com/Atlantahub/KuroGravity/zip/refs/tags/v9.9.0',
         }),
         downloadBufferFn: async () => Buffer.alloc(256, 0x50),
         extractZipFn: async (_zipPath, destDir) => {
-          seedTree(path.join(destDir, 'KuroGravity-2.2.0'), '2.2.0', '{}', '// new theme 2.2.0');
+          seedTree(path.join(destDir, 'KuroGravity-9.9.0'), '9.9.0', '{}', '// new theme 9.9.0');
         },
         restartFn: (ms) => {
           restartDelay = ms;
@@ -1246,7 +1246,7 @@ for (const rel of syntaxTargets) {
       assert.equal(restartDelay, 400, '热更新完成后必须调度 Worker 平滑热重载');
       assert.equal(
         JSON.parse(fs.readFileSync(path.join(targetRoot, 'plugin.json'), 'utf8')).version,
-        '2.2.0'
+        '9.9.0'
       );
 
       // 4) Git 模式脏工作区保护验证
@@ -1254,8 +1254,8 @@ for (const rel of syntaxTargets) {
       const dirtyRes = await performPluginUpdate({
         pluginRoot: targetRoot,
         syncFn: async () => ({
-          currentPluginVersion: '2.2.0',
-          latestPluginVersion: '2.3.0',
+          currentPluginVersion: '9.9.0',
+          latestPluginVersion: '9.9.1',
           updateAvailable: true,
         }),
         gitUpdateFn: async () => ({
@@ -1271,6 +1271,162 @@ for (const rel of syntaxTargets) {
     } finally {
       fs.rmSync(hotSandbox, { recursive: true, force: true });
     }
+  }
+}
+
+// 14. 上游高价值特性吸收与 Kuromi/Claude 双主题适配回归校验（v1.6.3-1.6.5 + main）
+{
+  // 14.1 最新模型价格表（Gemini Helium 16 变体 + GPT-6.2/6.3）
+  const catalog = JSON.parse(readUtf8('pricing-catalog.json'));
+  assert.ok(catalog.pricing['gemini-4-helium-max'], 'pricing-catalog 必须包含 gemini-4-helium-max');
+  assert.ok(catalog.pricing['gemini-4-helium-xhigh'], 'pricing-catalog 必须包含 gemini-4-helium-xhigh');
+  assert.ok(catalog.pricing['gemini-helium-low'], 'pricing-catalog 必须包含 gemini-helium-low');
+  assert.ok(catalog.pricing['gpt-6.3-astra'], 'pricing-catalog 必须包含 gpt-6.3-astra');
+  assert.ok(catalog.pricing['gpt-6.2-sol'], 'pricing-catalog 必须包含 gpt-6.2-sol');
+
+  // 14.2 后端 P0 稳定性与准确性修复静态校验
+  const lsRpcSrc = readUtf8('sidecars/panel/backend/ls-rpc.mjs');
+  assert.ok(
+    lsRpcSrc.includes('GetCascadeTrajectorySteps') &&
+      lsRpcSrc.includes('GetCascadeTrajectoryGeneratorMetadata'),
+    'ls-rpc 必须允许 GetCascadeTrajectorySteps / GetCascadeTrajectoryGeneratorMetadata'
+  );
+  assert.ok(
+    readUtf8('sidecars/panel/backend/cli-sqlite-reader.mjs').includes('supersedesRunning'),
+    'cli-sqlite-reader 必须包含 supersedesRunning 防止已完成 CLI 会话卡死在运行中'
+  );
+  assert.ok(
+    readUtf8('sidecars/panel/backend/local-scanner.mjs').includes('GetCascadeTrajectorySteps'),
+    'local-scanner 必须包含截断轨迹分页补拉逻辑'
+  );
+  assert.ok(
+    readUtf8('sidecars/panel/backend/quota-reservation.mjs').includes('qrIsSingleWindowPostRefundBounce'),
+    'quota-reservation 必须包含单窗退款反弹防抖与并发临时租约驱逐'
+  );
+  const wbSrc = readUtf8('sidecars/panel/backend/window-bridge.mjs');
+  assert.ok(
+    wbSrc.includes('recoverWindowsLiveCdpPorts') && wbSrc.includes('probeBrowserCdpVersion'),
+    'window-bridge 必须包含 Windows 进程态 CDP 端口兜底与休眠唤醒自愈'
+  );
+
+  // 14.3 Token 计数单位与当前模型动态额度槽位
+  const {
+    TOPBAR_SLOT_KEYS,
+    TOKEN_UNIT_MODES,
+    normalizeTokenUnitMode,
+  } = await import('../shared/settings-normalization.mjs');
+  const {
+    formatCompactTokens,
+    resolveCurrentModelQuotaSlotSummary,
+    resolveCapsuleQuotaSlotPct,
+  } = await import('../shared/telemetry-display-rules.mjs');
+  const { normalizeFullSettings } = await import('../backend/settings-schema.mjs');
+
+  assert.deepEqual([...TOKEN_UNIT_MODES], ['compact', 'cjk', 'auto']);
+  assert.equal(normalizeTokenUnitMode('cjk'), 'cjk');
+  assert.equal(normalizeTokenUnitMode('auto'), 'auto');
+  assert.equal(normalizeTokenUnitMode('weird'), 'compact');
+  assert.equal(normalizeFullSettings({ tokenUnitMode: 'cjk' }).tokenUnitMode, 'cjk');
+  assert.equal(TOPBAR_SLOT_KEYS.includes('current_model_quota'), true);
+
+  assert.equal(formatCompactTokens(125_000, { tokenUnitMode: 'cjk' }), '12.5万');
+  assert.equal(formatCompactTokens(230_000_000, { tokenUnitMode: 'cjk' }), '2.30亿');
+  assert.equal(formatCompactTokens(8420, { tokenUnitMode: 'cjk' }), '8420');
+  assert.equal(formatCompactTokens(125_000, { tokenUnitMode: 'compact' }), '125.0k');
+  assert.equal(formatCompactTokens(125_000, { tokenUnitMode: 'auto', isZhLocale: true }), '12.5万');
+  assert.equal(formatCompactTokens(125_000, { tokenUnitMode: 'auto', isZhLocale: false }), '125.0k');
+
+  const mockQuotas = {
+    activePool: { poolKey: 'Gemini', poolLabel: 'Gemini', remainingPct: 72, weeklyRemainingPct: 80 },
+    pools: [
+      { poolKey: 'Gemini', poolLabel: 'Gemini', remainingPct: 72, weeklyRemainingPct: 80 },
+      { poolKey: 'Claude & GPT', poolLabel: 'Claude & GPT', remainingPct: 34, weeklyRemainingPct: 60 },
+      { poolKey: 'Argon', poolLabel: 'Argon', weeklyRemainingPct: 55 },
+    ],
+  };
+  const claudeDyn = resolveCurrentModelQuotaSlotSummary(mockQuotas, { model: 'Claude Opus 5.5' });
+  assert.equal(claudeDyn?.roundedPct, 34);
+  assert.equal(claudeDyn?.poolPrefix, 'C5h');
+  const geminiDyn = resolveCurrentModelQuotaSlotSummary(mockQuotas, { model: 'Gemini 4 Helium Max' });
+  assert.equal(geminiDyn?.roundedPct, 72);
+  assert.equal(geminiDyn?.poolPrefix, 'G5h');
+  assert.equal(resolveCapsuleQuotaSlotPct(mockQuotas, 'current_model_quota', { model: 'GPT-6.3 Astra' }), 34);
+
+  // 14.4 缓存未命中归因（冷启动/纯稀释过滤 + 5 级优先级）与按轮折叠汇总
+  const {
+    annotateStepCacheMisses,
+    buildTurnRollups,
+    getStepSelectionKey,
+  } = await import('../src/core/stepInspector.js');
+  const t0 = 1_700_000_000_000;
+  const diagSteps = [
+    // Step 1: 冷启动，不应被误判
+    { cascadeId: 'c1', stepIndex: 1, turnIndex: 1, turnPrompt: 'Init', modelKey: 'claude-opus-5-5', family: 'Claude', inputTokens: 12000, cacheReadTokens: 0, outputTokens: 400, contextTokens: 12400, costUsd: 0.08, createdAtMs: t0, totalDurationSec: 4 },
+    // Step 2: 纯稀释（cacheRead 11000 >= 12000 * 0.85），不应误判
+    { cascadeId: 'c1', stepIndex: 2, turnIndex: 1, turnPrompt: 'Init', modelKey: 'claude-opus-5-5', family: 'Claude', inputTokens: 15000, cacheReadTokens: 11000, outputTokens: 500, contextTokens: 26500, costUsd: 0.10, createdAtMs: t0 + 30_000, totalDurationSec: 5 },
+    // Step 3: TTL 过期（间隔 420s > 300s，cacheRead = 0）
+    { cascadeId: 'c1', stepIndex: 3, turnIndex: 2, turnPrompt: 'After idle', modelKey: 'claude-opus-5-5', family: 'Claude', inputTokens: 26000, cacheReadTokens: 0, outputTokens: 600, contextTokens: 26600, costUsd: 0.16, createdAtMs: t0 + 450_000, totalDurationSec: 6 },
+    // Step 4: 切换模型（Claude -> Gemini）
+    { cascadeId: 'c1', stepIndex: 4, turnIndex: 2, turnPrompt: 'After idle', modelKey: 'gemini-4-helium-max', family: 'Gemini', inputTokens: 26500, cacheReadTokens: 0, outputTokens: 500, contextTokens: 27000, costUsd: 0.05, createdAtMs: t0 + 470_000, totalDurationSec: 3 },
+    // Step 5: 前缀变更（部分命中 10000 < 26500 * 0.85，同模型未超时）
+    { cascadeId: 'c1', stepIndex: 5, turnIndex: 2, turnPrompt: 'After idle', modelKey: 'gemini-4-helium-max', family: 'Gemini', inputTokens: 17000, cacheReadTokens: 10000, outputTokens: 400, contextTokens: 27400, costUsd: 0.04, createdAtMs: t0 + 500_000, totalDurationSec: 3 },
+  ];
+  const missMap = annotateStepCacheMisses(diagSteps);
+  assert.equal(missMap.has(getStepSelectionKey(diagSteps[0])), false, '冷启动首步不应报缓存未命中');
+  assert.equal(missMap.has(getStepSelectionKey(diagSteps[1])), false, '纯输入稀释不应报缓存未命中');
+  assert.equal(missMap.get(getStepSelectionKey(diagSteps[2]))?.reason, 'ttl_expired');
+  assert.ok(missMap.get(getStepSelectionKey(diagSteps[2]))?.extraCostUsd > 0);
+  assert.equal(missMap.get(getStepSelectionKey(diagSteps[3]))?.reason, 'model_switch');
+  assert.equal(missMap.get(getStepSelectionKey(diagSteps[4]))?.reason, 'prefix_changed');
+
+  const rollups = buildTurnRollups([...diagSteps].reverse(), { cacheMissMap: missMap });
+  assert.equal(rollups.length, 2);
+  assert.equal(rollups[0].turnOrder, 2);
+  assert.equal(rollups[0].stepCount, 3);
+  assert.equal(rollups[0].cacheMissCount, 3);
+  assert.equal(rollups[1].turnOrder, 1);
+  assert.equal(rollups[1].stepCount, 2);
+  assert.equal(rollups[1].contextDeltaTokens, 26500 - 12400);
+
+  // 14.5 模型拥堵雷达（16 时隙分模型健康度聚合）
+  const { buildModelCongestionRadar } = await import('../backend/usage-aggregator.mjs');
+  const radarStart = t0;
+  const radarEnd = t0 + 16 * 60_000;
+  const radar = buildModelCongestionRadar(
+    [
+      {
+        tMs: radarStart + 30_000,
+        mInfo: { key: 'gemini-4-helium-max', label: 'Gemini 4 Helium Max', shortName: 'Helium Max', family: 'Gemini' },
+        ttftSec: 1.8,
+        hasAnomaly: false,
+        isDangerAnomaly: false,
+        rawStep: { isComplete: true, outputTokens: 300, totalDurationSec: 5, nativeTtftSec: 1.8, nativeStreamSec: 3.2 },
+      },
+      {
+        tMs: radarStart + 5 * 60_000 + 10_000,
+        mInfo: { key: 'gemini-4-helium-max', label: 'Gemini 4 Helium Max', shortName: 'Helium Max', family: 'Gemini' },
+        ttftSec: 16.5,
+        hasAnomaly: true,
+        isDangerAnomaly: true,
+        rawStep: { isComplete: true, outputTokens: 100, totalDurationSec: 25, nativeTtftSec: 16.5, nativeStreamSec: 8.5 },
+      },
+    ],
+    radarStart,
+    radarEnd,
+    radarEnd
+  );
+  assert.equal(radar.bucketCount, 16);
+  assert.equal(radar.models.length, 1);
+  assert.equal(radar.models[0].slots[0].level, 'smooth');
+  assert.equal(radar.models[0].slots[1].level, 'idle');
+  assert.equal(radar.models[0].slots[5].level, 'congested');
+
+  // 14.6 Kuromi & Claude 双主题新组件样式覆盖校验
+  const kuromiCss = readUtf8('sidecars/panel/src/styles/kuromi-theme.css');
+  const claudeCss = readUtf8('sidecars/panel/src/styles/claude-preset.css');
+  for (const token of ['.steps-turn-card', '.cons-radar-cell.is-smooth', '.cons-radar-tooltip', '.cons-expand-btn']) {
+    assert.ok(kuromiCss.includes(token), `kuromi-theme.css 缺少 ${token} 适配`);
+    assert.ok(claudeCss.includes(token), `claude-preset.css 缺少 ${token} 适配`);
   }
 }
 
