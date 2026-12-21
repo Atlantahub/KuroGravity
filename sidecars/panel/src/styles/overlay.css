@@ -264,6 +264,42 @@
 .wm-armor-btn {
   pointer-events: auto;
   padding: 0 9px;
+  gap: 5px;
+  transition: box-shadow 0.28s ease, border-color 0.28s ease, background-color 0.2s ease;
+}
+
+.wm-armor-logo {
+  display: inline-block;
+  width: 22px;
+  height: 13px;
+  object-fit: contain;
+  flex-shrink: 0;
+  pointer-events: none;
+  user-select: none;
+  transition: filter 0.24s ease, opacity 0.24s ease, transform 0.24s ease;
+}
+
+.wm-armor-btn.is-online .wm-armor-logo {
+  filter: drop-shadow(0 1px 4px rgba(255, 122, 24, 0.42));
+}
+
+.wm-armor-btn.is-passthrough .wm-armor-logo {
+  filter: grayscale(0.88) brightness(0.85);
+  opacity: 0.62;
+}
+
+.wm-armor-btn.is-offline .wm-armor-logo {
+  filter: grayscale(1) sepia(1) hue-rotate(-50deg) saturate(3.2);
+  opacity: 0.78;
+}
+
+.wm-armor-btn:hover .wm-armor-logo {
+  transform: translateX(0.5px) scale(1.05);
+}
+
+.wm-armor-btn.is-wedge-flash {
+  box-shadow: 0 0 16px rgba(255, 138, 36, 0.48);
+  border-color: rgba(255, 158, 68, 0.65) !important;
 }
 
 .wm-armor-btn[hidden] {
@@ -1603,6 +1639,102 @@
   gap: 6px;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.wm-armor-pop-logo-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.wm-armor-pop-logo {
+  width: 25px;
+  height: 14px;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 4px rgba(255, 122, 24, 0.36));
+  transition: transform 0.18s ease, filter 0.18s ease;
+}
+
+.wm-armor-pop-logo-btn:hover .wm-armor-pop-logo {
+  transform: scale(1.1);
+  filter: drop-shadow(0 1px 7px rgba(255, 145, 48, 0.62));
+}
+
+.wm-armor-pop-logo.tone-warn {
+  filter: grayscale(0.85) opacity(0.68);
+}
+
+.wm-armor-pop-logo.tone-danger {
+  filter: grayscale(1) sepia(1) hue-rotate(-50deg) saturate(3);
+}
+
+/* 新对话开局居中透明原画 8s 折甲楔动画舞台 */
+.wm-sw-launch-stage {
+  position: fixed;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%) scale(0.92);
+  opacity: 0;
+  pointer-events: none !important;
+  user-select: none;
+  z-index: 2147482850;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, opacity;
+}
+
+.wm-sw-launch-stage[hidden] {
+  display: none !important;
+}
+
+.wm-sw-launch-stage.is-playing {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  transition:
+    opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wm-sw-launch-stage.is-exiting {
+  opacity: 0;
+  transform: translate(-50%, calc(-50% - 12px)) scale(0.97);
+  transition:
+    opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wm-sw-launch-glow {
+  position: absolute;
+  width: min(460px, 58vw);
+  height: min(290px, 36vw);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 122, 24, 0.13) 0%,
+    rgba(255, 122, 24, 0.04) 44%,
+    transparent 70%
+  );
+  pointer-events: none;
+}
+
+.wm-sw-launch-img {
+  position: relative;
+  width: min(430px, 52vw);
+  height: auto;
+  aspect-ratio: 3 / 2;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 14px 32px rgba(0, 0, 0, 0.55));
 }
 
 .wm-armor-pop-dot {

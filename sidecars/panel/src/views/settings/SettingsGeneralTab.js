@@ -216,6 +216,11 @@ export const SettingsGeneralTab = defineComponent({
       className: 'form-label',
       text: t('settings.suite.i18nLabel'),
     });
+    const suiteForceTurboLabelEl = h('span', {
+      className: 'form-label',
+      text: t('settings.suite.forceTurboLabel'),
+      title: t('settings.suite.forceTurboDesc'),
+    });
 
     const getSuiteOnOffOptions = () => [
       { value: 'on', label: t('settings.suite.on') },
@@ -297,6 +302,11 @@ export const SettingsGeneralTab = defineComponent({
       syncSuiteParamRows(themeOn, effect);
       suiteI18nSwitch.setProps({
         modelValue: cfg.i18nEnabled !== false ? 'on' : 'off',
+        options: getSuiteOnOffOptions(),
+      });
+      suiteForceTurboSwitch.setProps({
+        ariaLabel: t('settings.suite.forceTurboLabel'),
+        modelValue: cfg.forceTurboEnabled === true ? 'on' : 'off',
         options: getSuiteOnOffOptions(),
       });
       patchText(suiteModeBadgeEl, t('settings.suite.modeCdp'));
@@ -516,6 +526,27 @@ export const SettingsGeneralTab = defineComponent({
       },
     });
 
+    const suiteForceTurboSwitch = SegmentedControl({
+      ariaLabel: t('settings.suite.forceTurboLabel'),
+      modelValue: 'off',
+      options: getSuiteOnOffOptions(),
+      onUpdateModelValue: async (val) => {
+        const enabled = val === 'on';
+        suiteForceTurboSwitch.setValue(enabled ? 'on' : 'off');
+        showSuiteFeedback(t('settings.saving'), 0);
+        try {
+          const res = await postSuiteAction({ action: 'setConfig', forceTurboEnabled: enabled });
+          applySuiteStatus(res);
+          showSuiteFeedback(
+            t('settings.suite.reloadedMsg', { count: res?.reloadedCount ?? 0 }),
+            2000
+          );
+        } catch (err) {
+          showSuiteFeedback(err?.message || t('settings.saveFailed'), 2800);
+        }
+      },
+    });
+
     const suiteReloadBtnText = h('span', { text: t('settings.suite.reloadBtn') });
     const suiteReloadBtn = h(
       'button',
@@ -573,6 +604,12 @@ export const SettingsGeneralTab = defineComponent({
       suiteComposerSnowSwitch.el,
     ]);
 
+    const suiteForceTurboRow = h(
+      'div',
+      { className: 'form-row', title: t('settings.suite.forceTurboDesc') },
+      [suiteForceTurboLabelEl, suiteForceTurboSwitch.el]
+    );
+
     const kuromiSuitePanel = h('section', { className: 'panel' }, [
       h('div', { className: 'panel-header' }, [
         h('span', { className: 'panel-title' }, [
@@ -591,6 +628,7 @@ export const SettingsGeneralTab = defineComponent({
       suiteIdleDitherBeamRow,
       suiteComposerSnowRow,
       h('div', { className: 'form-row' }, [suiteI18nLabelEl, suiteI18nSwitch.el]),
+      suiteForceTurboRow,
       h('div', { className: 'cloud-actions-row' }, [suiteReloadBtn]),
     ]);
 
@@ -948,6 +986,9 @@ export const SettingsGeneralTab = defineComponent({
       patchText(suiteIdleDitherBeamLabelEl, t('settings.suite.idleDitherBeamLabel'));
       patchText(suiteComposerSnowLabelEl, t('settings.suite.composerSnowLabel'));
       patchText(suiteI18nLabelEl, t('settings.suite.i18nLabel'));
+      patchText(suiteForceTurboLabelEl, t('settings.suite.forceTurboLabel'));
+      patchAttr(suiteForceTurboLabelEl, 'title', t('settings.suite.forceTurboDesc'));
+      patchAttr(suiteForceTurboRow, 'title', t('settings.suite.forceTurboDesc'));
       if (!suiteReloadBtn.hasAttribute('disabled')) {
         patchText(suiteReloadBtnText, t('settings.suite.reloadBtn'));
       }
@@ -981,6 +1022,11 @@ export const SettingsGeneralTab = defineComponent({
           options: getSuiteOnOffOptions(),
         });
         suiteI18nSwitch.setProps({ modelValue: 'on', options: getSuiteOnOffOptions() });
+        suiteForceTurboSwitch.setProps({
+          ariaLabel: t('settings.suite.forceTurboLabel'),
+          modelValue: 'off',
+          options: getSuiteOnOffOptions(),
+        });
         patchText(suiteModeBadgeEl, t('settings.suite.modeCdp'));
       }
       patchText(appearanceTitleEl, t('settings.gen.appearanceTitle'));
@@ -1038,6 +1084,7 @@ export const SettingsGeneralTab = defineComponent({
       suiteInnerFlameSwitch.destroy();
       suiteComposerSnowSwitch.destroy();
       suiteI18nSwitch.destroy();
+      suiteForceTurboSwitch.destroy();
       languageSwitch.destroy();
       currencySelect.destroy();
       tokenUnitSelect.destroy();

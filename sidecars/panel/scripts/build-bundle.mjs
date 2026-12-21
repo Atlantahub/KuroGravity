@@ -1046,6 +1046,7 @@ export function buildBundle(panelDir = PANEL_DIR, { minify = true } = {}) {
     'src/App.js',
     'src/kuromi/SuiteConsole.js',
     'src/components/layout/overlayHostAnchors.js',
+    'src/components/widgets/SunderWedgeLaunchFx.js',
     'src/components/layout/WindowOverlayShell.js',
     'src/main.js',
   ];

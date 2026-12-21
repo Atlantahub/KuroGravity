@@ -60,6 +60,10 @@ import {
   syncComposerBottomBarNode,
 } from '../widgets/CapsuleBarWidget.js';
 import { LiveActivityWidget } from '../widgets/LiveActivityWidget.js';
+import {
+  createSunderWedgeLaunchController,
+  createSunderWedgeMiniLogoEl,
+} from '../widgets/SunderWedgeLaunchFx.js';
 import { createDynamicWidgetHost } from '../../registries/widgetRegistry.js';
 import {
   DEFAULT_CLIENT_HOVER_MODULES,
@@ -383,6 +387,7 @@ export function mountWindowOverlay() {
     patchedArmorTitlebarPrevPos = '';
   }
 
+  const armorLogoEl = createSunderWedgeMiniLogoEl({ className: 'wm-armor-top-logo' });
   const armorDot = h('span', { className: 'wm-multi-dot wm-armor-dot', 'aria-hidden': 'true' });
   const armorLabel = h('span', {
     className: 'wm-multi-label wm-armor-label',
@@ -432,7 +437,7 @@ export function mountWindowOverlay() {
         scheduleArmorHoverClose();
       },
     },
-    [armorDot, armorLabel]
+    [armorLogoEl, armorDot, armorLabel]
   );
   topbarArmorShadow.appendChild(armorBtn);
 
@@ -2475,6 +2480,30 @@ export function mountWindowOverlay() {
   portalShadow.appendChild(cacheAlertGlowEl);
   portalShadow.appendChild(cacheAlertToastEl);
 
+  let armorPulseTimer = null;
+  function pulseTopbarArmorCapsule() {
+    if (disposed) return;
+    if (armorPulseTimer) {
+      clearTimeout(armorPulseTimer);
+      armorPulseTimer = null;
+    }
+    patchClasses(armorBtn, { 'is-wedge-flash': false });
+    void armorBtn.offsetWidth;
+    patchClasses(armorBtn, { 'is-wedge-flash': true });
+    armorPulseTimer = setTimeout(() => {
+      armorPulseTimer = null;
+      if (!disposed) patchClasses(armorBtn, { 'is-wedge-flash': false });
+    }, 680);
+  }
+
+  const sunderWedgeFx = createSunderWedgeLaunchController({
+    portalShadow,
+    getLeftSidebarRightEdge: (vw) => getLeftSidebarRightEdge(vw),
+    getTelemetry: () => telemetryStore.getState().telemetry,
+    extractRouteId: () => extractHostRouteCascadeId(),
+    onPulseTopbar: pulseTopbarArmorCapsule,
+  });
+
   function positionPromptCacheAlertBanner() {
     if (cacheAlertToastEl.hidden) return;
     const vw = window.innerWidth || 1200;
@@ -3718,6 +3747,9 @@ export function mountWindowOverlay() {
             },
           });
         }
+        if (patch?.enabled === true && res.agarmorProxy.alive && res.agarmorProxy.enabled !== false) {
+          sunderWedgeFx.play({ force: true });
+        }
       }
       void fetchTelemetry({ force: true });
     } catch {
@@ -3780,8 +3812,23 @@ export function mountWindowOverlay() {
     if (sig === lastArmorHoverSig) return;
     lastArmorHoverSig = sig;
 
+    const headLogoBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'wm-armor-pop-logo-btn',
+        title: '点击预览折甲楔居中动画',
+        onClick: (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          sunderWedgeFx.play({ force: true });
+        },
+      },
+      [createSunderWedgeMiniLogoEl({ className: `wm-armor-pop-logo ${tone}` })]
+    );
     const headEl = h('div', { className: 'wm-armor-pop-head' }, [
       h('span', { className: 'wm-armor-pop-title' }, [
+        headLogoBtn,
         h('span', { className: `wm-armor-pop-dot ${tone}`, 'aria-hidden': 'true' }),
         h('span', { text: t('armor.hoverTitle') }),
       ]),
@@ -5387,7 +5434,9 @@ export function mountWindowOverlay() {
     if (disposed) return;
     const currentRouteId = extractHostRouteCascadeId();
     if (currentRouteId === lastObservedRouteId) return;
+    const prevRouteId = lastObservedRouteId;
     lastObservedRouteId = currentRouteId;
+    sunderWedgeFx.notifyRouteChanged(prevRouteId, currentRouteId);
     const st = telemetryStore.getState();
     const activeCascadeId = String(st.telemetry?.activeConversation?.cascadeId || '').trim();
     const isSameActiveRoot =
@@ -5498,7 +5547,10 @@ export function mountWindowOverlay() {
       setArmorHoverOpen(false);
     }
   };
-  const onWindowResize = () => scheduleResponsiveLayout();
+  const onWindowResize = () => {
+    sunderWedgeFx.syncPosition();
+    scheduleResponsiveLayout();
+  };
   const onPopState = () => syncHostRouteIfChanged();
   const onDocFocusIn = () => syncHostRouteIfChanged();
   let lastWindowFocusRefreshAtMs = 0;
@@ -6044,6 +6096,13 @@ export function mountWindowOverlay() {
         residentOnboardingVerifyTimer = null;
       }
       restoreResidentOnboardingHidden();
+      if (armorPulseTimer) {
+        clearTimeout(armorPulseTimer);
+        armorPulseTimer = null;
+      }
+      try {
+        sunderWedgeFx.destroy();
+      } catch {}
       clearQuotaHoverLeaveTimer();
       clearArmorHoverLeaveTimer();
       restorePatchedArmorTitlebarPosition();

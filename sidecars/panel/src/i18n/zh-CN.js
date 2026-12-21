@@ -884,6 +884,8 @@ export const I18N_MESSAGES_ZH_CN = Object.freeze({
   'settings.suite.fontFamilyLabel': '字体',
   'settings.suite.fontSizeLabel': '字号',
   'settings.suite.secConversation': '对话与辅助',
+  'settings.suite.forceTurboLabel': '强制极速模式',
+  'settings.suite.forceTurboDesc': '开启后，当检测到当前权限非极速模式时，自动点击审批允许项（优先此项目始终允许）',
   'settings.suite.stepDetailLabel': '对话步骤细节',
   'settings.suite.stepDetailDesc': '选择对话过程中显示的详细程度',
   'settings.suite.stepDetailDefault': '默认',

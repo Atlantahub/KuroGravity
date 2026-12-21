@@ -23,6 +23,7 @@ const syntaxTargets = [
   'modules/i18n/zh-engine.js',
   'modules/theme/kuromi-theme.js',
   'modules/effort/effort-slider.js',
+  'modules/permission/force-turbo.js',
   'sidecars/panel/main.mjs',
   'sidecars/panel/bridge-daemon.mjs',
   'sidecars/panel/cli-statusline.mjs',
@@ -1427,6 +1428,71 @@ for (const rel of syntaxTargets) {
   for (const token of ['.steps-turn-card', '.cons-radar-cell.is-smooth', '.cons-radar-tooltip', '.cons-expand-btn']) {
     assert.ok(kuromiCss.includes(token), `kuromi-theme.css 缺少 ${token} 适配`);
     assert.ok(claudeCss.includes(token), `claude-preset.css 缺少 ${token} 适配`);
+  }
+
+  // 14.7 强制极速模式（非极速权限感知与自动点击引擎）归一化与模块注入回归校验
+  const {
+    buildForceTurboInjectionScript,
+    getSuiteModuleVersions,
+    normalizeSuiteConfig,
+  } = await import('../backend/suite-manager.mjs');
+  assert.equal(normalizeSuiteConfig({}).forceTurboEnabled, false, 'forceTurboEnabled 默认应为关闭');
+  assert.equal(normalizeSuiteConfig({ forceTurboEnabled: true }).forceTurboEnabled, true);
+  assert.equal(normalizeSuiteConfig({ forceTurboEnabled: 'yes' }).forceTurboEnabled, false);
+  const vOff = getSuiteModuleVersions(normalizeSuiteConfig({ forceTurboEnabled: false }));
+  const vOn = getSuiteModuleVersions(normalizeSuiteConfig({ forceTurboEnabled: true }));
+  assert.ok(vOff.forceTurboVer.endsWith(':0'));
+  assert.ok(vOn.forceTurboVer.endsWith(':1'));
+  assert.notEqual(vOff.forceTurboVer, vOn.forceTurboVer);
+  const ftScript = buildForceTurboInjectionScript(true);
+  assert.ok(ftScript.includes('__KUROMI_FORCE_TURBO_ENABLED__'));
+  assert.ok(ftScript.includes('inline-permission-scope-5'));
+  assert.ok(ftScript.includes('interaction-continue-button'));
+  assert.ok(ftScript.includes('ask-question-option'));
+  assert.ok(ftScript.includes('permissions-selector-trigger'));
+
+  // 14.8 推理等级滑条防闪烁、焦点护盾、松手单次提交与防穿透拖拽回归校验
+  {
+    const effortSrc = readUtf8('modules/effort/effort-slider.js');
+    assert.ok(
+      effortSrc.includes('function isClosingModelSetter(') &&
+        effortSrc.includes('nonClosingSetter'),
+      'extractAntigravityContext 必须跳过会关闭菜单的 setSelectedModel 包装函数'
+    );
+    assert.ok(
+      effortSrc.includes('cleanupActiveFocusShield') &&
+        effortSrc.includes('shouldBlockFocusTarget') &&
+        effortSrc.includes('var stillOpen = Boolean('),
+      'runWithoutFocusSteal 必须具备异步 Lexical 焦点护盾且不重复调用 setIsOpen(true)'
+    );
+    assert.ok(
+      effortSrc.includes("section.setAttribute('data-base-ui-swipe-ignore', '')") &&
+        effortSrc.includes('armPostDragAbsorber') &&
+        effortSrc.includes("window.addEventListener('pointermove', onWinPointerMove, true)") &&
+        effortSrc.includes("window.addEventListener('mouseup', onWinMouseUp, true)") &&
+        effortSrc.includes("window.addEventListener('pointerdown', onNextPointerDown, true)"),
+      'effort-slider 必须具备 window capture 拖拽护盾、松手防穿透点击吸收与下次按下自动解除机制'
+    );
+    const moveFnMatch = effortSrc.match(/function onWinPointerMove\(e\)\s*\{[\s\S]*?\n\s{6}\}/);
+    assert.ok(moveFnMatch, '应存在 onWinPointerMove 拖拽预览处理函数');
+    assert.equal(
+      moveFnMatch[0].includes('commitIdx(') || moveFnMatch[0].includes('commitOption('),
+      false,
+      'onWinPointerMove 拖拽过程中不得高频提交模型切换（必须延迟至松手单次提交以防闪烁）'
+    );
+    const pdMatch = effortSrc.match(/dragEl\.addEventListener\('pointerdown',\s*function\s*\(ev\)\s*\{[\s\S]*?var postAbsorbTimer/);
+    assert.ok(pdMatch, '应存在 dragEl pointerdown 处理器');
+    assert.ok(
+      pdMatch[0].includes('ev.preventDefault()') &&
+        pdMatch[0].includes('ev.stopPropagation()') &&
+        !pdMatch[0].includes('commitIdx('),
+      'dragEl pointerdown 必须阻止默认行为与冒泡，且不立即提交模型切换'
+    );
+    assert.ok(
+      effortSrc.includes('cleanupActiveDrag();') &&
+        effortSrc.includes('cleanupActiveFocusShield();'),
+      'destroy 与面板卸载时必须彻底清理拖拽护盾与焦点护盾'
+    );
   }
 }
 

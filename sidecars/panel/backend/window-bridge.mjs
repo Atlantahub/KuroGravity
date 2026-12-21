@@ -62,6 +62,7 @@ import { getLocalHubPorts } from './ls-discovery.mjs';
 import { callLsRpc, getContextModelCatalog } from './ls-rpc.mjs';
 import {
   buildEffortInjectionScript,
+  buildForceTurboInjectionScript,
   buildI18nInjectionScript,
   buildThemeInjectionScript,
   getSuiteModuleVersions,
@@ -73,7 +74,12 @@ import { getDefaultCloudCodeProxy } from './cloudcode-proxy.mjs';
 function isSuiteCdpNeeded() {
   try {
     const sc = loadSuiteConfig();
-    return Boolean(sc?.themeEnabled !== false || sc?.i18nEnabled !== false);
+    return Boolean(
+      sc?.themeEnabled !== false ||
+        sc?.i18nEnabled !== false ||
+        sc?.effortSliderEnabled !== false ||
+        sc?.forceTurboEnabled === true
+    );
   } catch {
     return true;
   }
@@ -2626,10 +2632,11 @@ export function createWindowBridgeController(options) {
           kuromiThemeVer: String(window.__KUROMI_THEME_VERSION__ || ''),
           kuromiI18nVer: String(window.__KUROMI_I18N_VERSION__ || ''),
           kuromiEffortVer: String(window.__KUROMI_EFFORT_VERSION__ || ''),
+          kuromiForceTurboVer: String(window.__KUROMI_FORCE_TURBO_VERSION__ || ''),
           rpcBatch,
         };
       } catch {
-        return { alive: false, dockKind: '', visible: true, focused: true, bundleVersion: '', bridgePort: 0, hasToken: false, transportMode: 'http', endpointId: ${JSON.stringify(LOCAL_ENDPOINT_ID)}, endpointLabel: '', hostRouteCascadeId: '', routeCascadeId: '', kuromiThemeVer: '', kuromiI18nVer: '', kuromiEffortVer: '', rpcBatch: [] };
+        return { alive: false, dockKind: '', visible: true, focused: true, bundleVersion: '', bridgePort: 0, hasToken: false, transportMode: 'http', endpointId: ${JSON.stringify(LOCAL_ENDPOINT_ID)}, endpointLabel: '', hostRouteCascadeId: '', routeCascadeId: '', kuromiThemeVer: '', kuromiI18nVer: '', kuromiEffortVer: '', kuromiForceTurboVer: '', rpcBatch: [] };
       }
     })()`;
 
@@ -2744,6 +2751,7 @@ export function createWindowBridgeController(options) {
     let cachedI18nExpr = null;
     let cachedThemeExpr = null;
     let cachedEffortExpr = null;
+    let cachedForceTurboExpr = null;
 
     async function syncSuiteModulesOnTarget(wsUrl, snap, isChatFrame) {
       if (isChatFrame || !wsUrl) return;
@@ -2767,6 +2775,15 @@ export function createWindowBridgeController(options) {
           if (cachedEffortExpr === null) cachedEffortExpr = buildEffortInjectionScript(true);
           if (cachedEffortExpr) {
             await evaluateOnTarget(wsUrl, `${cachedEffortExpr}\n;true;`);
+          }
+        }
+        const curForceTurbo = String(snap?.kuromiForceTurboVer || '');
+        if (suiteVersions.forceTurboVer && curForceTurbo !== suiteVersions.forceTurboVer) {
+          if (cachedForceTurboExpr === null) {
+            cachedForceTurboExpr = buildForceTurboInjectionScript(true);
+          }
+          if (cachedForceTurboExpr) {
+            await evaluateOnTarget(wsUrl, `${cachedForceTurboExpr}\n;true;`);
           }
         }
       } catch {

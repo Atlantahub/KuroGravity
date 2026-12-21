@@ -4,7 +4,7 @@
   var VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '2.2.0';
+      : '2.3.0';
   var STYLE_ID = 'kurogravity-effort-slider-styles';
   var MENU_STYLE_ID = 'kurogravity-effort-slider-menu-styles';
   var INK_STYLE_ID = 'kurogravity-effort-slider-ink-styles';
@@ -1287,11 +1287,21 @@
     return merged;
   }
 
+  function isClosingModelSetter(fn) {
+    if (typeof fn !== 'function') return false;
+    try {
+      var src = Function.prototype.toString.call(fn);
+      if (src.length < 120 && /\(\s*(?:false|!1)\s*\)/.test(src)) return true;
+    } catch (_) {}
+    return false;
+  }
+
   function extractAntigravityContext(panelEl) {
     var start = getReactFiber(panelEl) || getReactFiber(document.querySelector('[data-testid="model-selector-trigger"]'));
     if (!start) return null;
 
     var selectorCtx = null, innerPopover = null, outerPopover = null, globalCtx = null;
+    var nonClosingSetter = null;
     var hasConv = false, conversationId = undefined;
 
     for (var cur = start, step = 0; cur && step < 500; step++, cur = cur.return) {
@@ -1303,6 +1313,9 @@
       if (typeof p.setIsOpen === 'function' && typeof p.setSelectedModel === 'function' && Array.isArray(p.modelOptions)) {
         if (!innerPopover) innerPopover = p;
         outerPopover = p;
+        if (!isClosingModelSetter(p.setSelectedModel)) {
+          nonClosingSetter = p.setSelectedModel;
+        }
       }
       if (!hasConv && ('conversationId' in p) && ('placement' in p)) {
         hasConv = true;
@@ -1344,7 +1357,14 @@
       (selectorCtx && selectorCtx.orchestratorPick) ||
       (outerPopover && outerPopover.orchestratorPick) || null;
 
+    var fallbackSetter =
+      (outerPopover && outerPopover.setSelectedModel) ||
+      (innerPopover && innerPopover.setSelectedModel) ||
+      (selectorCtx && selectorCtx.setSelectedModel) || null;
+    var unwrappedSetSelectedModel = nonClosingSetter || fallbackSetter;
+
     return {
+      panelEl: panelEl || null,
       effortIndex: effortIndex,
       modelOptions: modelOptions,
       selectedModel: selectedModel,
@@ -1355,7 +1375,7 @@
       orchestratorPick: orchestratorPick,
       setModelConfigByLabelForConversation: globalCtx && globalCtx.setModelConfigByLabelForConversation,
       setCurrentModelConfigByLabel: globalCtx && globalCtx.setCurrentModelConfigByLabel,
-      unwrappedSetSelectedModel: (outerPopover && outerPopover.setSelectedModel) || (innerPopover && innerPopover.setSelectedModel) || (selectorCtx && selectorCtx.setSelectedModel) || null,
+      unwrappedSetSelectedModel: unwrappedSetSelectedModel,
       setIsOpen: (outerPopover && outerPopover.setIsOpen) || (innerPopover && innerPopover.setIsOpen) || (selectorCtx && selectorCtx.setIsOpen) || null,
     };
   }
@@ -1553,7 +1573,21 @@
     };
   }
 
+  var activeFocusShieldCleanup = null;
+  function cleanupActiveFocusShield() {
+    if (typeof activeFocusShieldCleanup === 'function') {
+      var fn = activeFocusShieldCleanup;
+      activeFocusShieldCleanup = null;
+      try { fn(); } catch (_) {}
+    }
+  }
+
   function runWithoutFocusSteal(ctx, fn, keepOpen) {
+    cleanupActiveFocusShield();
+    var panelEl = (ctx && ctx.panelEl && ctx.panelEl.isConnected)
+      ? ctx.panelEl
+      : document.querySelector('[data-testid="model-selector-panel"]');
+    var menuEl = (panelEl && panelEl.closest && panelEl.closest('[role="menu"]')) || panelEl || null;
     var editable =
       document.querySelector('[data-testid="conversation-view"]:not([hidden]) [contenteditable="true"]') ||
       document.querySelector('[data-main-content-body] [contenteditable="true"]') ||
@@ -1564,21 +1598,76 @@
     var oEdInst = edInst && Object.prototype.hasOwnProperty.call(edInst, 'focus') ? edInst.focus : null;
     var oHtml = HTMLElement.prototype.focus;
     var oElem = Element.prototype.focus;
-    var noop = function () {};
-    if (oEdProto) edProto.focus = noop;
-    if (oEdInst) edInst.focus = noop;
-    HTMLElement.prototype.focus = noop;
-    Element.prototype.focus = noop;
+    var syncPhase = true;
+    var shieldTimer = 0;
+
+    function shouldBlockFocusTarget(target) {
+      if (!menuEl || !menuEl.isConnected) return false;
+      if (target && menuEl.contains && menuEl.contains(target)) return false;
+      if (syncPhase) return true;
+      if (!target) return false;
+      if (target === editable) return true;
+      if (target.getAttribute && target.getAttribute('contenteditable') === 'true') return true;
+      if (target.closest && target.closest('[contenteditable="true"], [data-lexical-editor="true"]')) return true;
+      return false;
+    }
+
+    function guardedLexicalFocus() {
+      if (menuEl && menuEl.isConnected) return;
+      return oEdProto.apply(this, arguments);
+    }
+    function guardedLexicalInstFocus() {
+      if (menuEl && menuEl.isConnected) return;
+      return oEdInst.apply(this, arguments);
+    }
+    function guardedHtmlFocus() {
+      if (shouldBlockFocusTarget(this)) return;
+      return oHtml.apply(this, arguments);
+    }
+    function guardedElemFocus() {
+      if (shouldBlockFocusTarget(this)) return;
+      return oElem.apply(this, arguments);
+    }
+
+    function restoreFocusPrototypes() {
+      if (shieldTimer) {
+        clearTimeout(shieldTimer);
+        shieldTimer = 0;
+      }
+      if (oEdProto && edProto.focus === guardedLexicalFocus) edProto.focus = oEdProto;
+      if (oEdInst && edInst.focus === guardedLexicalInstFocus) edInst.focus = oEdInst;
+      if (HTMLElement.prototype.focus === guardedHtmlFocus) HTMLElement.prototype.focus = oHtml;
+      if (Element.prototype.focus === guardedElemFocus) Element.prototype.focus = oElem;
+      if (activeFocusShieldCleanup === restoreFocusPrototypes) {
+        activeFocusShieldCleanup = null;
+      }
+    }
+
+    if (oEdProto) edProto.focus = guardedLexicalFocus;
+    if (oEdInst) edInst.focus = guardedLexicalInstFocus;
+    HTMLElement.prototype.focus = guardedHtmlFocus;
+    Element.prototype.focus = guardedElemFocus;
+    activeFocusShieldCleanup = restoreFocusPrototypes;
+
     try {
       fn();
     } finally {
-      if (oEdProto) edProto.focus = oEdProto;
-      if (oEdInst) edInst.focus = oEdInst;
-      HTMLElement.prototype.focus = oHtml;
-      Element.prototype.focus = oElem;
+      syncPhase = false;
+      if (keepOpen === false || !menuEl || !menuEl.isConnected) {
+        restoreFocusPrototypes();
+      } else {
+        shieldTimer = setTimeout(restoreFocusPrototypes, 180);
+      }
     }
+
     if (keepOpen !== false && ctx && typeof ctx.setIsOpen === 'function') {
-      try { ctx.setIsOpen(true); } catch (_) {}
+      var stillOpen = Boolean(
+        (panelEl && panelEl.isConnected) ||
+        document.querySelector('[data-testid="model-selector-panel"]')
+      );
+      if (!stillOpen) {
+        try { ctx.setIsOpen(true); } catch (_) {}
+      }
     }
   }
 
@@ -2319,8 +2408,9 @@
     sec.className = 'kes-perm-section';
     sec.setAttribute('data-kes-root', '1');
     sec.setAttribute('data-kes-perm-sig', sig);
+    sec.setAttribute('data-base-ui-swipe-ignore', '');
 
-    ['pointerdown', 'mousedown', 'click', 'mouseup'].forEach(function (evName) {
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout', 'click', 'dblclick'].forEach(function (evName) {
       sec.addEventListener(evName, function (e) { e.stopPropagation(); });
     });
 
@@ -2397,6 +2487,15 @@
     }
   }
 
+  var activeDragCleanup = null;
+  function cleanupActiveDrag() {
+    if (typeof activeDragCleanup === 'function') {
+      var fn = activeDragCleanup;
+      activeDragCleanup = null;
+      try { fn(); } catch (_) {}
+    }
+  }
+
   function mountIntoPanel(panel) {
     if (!panel || !panel.isConnected) return;
     syncMenuStyleActive(true);
@@ -2415,13 +2514,15 @@
       startLoop();
       return;
     }
+    cleanupActiveDrag();
     if (existing) existing.remove();
 
     var section = document.createElement('div');
     section.className = 'kes-section';
     section.setAttribute('data-kes-root', '1');
+    section.setAttribute('data-base-ui-swipe-ignore', '');
 
-    ['pointerdown', 'mousedown', 'click', 'mouseup'].forEach(function (evName) {
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout', 'click', 'dblclick'].forEach(function (evName) {
       section.addEventListener(evName, function (e) { e.stopPropagation(); });
     });
 
@@ -2488,6 +2589,9 @@
     var vel = 0;
     var dragging = false;
     var lastCommitIdx = curProfile.currentIndex;
+    var previewIdx = curProfile.currentIndex;
+    var pendingCommitIdx = -1;
+    var pendingCommitUntil = 0;
     var lastTierIdx = -1;
     var lastValLabel = '';
     var renderCleanup = null;
@@ -2806,18 +2910,29 @@
       openSettingsPanel(panel.getBoundingClientRect(), e, true);
     });
 
-    function commitIdx(idx) {
-      if (curProfile.locked || !curProfile.levels[idx]) return;
-      var item = curProfile.levels[idx];
-      if (idx === curProfile.levels.length - 1 && lastCommitIdx !== idx && settings.shake) {
+    function triggerTierFeedback(idx, prevIdx) {
+      if (idx === curProfile.levels.length - 1 && prevIdx !== idx && settings.shake) {
         row.classList.remove('kes-shake'); void row.offsetWidth; row.classList.add('kes-shake');
       }
-      if (lastCommitIdx !== idx) {
+      if (prevIdx !== idx) {
         valEl.classList.remove('is-rising'); void valEl.offsetWidth; valEl.classList.add('is-rising');
       }
+    }
+
+    function commitIdx(idx, skipFeedback) {
+      if (curProfile.locked || !curProfile.levels[idx]) return;
+      var item = curProfile.levels[idx];
+      if (!skipFeedback) {
+        triggerTierFeedback(idx, lastCommitIdx);
+      }
       lastCommitIdx = idx;
+      previewIdx = idx;
+      pendingCommitIdx = idx;
+      pendingCommitUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 260;
       if (item.modelOption) {
-        commitOption(activeState.ctx, item.modelOption, Boolean(curProfile.isOrchestrator), true);
+        var liveCtx = extractAntigravityContext(panel) || (activeState && activeState.ctx);
+        if (activeState && liveCtx) activeState.ctx = liveCtx;
+        commitOption(liveCtx, item.modelOption, Boolean(curProfile.isOrchestrator), true);
         setTimeout(function () { if (!isDestroyed) updateTriggerTint(); }, 40);
       }
     }
@@ -2829,61 +2944,198 @@
       return Math.max(0, Math.min(1, (ev.clientX - rc.left - pad) / span));
     }
 
+    dragEl.addEventListener('mousedown', function (ev) {
+      if (ev.button !== 0 || curProfile.locked) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
+
     dragEl.addEventListener('pointerdown', function (ev) {
       if (ev.button !== 0 || curProfile.locked) return;
+      ev.preventDefault();
+      ev.stopPropagation();
       closeSettingsPanel();
+      cleanupActiveDrag();
+
       dragging = true;
-      try { dragEl.setPointerCapture(ev.pointerId); } catch (_) {}
+      var activePointerId = ev.pointerId;
+      try { dragEl.setPointerCapture(activePointerId); } catch (_) {}
+
       var r = ratioFromEv(ev);
       targetPos = r;
       var initMaxI = Math.max(1, curProfile.levels.length - 1);
-      var idx = Math.round(r * initMaxI);
-      if (idx !== lastCommitIdx) commitIdx(idx);
+      var startIdx = Math.round(r * initMaxI);
+      triggerTierFeedback(startIdx, previewIdx);
+      previewIdx = startIdx;
 
-      function cleanupPointer() {
-        dragEl.removeEventListener('pointermove', onMove);
-        dragEl.removeEventListener('pointerup', onUp);
-        dragEl.removeEventListener('pointercancel', onCancel);
+      var postAbsorbTimer = 0;
+      var postAbsorbAttached = false;
+      var pendingAbsorbMouseUp = false;
+
+      function stopShieldEvent(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') {
+          e.stopImmediatePropagation();
+        }
+      }
+
+      function removePostDragAbsorber() {
+        if (postAbsorbTimer) {
+          clearTimeout(postAbsorbTimer);
+          postAbsorbTimer = 0;
+        }
+        if (postAbsorbAttached) {
+          postAbsorbAttached = false;
+          window.removeEventListener('mouseup', onPostDragMouseUp, true);
+          window.removeEventListener('click', onPostDragClick, true);
+          window.removeEventListener('pointerdown', onNextPointerDown, true);
+        }
+        pendingAbsorbMouseUp = false;
+      }
+
+      function onPostDragMouseUp(e) {
+        if (!pendingAbsorbMouseUp) return;
+        pendingAbsorbMouseUp = false;
+        stopShieldEvent(e);
+      }
+
+      function onPostDragClick(e) {
+        stopShieldEvent(e);
+        removePostDragAbsorber();
+        if (activeDragCleanup === cleanupAll) activeDragCleanup = null;
+      }
+
+      function onNextPointerDown() {
+        removePostDragAbsorber();
+        if (activeDragCleanup === cleanupAll) activeDragCleanup = null;
+      }
+
+      function armPostDragAbsorber(needMouseUp) {
+        removePostDragAbsorber();
+        pendingAbsorbMouseUp = Boolean(needMouseUp);
+        postAbsorbAttached = true;
+        window.addEventListener('mouseup', onPostDragMouseUp, true);
+        window.addEventListener('click', onPostDragClick, true);
+        window.addEventListener('pointerdown', onNextPointerDown, true);
+        postAbsorbTimer = setTimeout(function () {
+          removePostDragAbsorber();
+          if (activeDragCleanup === cleanupAll) activeDragCleanup = null;
+        }, 180);
+      }
+
+      function removeDragListeners() {
+        window.removeEventListener('pointermove', onWinPointerMove, true);
+        window.removeEventListener('mousemove', onWinMouseMove, true);
+        window.removeEventListener('pointerup', onWinPointerUp, true);
+        window.removeEventListener('mouseup', onWinMouseUp, true);
+        window.removeEventListener('pointercancel', onCancel, true);
+        window.removeEventListener('click', onWinDragClick, true);
+        window.removeEventListener('contextmenu', onWinDragBlock, true);
+        window.removeEventListener('selectstart', onWinDragBlock, true);
+        window.removeEventListener('dragstart', onWinDragBlock, true);
+        window.removeEventListener('blur', onCancel, false);
         dragEl.removeEventListener('lostpointercapture', onCancel);
         try {
-          if (dragEl.hasPointerCapture && dragEl.hasPointerCapture(ev.pointerId)) {
-            dragEl.releasePointerCapture(ev.pointerId);
+          if (dragEl.hasPointerCapture && dragEl.hasPointerCapture(activePointerId)) {
+            dragEl.releasePointerCapture(activePointerId);
           }
         } catch (_) {}
       }
-      function onMove(e) {
+
+      function cleanupAll() {
+        dragging = false;
+        removeDragListeners();
+        removePostDragAbsorber();
+        if (activeDragCleanup === cleanupAll) activeDragCleanup = null;
+      }
+
+      function onWinDragBlock(e) {
+        if (!dragging) return;
+        stopShieldEvent(e);
+      }
+
+      function onWinDragClick(e) {
+        if (!dragging) return;
+        stopShieldEvent(e);
+      }
+
+      function onWinPointerMove(e) {
+        if (!dragging) return;
+        if (e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+        stopShieldEvent(e);
         var maxI = Math.max(1, curProfile.levels.length - 1);
         var mr = ratioFromEv(e);
         targetPos = mr;
         var mi = Math.round(mr * maxI);
-        if (mi !== lastCommitIdx) commitIdx(mi);
+        if (mi !== previewIdx) {
+          triggerTierFeedback(mi, previewIdx);
+          previewIdx = mi;
+        }
       }
-      function onUp(e) {
+
+      function onWinMouseMove(e) {
         if (!dragging) return;
+        stopShieldEvent(e);
+      }
+
+      function finishDrag(e, viaPointerUp) {
+        if (!dragging) return;
+        stopShieldEvent(e);
         dragging = false;
         var maxI = Math.max(1, curProfile.levels.length - 1);
-        var ur = ratioFromEv(e);
+        var ur = typeof e.clientX === 'number' ? ratioFromEv(e) : targetPos;
         var ui = Math.round(ur * maxI);
         targetPos = ui / maxI;
-        if (ui !== lastCommitIdx) commitIdx(ui);
-        cleanupPointer();
+        previewIdx = ui;
+        removeDragListeners();
+        armPostDragAbsorber(viaPointerUp);
+        if (ui !== lastCommitIdx) {
+          commitIdx(ui, true);
+        }
       }
-      function onCancel() {
+
+      function onWinPointerUp(e) {
+        if (e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+        finishDrag(e, true);
+      }
+
+      function onWinMouseUp(e) {
+        finishDrag(e, false);
+      }
+
+      function onCancel(e) {
         if (!dragging) return;
+        if (e && typeof e.preventDefault === 'function' && e.type !== 'blur' && e.type !== 'lostpointercapture') {
+          stopShieldEvent(e);
+        }
         dragging = false;
         var maxI = Math.max(1, curProfile.levels.length - 1);
         targetPos = curProfile.locked ? 0.5 : (lastCommitIdx / maxI);
-        cleanupPointer();
+        previewIdx = lastCommitIdx;
+        removeDragListeners();
+        removePostDragAbsorber();
+        if (activeDragCleanup === cleanupAll) activeDragCleanup = null;
       }
-      dragEl.addEventListener('pointermove', onMove);
-      dragEl.addEventListener('pointerup', onUp);
-      dragEl.addEventListener('pointercancel', onCancel);
+
+      activeDragCleanup = cleanupAll;
+      window.addEventListener('pointermove', onWinPointerMove, true);
+      window.addEventListener('mousemove', onWinMouseMove, true);
+      window.addEventListener('pointerup', onWinPointerUp, true);
+      window.addEventListener('mouseup', onWinMouseUp, true);
+      window.addEventListener('pointercancel', onCancel, true);
+      window.addEventListener('click', onWinDragClick, true);
+      window.addEventListener('contextmenu', onWinDragBlock, true);
+      window.addEventListener('selectstart', onWinDragBlock, true);
+      window.addEventListener('dragstart', onWinDragBlock, true);
+      window.addEventListener('blur', onCancel, false);
       dragEl.addEventListener('lostpointercapture', onCancel);
     });
 
     dragEl.addEventListener('wheel', function (ev) {
       if (curProfile.locked) return;
       ev.preventDefault();
+      ev.stopPropagation();
       var maxI = Math.max(1, curProfile.levels.length - 1);
       var curI = Math.round(targetPos * maxI);
       var nextI = Math.max(0, Math.min(maxI, curI + (ev.deltaY > 0 ? -1 : 1)));
@@ -2897,15 +3149,19 @@
       var curI = Math.round(targetPos * maxI);
       if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') {
         ev.preventDefault();
+        ev.stopPropagation();
         var ni = Math.min(maxI, curI + 1); targetPos = ni / maxI; commitIdx(ni);
       } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowDown') {
         ev.preventDefault();
+        ev.stopPropagation();
         var pi = Math.max(0, curI - 1); targetPos = pi / maxI; commitIdx(pi);
       } else if (ev.key === 'Home') {
         ev.preventDefault();
+        ev.stopPropagation();
         targetPos = 0; commitIdx(0);
       } else if (ev.key === 'End') {
         ev.preventDefault();
+        ev.stopPropagation();
         targetPos = 1; commitIdx(maxI);
       }
     });
@@ -2918,13 +3174,27 @@
       dragEl.setAttribute('aria-valuemax', String(Math.max(0, nextProf.levels.length - 1)));
       dragEl.setAttribute('aria-disabled', nextProf.locked ? 'true' : 'false');
       if (!dragging) {
+        var nowTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (!modelChanged && pendingCommitIdx !== -1) {
+          if (nextProf.currentIndex === pendingCommitIdx) {
+            pendingCommitIdx = -1;
+          } else if (nowTs < pendingCommitUntil) {
+            return;
+          } else {
+            pendingCommitIdx = -1;
+          }
+        } else if (modelChanged) {
+          pendingCommitIdx = -1;
+        }
         targetPos = nextProf.locked ? 0.5 : (nextProf.currentIndex / Math.max(1, nextProf.levels.length - 1));
         if (modelChanged) {
           pos = targetPos; vel = 0;
           lastCommitIdx = nextProf.currentIndex;
+          previewIdx = nextProf.currentIndex;
           buildStyleDom();
         } else {
           lastCommitIdx = nextProf.currentIndex;
+          previewIdx = nextProf.currentIndex;
         }
       }
     }
@@ -2984,6 +3254,8 @@
       mountIntoPanel(panel);
       mountPermissionsIntoPanel(panel);
     } else if (activeState) {
+      cleanupActiveDrag();
+      cleanupActiveFocusShield();
       stopLoop();
       activeState = null;
       if (settingsFromPanel) closeSettingsPanel();
@@ -3458,6 +3730,8 @@
     },
     destroy: function () {
       isDestroyed = true;
+      cleanupActiveDrag();
+      cleanupActiveFocusShield();
       stopLoop();
       if (syncTimerId) {
         clearTimeout(syncTimerId);

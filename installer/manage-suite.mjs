@@ -121,12 +121,13 @@ function readSuiteConfigSnapshot() {
     modelSelectorPosition: normalizeModelSelectorPosition(raw.modelSelectorPosition),
     effortConfigExplicit: hasExplicitEffortConfig(raw),
     performanceMode: normalizePerformanceMode(raw.performanceMode),
+    forceTurboEnabled: raw.forceTurboEnabled === true,
   };
 }
 
 function readPluginVersion() {
   const raw = safeReadJson(path.join(PLUGIN_ROOT, 'plugin.json'), {});
-  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.2.0';
+  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.3.0';
 }
 
 function getMtime(filePath) {
@@ -223,6 +224,7 @@ export async function reloadViaCdp() {
 
   const themeFile = path.join(PLUGIN_ROOT, 'modules', 'theme', 'kuromi-theme.js');
   const effortFile = path.join(PLUGIN_ROOT, 'modules', 'effort', 'effort-slider.js');
+  const forceTurboFile = path.join(PLUGIN_ROOT, 'modules', 'permission', 'force-turbo.js');
   const zhFile = path.join(PLUGIN_ROOT, 'modules', 'i18n', 'zh-engine.js');
   const customDictFile = path.join(PLUGIN_ROOT, 'modules', 'i18n', 'custom-dict.json');
 
@@ -230,12 +232,14 @@ export async function reloadViaCdp() {
   const customDict = safeReadJson(customDictFile, {});
   const themeCode = fs.existsSync(themeFile) ? fs.readFileSync(themeFile, 'utf8') : '';
   const effortCode = fs.existsSync(effortFile) ? fs.readFileSync(effortFile, 'utf8') : '';
+  const forceTurboCode = fs.existsSync(forceTurboFile) ? fs.readFileSync(forceTurboFile, 'utf8') : '';
   const zhCode = fs.existsSync(zhFile) ? fs.readFileSync(zhFile, 'utf8') : '';
 
   const pluginVer = readPluginVersion();
   const themeVer = `${getMtime(themeFile)}:${pluginVer}:${cfg.themeEnabled ? 1 : 0}:${cfg.themePreset}:${cfg.runningEffect}:${cfg.innerFlameEnabled ? 1 : 0}:${cfg.idleDitherBeamEnabled ? 1 : 0}:${cfg.composerSnowEnabled ? 1 : 0}:${cfg.runningEffectIntensity}:${cfg.runningEffectRange}:${cfg.performanceMode}`;
   const i18nVer = `${getMtime(zhFile)}:${getMtime(customDictFile)}:${cfg.i18nEnabled ? 1 : 0}:0`;
   const effortVer = `${getMtime(effortFile)}:${pluginVer}:${cfg.effortSliderEnabled ? 1 : 0}:${cfg.effortSliderStyle}:${cfg.effortSliderShake ? 1 : 0}:${cfg.effortSliderTintTrigger ? 1 : 0}:${cfg.effortSliderInkFade}:${cfg.modelSelectorPosition}:${cfg.performanceMode}`;
+  const forceTurboVer = `${getMtime(forceTurboFile)}:${pluginVer}:${cfg.forceTurboEnabled ? 1 : 0}`;
 
   const i18nExpr = zhCode
     ? `(() => {
@@ -284,6 +288,14 @@ export async function reloadViaCdp() {
       })();\n${effortCode}`
     : '';
 
+  const forceTurboExpr = forceTurboCode
+    ? `(() => {
+        window.__KUROMI_FORCE_TURBO_ENABLED__ = ${JSON.stringify(Boolean(cfg.forceTurboEnabled))};
+        window.__KUROMI_FORCE_TURBO_VERSION__ = ${JSON.stringify(forceTurboVer)};
+        window.__KUROMI_FORCE_TURBO_FORCE_RELOAD__ = true;
+      })();\n${forceTurboCode}`
+    : '';
+
   try {
     const rawList = await new Promise((resolve, reject) => {
       const req = http.get(`http://127.0.0.1:${port}/json/list`, (res) => {
@@ -327,9 +339,13 @@ export async function reloadViaCdp() {
         const r3 = await evaluateViaWebSocket(target.webSocketDebuggerUrl, `${effortExpr}\n;true;`);
         if (r3.ok) targetOk = true;
       }
+      if (forceTurboExpr) {
+        const r4 = await evaluateViaWebSocket(target.webSocketDebuggerUrl, `${forceTurboExpr}\n;true;`);
+        if (r4.ok) targetOk = true;
+      }
       if (targetOk) count += 1;
     }
-    return { ok: count > 0, count, themeVer, i18nVer, effortVer };
+    return { ok: count > 0, count, themeVer, i18nVer, effortVer, forceTurboVer };
   } catch (err) {
     return { ok: false, count: 0, reason: err?.message || 'CDP 连接失败' };
   }

@@ -884,6 +884,8 @@ export const I18N_MESSAGES_EN_US = Object.freeze({
   'settings.suite.fontFamilyLabel': 'Font',
   'settings.suite.fontSizeLabel': 'Font Size',
   'settings.suite.secConversation': 'Conversation & Accessibility',
+  'settings.suite.forceTurboLabel': 'Force Turbo Mode',
+  'settings.suite.forceTurboDesc': 'Automatically click permission approval buttons (preferring Always Allow in Project) whenever the active preset is not Turbo',
   'settings.suite.stepDetailLabel': 'Conversation Step Details',
   'settings.suite.stepDetailDesc': 'Choose how much detail is shown during conversations',
   'settings.suite.stepDetailDefault': 'Default',

@@ -12,6 +12,7 @@ export const SUITE_CONFIG_FILE = join(DATA_DIR, 'suite-config.json');
 const MODULES_DIR = join(PLUGIN_ROOT, 'modules');
 const THEME_SCRIPT_FILE = join(MODULES_DIR, 'theme', 'kuromi-theme.js');
 const EFFORT_SCRIPT_FILE = join(MODULES_DIR, 'effort', 'effort-slider.js');
+const FORCE_TURBO_SCRIPT_FILE = join(MODULES_DIR, 'permission', 'force-turbo.js');
 const ZH_ENGINE_FILE = join(MODULES_DIR, 'i18n', 'zh-engine.js');
 const CUSTOM_DICT_FILE = join(MODULES_DIR, 'i18n', 'custom-dict.json');
 const PLUGIN_MANIFEST_FILE = join(PLUGIN_ROOT, 'plugin.json');
@@ -44,7 +45,7 @@ function readPluginMeta() {
   }
   const raw = loadJson(PLUGIN_MANIFEST_FILE, {});
   const meta = {
-    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.2.0',
+    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.3.0',
     displayName:
       typeof raw?.displayName === 'string' && raw.displayName.trim()
         ? raw.displayName.trim()
@@ -178,6 +179,7 @@ export function normalizeSuiteConfig(raw) {
     effortSliderInkFade: normalizeEffortSliderInkFade(safe.effortSliderInkFade),
     modelSelectorPosition: normalizeModelSelectorPosition(safe.modelSelectorPosition),
     performanceMode: normalizePerformanceMode(safe.performanceMode),
+    forceTurboEnabled: safe.forceTurboEnabled === true,
   };
 }
 
@@ -259,7 +261,8 @@ export function getSuiteModuleVersions(cfg) {
   const effortInkSig = normalizeEffortSliderInkFade(resolvedCfg?.effortSliderInkFade);
   const modelPosSig = normalizeModelSelectorPosition(resolvedCfg?.modelSelectorPosition);
   const perfSig = normalizePerformanceMode(resolvedCfg?.performanceMode);
-  const cfgSig = `${pluginVer}:${resolvedCfg?.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${intensitySig}:${rangeSig}:${innerFlameFlag}:${idleDitherFlag}:${composerSnowFlag}:${resolvedCfg?.i18nEnabled ? 1 : 0}:${resolvedCfg?.showLegacyZhBadge ? 1 : 0}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}`;
+  const forceTurboFlag = resolvedCfg?.forceTurboEnabled === true ? 1 : 0;
+  const cfgSig = `${pluginVer}:${resolvedCfg?.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${intensitySig}:${rangeSig}:${innerFlameFlag}:${idleDitherFlag}:${composerSnowFlag}:${resolvedCfg?.i18nEnabled ? 1 : 0}:${resolvedCfg?.showLegacyZhBadge ? 1 : 0}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}:${forceTurboFlag}`;
   const now = Date.now();
   if (
     !hasExplicitCfg &&
@@ -274,10 +277,12 @@ export function getSuiteModuleVersions(cfg) {
   const zhMtime = getFileMtimeMs(ZH_ENGINE_FILE);
   const customMtime = getFileMtimeMs(CUSTOM_DICT_FILE);
   const effortMtime = getFileMtimeMs(EFFORT_SCRIPT_FILE);
+  const forceTurboMtime = getFileMtimeMs(FORCE_TURBO_SCRIPT_FILE);
   const versions = {
     themeVer: `${themeMtime}:${pluginVer}:${resolvedCfg.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${innerFlameFlag}:${idleDitherFlag}:${composerSnowFlag}:${intensitySig}:${rangeSig}:${perfSig}`,
     i18nVer: `${zhMtime}:${customMtime}:${resolvedCfg.i18nEnabled ? 1 : 0}:${resolvedCfg.showLegacyZhBadge ? 1 : 0}`,
     effortVer: `${effortMtime}:${pluginVer}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}`,
+    forceTurboVer: `${forceTurboMtime}:${pluginVer}:${forceTurboFlag}`,
   };
   if (!hasExplicitCfg && !isTestEnv) {
     suiteModuleVersionsMemo.ts = now;
@@ -350,6 +355,18 @@ export function buildEffortInjectionScript(forceReload = true) {
   window.__KUROMI_PERFORMANCE_MODE__ = ${JSON.stringify(cfg.performanceMode)};
   window.__KUROMI_EFFORT_FORCE_RELOAD__ = ${JSON.stringify(Boolean(forceReload))};
 })();\n${effortCode}`;
+}
+
+export function buildForceTurboInjectionScript(forceReload = true) {
+  const forceTurboCode = readTextSafe(FORCE_TURBO_SCRIPT_FILE);
+  if (!forceTurboCode) return '';
+  const cfg = loadSuiteConfig();
+  const versions = getSuiteModuleVersions(cfg);
+  return `(() => {
+  window.__KUROMI_FORCE_TURBO_ENABLED__ = ${JSON.stringify(Boolean(cfg.forceTurboEnabled))};
+  window.__KUROMI_FORCE_TURBO_VERSION__ = ${JSON.stringify(versions.forceTurboVer)};
+  window.__KUROMI_FORCE_TURBO_FORCE_RELOAD__ = ${JSON.stringify(Boolean(forceReload))};
+})();\n${forceTurboCode}`;
 }
 
 export function getSuiteStatus() {
@@ -432,6 +449,9 @@ export async function executeSuiteAction(data, { syncWindowsFn = null } = {}) {
     }
     if (typeof payload.performanceMode === 'string') {
       patch.performanceMode = normalizePerformanceMode(payload.performanceMode);
+    }
+    if (typeof payload.forceTurboEnabled === 'boolean') {
+      patch.forceTurboEnabled = payload.forceTurboEnabled;
     }
     const skipReload = payload.skipReload === true;
     const config = saveSuiteConfig(patch);

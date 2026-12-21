@@ -401,6 +401,8 @@ const KuromiSuiteGeneralView = defineComponent({
     let draftPerformanceMode = normalizePerformanceModeClient(
       typeof window !== 'undefined' ? window.__KUROMI_PERFORMANCE_MODE__ : 'eco'
     );
+    let draftForceTurboEnabled =
+      typeof window !== 'undefined' ? window.__KUROMI_FORCE_TURBO_ENABLED__ === true : false;
     let draftComposerQuotaBarStyle = normalizeClientComposerQuotaBarStyle(
       telemetryStore.getState().telemetry?.settings?.composerQuotaBarStyle ??
         DEFAULT_CLIENT_COMPOSER_QUOTA_BAR_STYLE
@@ -427,7 +429,8 @@ const KuromiSuiteGeneralView = defineComponent({
           patch.effortSliderShake !== undefined ||
           patch.effortSliderTintTrigger !== undefined ||
           patch.effortSliderInkFade !== undefined ||
-          patch.modelSelectorPosition !== undefined
+          patch.modelSelectorPosition !== undefined ||
+          patch.forceTurboEnabled !== undefined
             ? t('settings.suite.reloadedMsg', { count: res?.reloadedCount ?? 0 })
             : t('settings.saved');
         notifyFeedback(msg, 2000);
@@ -1070,6 +1073,30 @@ const KuromiSuiteGeneralView = defineComponent({
       },
     });
 
+    const forceTurboSwitch = createToggleSwitch({
+      checked: draftForceTurboEnabled,
+      ariaLabel: t('settings.suite.forceTurboLabel'),
+      onToggle: (next) => {
+        const prev = !next;
+        draftForceTurboEnabled = next;
+        if (typeof window !== 'undefined') {
+          window.__KUROMI_FORCE_TURBO_ENABLED__ = next;
+        }
+        void submitSuiteConfigPatch({ forceTurboEnabled: next }, () => {
+          draftForceTurboEnabled = prev;
+          if (typeof window !== 'undefined') {
+            window.__KUROMI_FORCE_TURBO_ENABLED__ = prev;
+          }
+          forceTurboSwitch.setChecked(prev);
+        });
+      },
+    });
+
+    const rowForceTurbo = createSettingRow({
+      title: t('settings.suite.forceTurboLabel'),
+      desc: t('settings.suite.forceTurboDesc'),
+      controlEl: forceTurboSwitch.el,
+    });
     const rowStepDetail = createSettingRow({
       title: t('settings.suite.stepDetailLabel'),
       desc: t('settings.suite.stepDetailDesc'),
@@ -1093,6 +1120,7 @@ const KuromiSuiteGeneralView = defineComponent({
     const conversationSection = h('section', { className: 'ks-section' }, [
       secConversationTitle,
       h('div', { className: 'ks-group' }, [
+        rowForceTurbo.el,
         rowStepDetail.el,
         rowConversationWidth.el,
         rowScreenReader.el,
@@ -1524,6 +1552,7 @@ const KuromiSuiteGeneralView = defineComponent({
       draftEffortInkFade = normalizeEffortSliderInkFadeClient(cfg.effortSliderInkFade);
       draftModelSelectorPos = normalizeModelSelectorPositionClient(cfg.modelSelectorPosition);
       draftPerformanceMode = normalizePerformanceModeClient(cfg.performanceMode);
+      draftForceTurboEnabled = cfg.forceTurboEnabled === true;
       if (typeof window !== 'undefined') {
         window.__KUROMI_THEME_ENABLED__ = draftThemeEnabled;
         window.__KUROMI_THEME_PRESET__ = draftThemePreset;
@@ -1535,6 +1564,7 @@ const KuromiSuiteGeneralView = defineComponent({
         window.__KUROMI_COMPOSER_SNOW_ENABLED__ = draftComposerSnowEnabled;
         window.__KUROMI_I18N_ENABLED__ = draftI18nEnabled;
         window.__KUROMI_PERFORMANCE_MODE__ = draftPerformanceMode;
+        window.__KUROMI_FORCE_TURBO_ENABLED__ = draftForceTurboEnabled;
         window.__KUROMI_EFFORT_ENABLED__ = draftEffortEnabled;
         window.__KUROMI_EFFORT_CONFIG_EXPLICIT__ = true;
         window.__KUROMI_EFFORT_CONFIG__ = {
@@ -1546,6 +1576,9 @@ const KuromiSuiteGeneralView = defineComponent({
         };
         if (typeof status?.versions?.effortVer === 'string' && status.versions.effortVer) {
           window.__KUROMI_EFFORT_VERSION__ = status.versions.effortVer;
+        }
+        if (typeof status?.versions?.forceTurboVer === 'string' && status.versions.forceTurboVer) {
+          window.__KUROMI_FORCE_TURBO_VERSION__ = status.versions.forceTurboVer;
         }
         window.dispatchEvent(new CustomEvent('kurogravity:theme-change'));
         window.dispatchEvent(
@@ -1569,6 +1602,7 @@ const KuromiSuiteGeneralView = defineComponent({
       composerSnowSwitch.setChecked(draftComposerSnowEnabled);
       renderI18nButtons();
       renderPerfModeButtons();
+      forceTurboSwitch.setChecked(draftForceTurboEnabled);
       effortEnabledSwitch.setChecked(draftEffortEnabled);
       renderModelPosButtons();
       effortStyleSelect.setProps({
@@ -1719,6 +1753,9 @@ const KuromiSuiteGeneralView = defineComponent({
       rowFontSize.setTitle(t('settings.suite.fontSizeLabel'));
       fontSizeSelect.setProps({ ariaLabel: t('settings.suite.fontSizeLabel') });
       patchText(secConversationTitle, t('settings.suite.secConversation'));
+      rowForceTurbo.setTitle(t('settings.suite.forceTurboLabel'));
+      rowForceTurbo.setDesc(t('settings.suite.forceTurboDesc'));
+      forceTurboSwitch.setAriaLabel(t('settings.suite.forceTurboLabel'));
       rowStepDetail.setTitle(t('settings.suite.stepDetailLabel'));
       rowStepDetail.setDesc(t('settings.suite.stepDetailDesc'));
       patchAttr(stepDetailSegEl, 'aria-label', t('settings.suite.stepDetailLabel'));
@@ -2119,7 +2156,7 @@ export const KuromiSuiteConsole = defineComponent({
   setup({ props, onCleanup }) {
     let activeTab = uiStore.getState().suiteStageTab || 'suite';
     let feedbackTimer = null;
-    let latestPluginVersion = '2.2.0';
+    let latestPluginVersion = '2.3.0';
 
     const versionTextEl = h('span', {
       className: 'ks-mode-text',
@@ -2360,7 +2397,7 @@ export const KuromiSuiteConsole = defineComponent({
       }
       if (!cs) return;
       lastAboutCloudStatus = cs;
-      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.2.0').trim();
+      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.3.0').trim();
       if (curVer) {
         latestPluginVersion = curVer;
         patchText(versionTextEl, `v${curVer}`);
