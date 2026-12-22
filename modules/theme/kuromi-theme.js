@@ -28,7 +28,7 @@
   const PLUGIN_VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '2.3.0';
+      : '2.3.1';
   window.__AGY_CODEX_THEME_VERSION__ = PLUGIN_VERSION;
 
   const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'off']);
@@ -3700,9 +3700,43 @@
         }
         const tid = el.getAttribute?.('data-testid') || '';
         if (tid === 'model-selector-plan-footer' || tid === 'model-selector-view-usage') return true;
+        if (el.closest?.('[data-testid="model-selector-plan-footer"], [data-testid="model-selector-view-usage"]')) {
+          return true;
+        }
         if (el.querySelector?.('[data-testid="model-selector-plan-name"]')) return true;
         const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
         return /^(?:view\s+usage|查看用量|view\s+plans|查看方案|查看套餐)$/i.test(txt);
+      };
+      const isSeparatorNode = (el) =>
+        Boolean(
+          el &&
+            el.nodeType === 1 &&
+            (el.tagName === 'HR' ||
+              el.getAttribute?.('role') === 'separator' ||
+              (el.classList?.contains('h-px') && el.classList?.contains('bg-border')))
+        );
+      const isPureUsageWrapper = (container, hiddenSet) => {
+        if (!container || container.nodeType !== 1) return false;
+        if (
+          container.querySelector?.(
+            '[data-kes-root="1"], [data-testid="model-selector-effort-group"], [data-testid="model-selector-orchestrator"], [data-testid="model-selector-api-key-note"], [data-testid="model-selector-manage-api-key"]'
+          )
+        ) {
+          return false;
+        }
+        const kids = container.childNodes;
+        if (!kids || kids.length === 0) return true;
+        for (let i = 0; i < kids.length; i += 1) {
+          const ch = kids[i];
+          if (ch.nodeType === 3) {
+            if (String(ch.nodeValue || '').trim()) return false;
+            continue;
+          }
+          if (ch.nodeType !== 1) continue;
+          if (hiddenSet.has(ch) || isUsageMenuItem(ch) || isSeparatorNode(ch)) continue;
+          if (!isPureUsageWrapper(ch, hiddenSet)) return false;
+        }
+        return true;
       };
       const getSiblingNeighbors = (el) => {
         if (!el) return { prev: null, next: null };
@@ -3717,10 +3751,11 @@
           next: idx >= 0 && idx + 1 < kids.length ? kids[idx + 1] : null,
         };
       };
-      const hasNoVisibleNativeAfter = (el) => {
+      const hasNoVisibleNativeAfter = (el, hiddenSet) => {
         let cur = getSiblingNeighbors(el).next;
         while (cur) {
           const isExtra =
+            Boolean(hiddenSet?.has(cur)) ||
             cur.getAttribute?.('data-kes-root') === '1' ||
             cur.getAttribute?.('data-kes-hidden-usage') === '1' ||
             cur.getAttribute?.('data-kuromi-hidden-usage') === '1';
@@ -3731,23 +3766,34 @@
       };
       const nextHiddenUsage = new Set();
       for (const panel of document.querySelectorAll('[data-testid="model-selector-panel"]')) {
+        const directCandidates = [];
         for (const item of panel.querySelectorAll('[role="menuitem"], button, a, [data-testid="model-selector-plan-footer"], [data-testid="model-selector-view-usage"]')) {
           if (!isUsageMenuItem(item)) continue;
           nextHiddenUsage.add(item);
-          let directChild = item;
-          const parent = item.parentElement;
-          if (parent && parent !== panel && parent.parentElement === panel) {
-            const parentItems = Array.from(parent.querySelectorAll('[role="menuitem"], button, a, [data-testid="model-selector-plan-footer"], [data-testid="model-selector-view-usage"]'));
-            if (parentItems.length > 0 && parentItems.every(isUsageMenuItem)) {
+          let cur = item;
+          let parent = cur.parentElement;
+          while (parent && parent !== panel) {
+            if (isPureUsageWrapper(parent, nextHiddenUsage)) {
               nextHiddenUsage.add(parent);
-              directChild = parent;
+              cur = parent;
+              parent = cur.parentElement;
+            } else {
+              break;
             }
           }
-          if (directChild.parentElement === panel) {
-            const { prev } = getSiblingNeighbors(directChild);
-            if (hasNoVisibleNativeAfter(directChild) && prev?.getAttribute?.('role') === 'separator') {
+          if (cur.parentElement === panel) {
+            directCandidates.push(cur);
+          } else {
+            const { prev } = getSiblingNeighbors(cur);
+            if (isSeparatorNode(prev) && hasNoVisibleNativeAfter(cur, nextHiddenUsage)) {
               nextHiddenUsage.add(prev);
             }
+          }
+        }
+        for (const directChild of directCandidates) {
+          const { prev } = getSiblingNeighbors(directChild);
+          if (hasNoVisibleNativeAfter(directChild, nextHiddenUsage) && isSeparatorNode(prev)) {
+            nextHiddenUsage.add(prev);
           }
         }
       }

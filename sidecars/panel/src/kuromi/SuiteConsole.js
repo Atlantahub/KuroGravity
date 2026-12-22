@@ -2156,7 +2156,7 @@ export const KuromiSuiteConsole = defineComponent({
   setup({ props, onCleanup }) {
     let activeTab = uiStore.getState().suiteStageTab || 'suite';
     let feedbackTimer = null;
-    let latestPluginVersion = '2.3.0';
+    let latestPluginVersion = '2.3.1';
 
     const versionTextEl = h('span', {
       className: 'ks-mode-text',
@@ -2397,7 +2397,7 @@ export const KuromiSuiteConsole = defineComponent({
       }
       if (!cs) return;
       lastAboutCloudStatus = cs;
-      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.3.0').trim();
+      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.3.1').trim();
       if (curVer) {
         latestPluginVersion = curVer;
         patchText(versionTextEl, `v${curVer}`);

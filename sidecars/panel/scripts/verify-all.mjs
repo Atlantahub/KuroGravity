@@ -1494,6 +1494,157 @@ for (const rel of syntaxTargets) {
       'destroy 与面板卸载时必须彻底清理拖拽护盾与焦点护盾'
     );
   }
+
+  // 14.9 模型选择面板底部多层 Ybe 包装器与残余分割线彻底折叠回归校验
+  {
+    const effortSrc = readUtf8('modules/effort/effort-slider.js');
+    const themeSrc = readUtf8('modules/theme/kuromi-theme.js');
+    for (const [name, src] of [
+      ['effort-slider.js', effortSrc],
+      ['kuromi-theme.js', themeSrc],
+    ]) {
+      assert.ok(
+        src.includes('isPureUsageWrapper') &&
+          src.includes('isSeparatorNode') &&
+          src.includes('model-selector-plan-footer'),
+        `${name} 必须支持递归折叠多层 Ybe 用量/套餐包装器及其残余分割线`
+      );
+    }
+  }
+
+  // 14.10 Antigravity 2.40.0 jetboxWriteState 瞬时 onboarding 抖动防跳新对话中间件回归校验
+  {
+    const effortSrc = readUtf8('modules/effort/effort-slider.js');
+    assert.ok(
+      effortSrc.includes("ONBOARDING_GUARD_MW_ID = 'kurogravity:onboarding-glitch-guard'") &&
+        effortSrc.includes('findHostReduxStore') &&
+        effortSrc.includes('createOnboardingGlitchGuardHandler') &&
+        effortSrc.includes('markEffortModelCommit') &&
+        effortSrc.includes('disableOnboardingGlitchGuard'),
+      'effort-slider.js 必须具备 onboarding 瞬时抖动防跳护盾及其热重载安全挂载/卸载机制'
+    );
+
+    const fnMatch = effortSrc.match(
+      /function createOnboardingGlitchGuardHandler\(guardState, clock\)\s*\{[\s\S]*?\n  \}/
+    );
+    assert.ok(fnMatch, '应可提取 createOnboardingGlitchGuardHandler 纯函数进行行为单测');
+    const createHandler = new Function(`${fnMatch[0]}; return createOnboardingGlitchGuardHandler;`)();
+
+    let fakeNow = 10000;
+    let nextTimerId = 1;
+    const timers = new Map();
+    const fakeClock = {
+      now: () => fakeNow,
+      setTimeout: (fn, ms) => {
+        const id = nextTimerId++;
+        timers.set(id, { fn, due: fakeNow + ms });
+        return id;
+      },
+      clearTimeout: (id) => {
+        timers.delete(id);
+      },
+    };
+    const advanceTime = (ms) => {
+      fakeNow += ms;
+      for (const [id, entry] of [...timers.entries()]) {
+        if (entry.due <= fakeNow) {
+          timers.delete(id);
+          entry.fn();
+        }
+      }
+    };
+
+    const makeGuard = () => ({
+      enabled: true,
+      lastModelPickAt: 0,
+      explicitResetAt: 0,
+      pendingTimer: 0,
+      pendingAction: null,
+      pendingStartedAt: 0,
+      suppressedCount: 0,
+    });
+
+    // 场景 A：拉动滑条触发 modelPicked 后 44ms 出现瞬时 2->1、50ms 后恢复 2，必须完全吞掉瞬时降级
+    {
+      const g = makeGuard();
+      const handler = createHandler(g, fakeClock);
+      let state = { onboarding: { agentOnboardingState: 2, initialized: true } };
+      const passed = [];
+      const api = { getState: () => state };
+      const next = (a) => {
+        passed.push(a);
+        if (a.type === 'onboarding/onboardingHydrated') {
+          state = { onboarding: { ...a.payload } };
+        }
+        return a;
+      };
+
+      handler(api, next, { type: 'modelSelection/modelPicked', payload: { model: 1532 } });
+      advanceTime(44);
+      // 模拟 A7e 同步触发两次 agentOnboardingState: 1
+      handler(api, next, { type: 'onboarding/onboardingHydrated', payload: { agentOnboardingState: 1, initialized: true } });
+      handler(api, next, { type: 'onboarding/onboardingHydrated', payload: { agentOnboardingState: 1, initialized: true } });
+      assert.equal(state.onboarding.agentOnboardingState, 2, '瞬时 2->1 抖动期间 onboarding 状态不得跌落为 1');
+      assert.equal(timers.size, 1, '应进入防抖挂起等待恢复');
+
+      advanceTime(50);
+      handler(api, next, { type: 'onboarding/onboardingHydrated', payload: { agentOnboardingState: 2, initialized: true } });
+      assert.equal(state.onboarding.agentOnboardingState, 2, '恢复为 2 后状态保持稳定');
+      assert.equal(timers.size, 0, '恢复为 2 后必须取消挂起定时器');
+      assert.equal(g.suppressedCount, 1, '应准确计数已吞掉的瞬时抖动');
+      assert.equal(
+        passed.some((a) => a.type === 'onboarding/onboardingHydrated' && a.payload.agentOnboardingState !== 2),
+        false,
+        '瞬时抖动不得透传到 reducer'
+      );
+    }
+
+    // 场景 B：真正的持续重置（超过防抖窗口仍未恢复为 2）必须正常放行
+    {
+      const g = makeGuard();
+      const handler = createHandler(g, fakeClock);
+      let state = { onboarding: { agentOnboardingState: 2, initialized: true } };
+      const api = { getState: () => state };
+      const next = (a) => {
+        if (a.type === 'onboarding/onboardingHydrated') state = { onboarding: { ...a.payload } };
+        return a;
+      };
+      handler(api, next, { type: 'onboarding/onboardingHydrated', payload: { agentOnboardingState: 1, initialized: true } });
+      assert.equal(state.onboarding.agentOnboardingState, 2);
+      advanceTime(650);
+      assert.equal(state.onboarding.agentOnboardingState, 1, '超过防抖窗口未恢复的真实 onboarding 状态必须透传生效');
+    }
+
+    // 场景 C：显式 onboarding/updated (state: 1) 重置必须零延迟立即放行
+    {
+      const g = makeGuard();
+      const handler = createHandler(g, fakeClock);
+      let state = { onboarding: { agentOnboardingState: 2, initialized: true } };
+      const api = { getState: () => state };
+      const next = (a) => {
+        if (a.type === 'onboarding/onboardingHydrated') state = { onboarding: { ...a.payload } };
+        return a;
+      };
+      handler(api, next, { type: 'onboarding/updated', payload: { type: 'setAgentOnboardingState', state: 1 } });
+      handler(api, next, { type: 'onboarding/onboardingHydrated', payload: { agentOnboardingState: 1, initialized: true } });
+      assert.equal(state.onboarding.agentOnboardingState, 1, '显式重置 onboarding 必须零延迟生效');
+    }
+
+    // 场景 D：冷启动未初始化 (initialized: false) 不得拦截
+    {
+      const g = makeGuard();
+      const handler = createHandler(g, fakeClock);
+      let state = { onboarding: { agentOnboardingState: 2, initialized: true } };
+      const api = { getState: () => state };
+      const next = (a) => {
+        if (a.type === 'onboarding/onboardingHydrated') state = { onboarding: { ...a.payload } };
+        return a;
+      };
+      handler(api, next, { type: 'onboarding/onboardingHydrated', payload: { agentOnboardingState: 1, initialized: false } });
+      assert.equal(state.onboarding.agentOnboardingState, 1);
+      assert.equal(state.onboarding.initialized, false);
+    }
+  }
 }
 
 console.log('VERIFY_ALL_PASSED');

@@ -127,7 +127,7 @@ function readSuiteConfigSnapshot() {
 
 function readPluginVersion() {
   const raw = safeReadJson(path.join(PLUGIN_ROOT, 'plugin.json'), {});
-  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.3.0';
+  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.3.1';
 }
 
 function getMtime(filePath) {

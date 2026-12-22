@@ -4,13 +4,15 @@
   var VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '2.3.0';
+      : '2.3.1';
   var STYLE_ID = 'kurogravity-effort-slider-styles';
   var MENU_STYLE_ID = 'kurogravity-effort-slider-menu-styles';
   var INK_STYLE_ID = 'kurogravity-effort-slider-ink-styles';
   var SETTINGS_KEY = 'kuromi.effortSlider.settings.v1';
   var GLOBAL_KEY = '__KUROMI_SUITE_EFFORT__';
   var LEGACY_KEY = '__KUROMI_EFFORT_SLIDER__';
+  var ONBOARDING_GUARD_KEY = '__KUROMI_ONBOARDING_GLITCH_GUARD__';
+  var ONBOARDING_GUARD_MW_ID = 'kurogravity:onboarding-glitch-guard';
   var VALID_PERF_MODES = { off: true, balanced: true, eco: true };
   var perfMode =
     typeof window.__KUROMI_PERFORMANCE_MODE__ === 'string' && VALID_PERF_MODES[window.__KUROMI_PERFORMANCE_MODE__]
@@ -1671,8 +1673,214 @@
     }
   }
 
+  function findHostReduxStore() {
+    try {
+      var root = document.getElementById('root') || (document.body && document.body.firstElementChild);
+      if (root) {
+        var rKeys = Object.keys(root);
+        for (var rk = 0; rk < rKeys.length; rk++) {
+          if (rKeys[rk].indexOf('__reactContainer$') === 0 && root[rKeys[rk]]) {
+            var q = [root[rKeys[rk]]];
+            var seen = 0;
+            while (q.length > 0 && seen < 200) {
+              var node = q.shift();
+              seen++;
+              var props = node && node.memoizedProps;
+              if (
+                props &&
+                props.store &&
+                typeof props.store.injectMiddleware === 'function' &&
+                typeof props.store.getState === 'function'
+              ) {
+                return props.store;
+              }
+              if (node && node.child) q.push(node.child);
+              if (node && node.sibling) q.push(node.sibling);
+            }
+            break;
+          }
+        }
+      }
+      var fallbackEl =
+        document.querySelector('[data-testid="model-selector-trigger"]') ||
+        (document.body && document.body.firstElementChild);
+      var cur = getReactFiber(fallbackEl);
+      for (var step = 0; cur && step < 400; step++, cur = cur.return) {
+        var fp = cur.memoizedProps;
+        if (fp && fp.store && typeof fp.store.injectMiddleware === 'function' && typeof fp.store.getState === 'function') {
+          return fp.store;
+        }
+        if (
+          fp &&
+          fp.value &&
+          fp.value.store &&
+          typeof fp.value.store.injectMiddleware === 'function' &&
+          typeof fp.value.store.getState === 'function'
+        ) {
+          return fp.value.store;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function createOnboardingGlitchGuardHandler(guardState, clock) {
+    var nowFn = clock && typeof clock.now === 'function' ? clock.now : Date.now;
+    var setTimerFn = clock && typeof clock.setTimeout === 'function' ? clock.setTimeout : setTimeout;
+    var clearTimerFn = clock && typeof clock.clearTimeout === 'function' ? clock.clearTimeout : clearTimeout;
+
+    return function handleOnboardingAction(api, next, action) {
+      if (!guardState || !guardState.enabled || !action || typeof action !== 'object') {
+        return next(action);
+      }
+      var type = action.type;
+      if (type === 'modelSelection/modelPicked') {
+        guardState.lastModelPickAt = nowFn();
+        return next(action);
+      }
+      if (
+        type === 'onboarding/updated' &&
+        action.payload &&
+        action.payload.type === 'setAgentOnboardingState' &&
+        action.payload.state !== 2
+      ) {
+        guardState.explicitResetAt = nowFn();
+        if (guardState.pendingTimer) {
+          clearTimerFn(guardState.pendingTimer);
+          guardState.pendingTimer = 0;
+        }
+        guardState.pendingAction = null;
+        guardState.pendingStartedAt = 0;
+        return next(action);
+      }
+      if (type === 'onboarding/onboardingHydrated') {
+        var payload = action.payload;
+        if (payload && payload.agentOnboardingState === 2) {
+          if (guardState.pendingTimer) {
+            clearTimerFn(guardState.pendingTimer);
+            guardState.pendingTimer = 0;
+            guardState.pendingAction = null;
+            guardState.pendingStartedAt = 0;
+            guardState.suppressedCount = (guardState.suppressedCount || 0) + 1;
+          }
+          return next(action);
+        }
+        if (payload && payload.agentOnboardingState !== 2 && payload.initialized === true) {
+          var st = api && typeof api.getState === 'function' ? api.getState() : null;
+          var curOnboarding = st && st.onboarding;
+          var now = nowFn();
+          var isOnboarded = Boolean(
+            curOnboarding &&
+              curOnboarding.agentOnboardingState === 2 &&
+              curOnboarding.initialized === true
+          );
+          var isExplicitReset = now - (guardState.explicitResetAt || 0) <= 3000;
+          if (isOnboarded && !isExplicitReset) {
+            // Antigravity 2.40.0 on Windows transiently emits agentOnboardingCompleted=0 (~50ms)
+            // over jetboxSubscribeToState while antigravity_state.pbtxt is rewritten by jetboxWriteState
+            // (e.g. setLastSelectedAgentModel). Debounce 2->1 so transient glitches never bounce
+            // /c/<id> -> /onboarding -> /?project=..., while genuine sustained resets still apply.
+            var delayMs = now - (guardState.lastModelPickAt || 0) < 2500 ? 900 : 600;
+            if (!guardState.pendingStartedAt) guardState.pendingStartedAt = now;
+            if (guardState.pendingTimer) {
+              clearTimerFn(guardState.pendingTimer);
+              guardState.pendingTimer = 0;
+            }
+            guardState.pendingAction = action;
+            var elapsed = now - guardState.pendingStartedAt;
+            var waitMs = Math.max(50, Math.min(delayMs, 2400 - elapsed));
+            guardState.pendingTimer = setTimerFn(function () {
+              guardState.pendingTimer = 0;
+              guardState.pendingStartedAt = 0;
+              var pending = guardState.pendingAction;
+              guardState.pendingAction = null;
+              if (!guardState.enabled || !pending) return;
+              var latest = api && typeof api.getState === 'function' ? api.getState() : null;
+              if (latest && latest.onboarding && latest.onboarding.agentOnboardingState === 2) {
+                next(pending);
+              }
+            }, waitMs);
+            return action;
+          }
+        }
+      }
+      return next(action);
+    };
+  }
+
+  function getOrCreateOnboardingGuardState() {
+    var guard = window[ONBOARDING_GUARD_KEY];
+    if (!guard || typeof guard !== 'object') {
+      guard = {
+        enabled: true,
+        installedStores: typeof WeakSet === 'function' ? new WeakSet() : null,
+        installedCount: 0,
+        lastModelPickAt: 0,
+        explicitResetAt: 0,
+        pendingTimer: 0,
+        pendingAction: null,
+        pendingStartedAt: 0,
+        suppressedCount: 0,
+        handler: null,
+        middleware: null,
+      };
+      guard.middleware = function (api) {
+        return function (next) {
+          return function (action) {
+            if (typeof guard.handler === 'function') {
+              return guard.handler(api, next, action);
+            }
+            return next(action);
+          };
+        };
+      };
+      window[ONBOARDING_GUARD_KEY] = guard;
+    }
+    guard.handler = createOnboardingGlitchGuardHandler(guard);
+    guard.enabled = true;
+    return guard;
+  }
+
+  function ensureOnboardingGlitchGuard() {
+    try {
+      var guard = getOrCreateOnboardingGuardState();
+      var store = findHostReduxStore();
+      if (!store) return false;
+      if (guard.installedStores && guard.installedStores.has(store)) return true;
+      store.injectMiddleware(ONBOARDING_GUARD_MW_ID, guard.middleware);
+      if (guard.installedStores) guard.installedStores.add(store);
+      guard.installedCount = (guard.installedCount || 0) + 1;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function markEffortModelCommit() {
+    try {
+      var guard = getOrCreateOnboardingGuardState();
+      guard.lastModelPickAt = Date.now();
+      ensureOnboardingGlitchGuard();
+    } catch (_) {}
+  }
+
+  function disableOnboardingGlitchGuard() {
+    try {
+      var guard = window[ONBOARDING_GUARD_KEY];
+      if (!guard || typeof guard !== 'object') return;
+      guard.enabled = false;
+      if (guard.pendingTimer) {
+        clearTimeout(guard.pendingTimer);
+        guard.pendingTimer = 0;
+      }
+      guard.pendingAction = null;
+      guard.pendingStartedAt = 0;
+    } catch (_) {}
+  }
+
   function commitOption(ctx, targetOption, isOrchestrator, keepOpen) {
     if (!ctx || !targetOption) return false;
+    markEffortModelCommit();
     try {
       if (isOrchestrator && ctx.orchestratorPick && typeof ctx.orchestratorPick.select === 'function') {
         runWithoutFocusSteal(ctx, function () {
@@ -2040,9 +2248,43 @@
     }
     var tid = el.getAttribute ? el.getAttribute('data-testid') : '';
     if (tid === 'model-selector-plan-footer' || tid === 'model-selector-view-usage') return true;
+    if (el.closest && el.closest('[data-testid="model-selector-plan-footer"], [data-testid="model-selector-view-usage"]')) return true;
     if (el.querySelector && el.querySelector('[data-testid="model-selector-plan-name"]')) return true;
     var txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
     return /^(?:view\s+usage|查看用量|view\s+plans|查看方案|查看套餐)$/i.test(txt);
+  }
+
+  function isSeparatorNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.tagName === 'HR') return true;
+    if (el.getAttribute && el.getAttribute('role') === 'separator') return true;
+    if (el.classList && el.classList.contains('h-px') && el.classList.contains('bg-border')) return true;
+    return false;
+  }
+
+  function isPureUsageWrapper(container, hiddenSet) {
+    if (!container || container.nodeType !== 1) return false;
+    if (
+      container.querySelector &&
+      container.querySelector(
+        '[data-kes-root="1"], [data-testid="model-selector-effort-group"], [data-testid="model-selector-orchestrator"], [data-testid="model-selector-api-key-note"], [data-testid="model-selector-manage-api-key"]'
+      )
+    ) {
+      return false;
+    }
+    var kids = container.childNodes;
+    if (!kids || kids.length === 0) return true;
+    for (var i = 0; i < kids.length; i++) {
+      var ch = kids[i];
+      if (ch.nodeType === 3) {
+        if (String(ch.nodeValue || '').trim()) return false;
+        continue;
+      }
+      if (ch.nodeType !== 1) continue;
+      if (hiddenSet.has(ch) || isUsageMenuItem(ch) || isSeparatorNode(ch)) continue;
+      if (!isPureUsageWrapper(ch, hiddenSet)) return false;
+    }
+    return true;
   }
 
   function getSiblingNeighborsCompat(el) {
@@ -2059,14 +2301,15 @@
     };
   }
 
-  function hasNoVisibleNativeFollowingSibling(el) {
+  function hasNoVisibleNativeFollowingSibling(el, hiddenSet) {
     var cur = getSiblingNeighborsCompat(el).next;
     while (cur) {
       if (
-        !cur.getAttribute ||
-        (cur.getAttribute('data-kes-root') !== '1' &&
-          cur.getAttribute('data-kes-hidden-usage') !== '1' &&
-          cur.getAttribute('data-kuromi-hidden-usage') !== '1')
+        (!hiddenSet || !hiddenSet.has(cur)) &&
+        (!cur.getAttribute ||
+          (cur.getAttribute('data-kes-root') !== '1' &&
+            cur.getAttribute('data-kes-hidden-usage') !== '1' &&
+            cur.getAttribute('data-kuromi-hidden-usage') !== '1'))
       ) {
         return false;
       }
@@ -2079,31 +2322,36 @@
     if (!panel) return;
     var nextHidden = new Set();
     var items = panel.querySelectorAll('[role="menuitem"], button, a, [data-testid="model-selector-plan-footer"], [data-testid="model-selector-view-usage"]');
+    var directCandidates = [];
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
       if (!isUsageMenuItem(item)) continue;
       nextHidden.add(item);
-      var directChild = item;
-      var parent = item.parentElement;
-      if (parent && parent !== panel && parent.parentElement === panel) {
-        var parentItems = parent.querySelectorAll('[role="menuitem"], button, a, [data-testid="model-selector-plan-footer"], [data-testid="model-selector-view-usage"]');
-        var allUsage = parentItems.length > 0;
-        for (var j = 0; j < parentItems.length; j++) {
-          if (!isUsageMenuItem(parentItems[j])) {
-            allUsage = false;
-            break;
-          }
-        }
-        if (allUsage) {
+      var cur = item;
+      var parent = cur.parentElement;
+      while (parent && parent !== panel) {
+        if (isPureUsageWrapper(parent, nextHidden)) {
           nextHidden.add(parent);
-          directChild = parent;
+          cur = parent;
+          parent = cur.parentElement;
+        } else {
+          break;
         }
       }
-      if (directChild.parentElement === panel) {
-        var nb = getSiblingNeighborsCompat(directChild);
-        if (hasNoVisibleNativeFollowingSibling(directChild) && nb.prev && nb.prev.getAttribute && nb.prev.getAttribute('role') === 'separator') {
-          nextHidden.add(nb.prev);
+      if (cur.parentElement === panel) {
+        directCandidates.push(cur);
+      } else {
+        var nbInner = getSiblingNeighborsCompat(cur);
+        if (nbInner.prev && isSeparatorNode(nbInner.prev) && hasNoVisibleNativeFollowingSibling(cur, nextHidden)) {
+          nextHidden.add(nbInner.prev);
         }
+      }
+    }
+    for (var d = 0; d < directCandidates.length; d++) {
+      var directChild = directCandidates[d];
+      var nb = getSiblingNeighborsCompat(directChild);
+      if (hasNoVisibleNativeFollowingSibling(directChild, nextHidden) && isSeparatorNode(nb.prev)) {
+        nextHidden.add(nb.prev);
       }
     }
     nextHidden.forEach(function (el) {
@@ -3242,6 +3490,7 @@
       syncTimerId = 0;
     }
     if (isDestroyed) return;
+    ensureOnboardingGlitchGuard();
     reclaimLegacyStandalone();
     syncThemeAttributes();
     syncComposerFooterSwap();
@@ -3583,6 +3832,7 @@
   }
 
   ensureStyleTag();
+  ensureOnboardingGlitchGuard();
   syncInkAttribute();
   syncThemeAttributes();
   syncAll();
@@ -3724,12 +3974,15 @@
     isModelIconNode: isModelIconNode,
     findOrchestratorPickerEffortSpan: findOrchestratorPickerEffortSpan,
     resolvePlannerObj: resolvePlannerObj,
+    createOnboardingGlitchGuardHandler: createOnboardingGlitchGuardHandler,
+    ensureOnboardingGlitchGuard: ensureOnboardingGlitchGuard,
     openSettings: function () {
       var panel = document.querySelector('[data-testid="model-selector-panel"]');
       openSettingsPanel(panel ? panel.getBoundingClientRect() : null, null, false);
     },
     destroy: function () {
       isDestroyed = true;
+      disableOnboardingGlitchGuard();
       cleanupActiveDrag();
       cleanupActiveFocusShield();
       stopLoop();
