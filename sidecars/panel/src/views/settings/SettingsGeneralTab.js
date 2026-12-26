@@ -14,7 +14,7 @@ import {
 import { h, patchAttr, patchClasses, patchText } from '../../core/domPatch.js';
 import { isWindowOverlayMode } from '../../core/httpClient.js';
 import { createSvgIcon } from '../../icons/SvgIcon.js';
-import { normalizeI18nLanguage, setI18nLanguage, t } from '../../i18n/index.js';
+import { t } from '../../i18n/index.js';
 import {
   fetchSuiteStatus,
   postSuiteAction,
@@ -57,14 +57,6 @@ function getTokenUnitOptions() {
   ];
 }
 
-function getLanguageOptions() {
-  return [
-    { value: 'auto', label: t('settings.gen.langAuto') },
-    { value: 'zh-CN', label: t('settings.gen.langZh') },
-    { value: 'en-US', label: t('settings.gen.langEn') },
-  ];
-}
-
 function getFontScaleOptions() {
   return [
     { value: 'sm', label: t('settings.gen.fontSm') },
@@ -97,7 +89,6 @@ function formatCloudSyncTimeText(tsMs, updatedAt) {
 export const SettingsGeneralTab = defineComponent({
   name: 'SettingsGeneralTab',
   setup({ props, onCleanup }) {
-    let draftLanguage = 'auto';
     let draftDisplayCurrency = 'auto';
     let draftTokenUnitMode = 'compact';
     let draftThemeAccent = 'host';
@@ -212,10 +203,6 @@ export const SettingsGeneralTab = defineComponent({
       className: 'form-label',
       text: t('settings.suite.composerSnowLabel'),
     });
-    const suiteI18nLabelEl = h('span', {
-      className: 'form-label',
-      text: t('settings.suite.i18nLabel'),
-    });
     const suiteForceTurboLabelEl = h('span', {
       className: 'form-label',
       text: t('settings.suite.forceTurboLabel'),
@@ -300,10 +287,6 @@ export const SettingsGeneralTab = defineComponent({
         options: getSuiteOnOffOptions(),
       });
       syncSuiteParamRows(themeOn, effect);
-      suiteI18nSwitch.setProps({
-        modelValue: cfg.i18nEnabled !== false ? 'on' : 'off',
-        options: getSuiteOnOffOptions(),
-      });
       suiteForceTurboSwitch.setProps({
         ariaLabel: t('settings.suite.forceTurboLabel'),
         modelValue: cfg.forceTurboEnabled === true ? 'on' : 'off',
@@ -505,27 +488,6 @@ export const SettingsGeneralTab = defineComponent({
       },
     });
 
-    const suiteI18nSwitch = SegmentedControl({
-      ariaLabel: t('settings.suite.i18nLabel'),
-      modelValue: 'on',
-      options: getSuiteOnOffOptions(),
-      onUpdateModelValue: async (val) => {
-        const enabled = val !== 'off';
-        suiteI18nSwitch.setValue(enabled ? 'on' : 'off');
-        showSuiteFeedback(t('settings.saving'), 0);
-        try {
-          const res = await postSuiteAction({ action: 'setConfig', i18nEnabled: enabled });
-          applySuiteStatus(res);
-          showSuiteFeedback(
-            t('settings.suite.reloadedMsg', { count: res?.reloadedCount ?? 0 }),
-            2000
-          );
-        } catch (err) {
-          showSuiteFeedback(err?.message || t('settings.saveFailed'), 2800);
-        }
-      },
-    });
-
     const suiteForceTurboSwitch = SegmentedControl({
       ariaLabel: t('settings.suite.forceTurboLabel'),
       modelValue: 'off',
@@ -627,14 +589,12 @@ export const SettingsGeneralTab = defineComponent({
       suiteInnerFlameRow,
       suiteIdleDitherBeamRow,
       suiteComposerSnowRow,
-      h('div', { className: 'form-row' }, [suiteI18nLabelEl, suiteI18nSwitch.el]),
       suiteForceTurboRow,
       h('div', { className: 'cloud-actions-row' }, [suiteReloadBtn]),
     ]);
 
     // --- Card 1: 界面与外观 ---
     const appearanceTitleEl = h('span', { text: t('settings.gen.appearanceTitle') });
-    const langLabelEl = h('span', { className: 'form-label', text: t('settings.gen.language') });
     const currencyLabelEl = h('span', {
       className: 'form-label',
       text: t('settings.gen.currencyLabel'),
@@ -667,31 +627,6 @@ export const SettingsGeneralTab = defineComponent({
     const modernUiHintEl = h('span', {
       className: 'settings-hint-text',
       text: t('settings.gen.modernUiHint'),
-    });
-
-    const languageSwitch = SegmentedControl({
-      ariaLabel: t('settings.gen.language'),
-      modelValue: draftLanguage,
-      options: getLanguageOptions(),
-      onUpdateModelValue: async (val) => {
-        const nextLang = normalizeI18nLanguage(val);
-        draftLanguage = nextLang;
-        setI18nLanguage(nextLang);
-        languageSwitch.setValue(nextLang);
-        const saveToken = ++appearanceSaveSeq;
-        showAppearanceFeedback(t('settings.saving'), 0);
-        try {
-          await saveSettingsPatch({ language: nextLang });
-          if (saveToken === appearanceSaveSeq) {
-            showAppearanceFeedback(t('settings.saved'), 1500);
-          }
-        } catch {
-          if (latestSettings) renderSettings(latestSettings);
-          if (saveToken === appearanceSaveSeq) {
-            showAppearanceFeedback(t('settings.saveFailed'), 2500);
-          }
-        }
-      },
     });
 
     const currencySelect = CustomSelect({
@@ -835,7 +770,6 @@ export const SettingsGeneralTab = defineComponent({
         ]),
         appearanceStatusText,
       ]),
-      h('div', { className: 'form-row' }, [langLabelEl, languageSwitch.el]),
       h('div', { className: 'form-row' }, [currencyLabelEl, currencySelect.el, currencyHintEl]),
       h('div', { className: 'form-row' }, [tokenUnitLabelEl, tokenUnitSelect.el, tokenUnitHintEl]),
       h('div', { className: 'form-row' }, [accentLabelEl, themeColorPicker.el]),
@@ -911,17 +845,12 @@ export const SettingsGeneralTab = defineComponent({
         suiteLoadedOnce = true;
         void loadSuiteStatus();
       }
-      draftLanguage = normalizeI18nLanguage(settings.language);
       draftDisplayCurrency = normalizeDisplayCurrency(settings.displayCurrency);
       draftTokenUnitMode = normalizeTokenUnitMode(settings.tokenUnitMode);
       draftThemeAccent = normalizeClientThemeAccent(settings.themeAccent);
       draftFontScale = normalizeClientFontScale(settings.fontScale);
       draftModernUi = resolveSettingsModernUi(settings);
 
-      languageSwitch.setProps({
-        modelValue: draftLanguage,
-        options: getLanguageOptions(),
-      });
       currencySelect.setProps({
         ariaLabel: t('settings.gen.currencyLabel'),
         modelValue: draftDisplayCurrency,
@@ -985,7 +914,6 @@ export const SettingsGeneralTab = defineComponent({
       patchText(suiteInnerFlameLabelEl, t('settings.suite.innerFlameLabel'));
       patchText(suiteIdleDitherBeamLabelEl, t('settings.suite.idleDitherBeamLabel'));
       patchText(suiteComposerSnowLabelEl, t('settings.suite.composerSnowLabel'));
-      patchText(suiteI18nLabelEl, t('settings.suite.i18nLabel'));
       patchText(suiteForceTurboLabelEl, t('settings.suite.forceTurboLabel'));
       patchAttr(suiteForceTurboLabelEl, 'title', t('settings.suite.forceTurboDesc'));
       patchAttr(suiteForceTurboRow, 'title', t('settings.suite.forceTurboDesc'));
@@ -1021,7 +949,6 @@ export const SettingsGeneralTab = defineComponent({
           modelValue: 'off',
           options: getSuiteOnOffOptions(),
         });
-        suiteI18nSwitch.setProps({ modelValue: 'on', options: getSuiteOnOffOptions() });
         suiteForceTurboSwitch.setProps({
           ariaLabel: t('settings.suite.forceTurboLabel'),
           modelValue: 'off',
@@ -1030,7 +957,6 @@ export const SettingsGeneralTab = defineComponent({
         patchText(suiteModeBadgeEl, t('settings.suite.modeCdp'));
       }
       patchText(appearanceTitleEl, t('settings.gen.appearanceTitle'));
-      patchText(langLabelEl, t('settings.gen.language'));
       patchText(currencyLabelEl, t('settings.gen.currencyLabel'));
       renderFxStatus(latestFxRates);
       patchText(tokenUnitLabelEl, t('settings.gen.tokenUnitLabel'));
@@ -1045,10 +971,6 @@ export const SettingsGeneralTab = defineComponent({
       if (!syncPricingBtn.hasAttribute('disabled')) {
         patchText(syncPricingBtnText, t('settings.gen.syncBtn'));
       }
-      languageSwitch.setProps({
-        modelValue: draftLanguage,
-        options: getLanguageOptions(),
-      });
       currencySelect.setProps({
         ariaLabel: t('settings.gen.currencyLabel'),
         modelValue: draftDisplayCurrency,
@@ -1083,9 +1005,7 @@ export const SettingsGeneralTab = defineComponent({
       suiteEffectSelect.destroy();
       suiteInnerFlameSwitch.destroy();
       suiteComposerSnowSwitch.destroy();
-      suiteI18nSwitch.destroy();
       suiteForceTurboSwitch.destroy();
-      languageSwitch.destroy();
       currencySelect.destroy();
       tokenUnitSelect.destroy();
       themeColorPicker.destroy();
@@ -1096,7 +1016,6 @@ export const SettingsGeneralTab = defineComponent({
     return {
       el: rootEl,
       refs: {
-        languageSwitch,
         currencySelect,
         themeColorPicker,
         fontScaleSwitch,

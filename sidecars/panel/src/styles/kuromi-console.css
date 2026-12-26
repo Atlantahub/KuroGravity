@@ -335,72 +335,6 @@
   transform: translateX(16px);
 }
 
-.ks-dict-add {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-}
-
-.ks-dict-list {
-  border-top: 1px solid var(--ks-divider);
-}
-
-.ks-dict-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-}
-
-.ks-dict-item + .ks-dict-item {
-  border-top: 1px solid var(--ks-divider);
-}
-
-.ks-dict-input {
-  width: 100%;
-  min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--ks-border);
-  background: var(--ks-surface-subtle);
-  color: var(--ks-text);
-  font-family: inherit;
-  font-size: 12.5px;
-  outline: none;
-  box-sizing: border-box;
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-
-.ks-dict-input:focus {
-  background: var(--ks-surface);
-  border-color: var(--ks-accent);
-}
-
-.ks-dict-arrow {
-  color: var(--ks-muted);
-  font-size: 12px;
-  user-select: none;
-}
-
-.ks-dict-empty {
-  padding: 20px 16px;
-  color: var(--ks-muted);
-  font-size: 12.5px;
-  text-align: center;
-}
-
-.ks-dict-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 12px;
-}
-
 /* 兼容复用的「用量面板」「高级」分页：去掉厚重阴影，对齐极简平面风格 */
 .ks-pane-legacy .settings-thirdnav-bar {
   margin-bottom: 12px;
@@ -630,89 +564,6 @@
   white-space: nowrap;
 }
 
-/* Collapsible Custom Dictionary inside Interface tab */
-.ks-dict-details {
-  margin-top: 20px;
-  border: 1px solid var(--ks-border);
-  border-radius: 12px;
-  background: var(--ks-surface);
-  overflow: hidden;
-}
-
-.ks-dict-summary {
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 13px 16px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.ks-dict-summary::-webkit-details-marker {
-  display: none;
-}
-
-.ks-dict-summary-left {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.ks-dict-summary-title {
-  font-size: calc(13.5px * var(--ui-font-scale, 1));
-  font-weight: 550;
-  color: var(--ks-text);
-}
-
-.ks-dict-summary-hint {
-  font-size: calc(12px * var(--ui-font-scale, 1));
-  color: var(--ks-muted);
-}
-
-.ks-dict-summary-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  color: var(--ks-muted);
-}
-
-.ks-dict-summary-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--ks-surface-subtle);
-  border: 1px solid var(--ks-border);
-  color: var(--ks-muted);
-}
-
-.ks-dict-chevron {
-  transition: transform 160ms ease;
-}
-
-.ks-dict-details[open] .ks-dict-chevron {
-  transform: rotate(180deg);
-}
-
-.ks-dict-body {
-  padding: 0 16px 16px;
-  border-top: 1px solid var(--ks-divider);
-}
-
-.ks-dict-body .ks-section-title,
-.ks-dict-body .ks-hint {
-  display: none;
-}
-
 /* Usage tab extra section (Pricing + Models + Context + Cache) */
 .ks-usage-extra {
   display: flex;
@@ -837,4 +688,205 @@
   font-size: 12px;
   line-height: 1.55;
   color: var(--ks-muted);
+}
+
+/* Built-in Live Theme & Canvas Backdrop Preview inside Appearance group */
+.ks-backdrop-preview {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--ks-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ks-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ks-preview-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ks-preview-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ks-text);
+}
+
+.ks-preview-badge {
+  font-size: 11px;
+  color: var(--ks-muted);
+  background: var(--ks-surface-subtle);
+  border: 1px solid var(--ks-border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.ks-preview-seg .ks-seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.ks-preview-stage {
+  display: flex;
+  height: 158px;
+  border-radius: 12px;
+  border: 1px solid var(--ks-border);
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: padding 160ms ease, background-color 160ms ease;
+}
+
+.ks-preview-sidebar {
+  width: 56px;
+  flex-shrink: 0;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border-right: 1px solid transparent;
+  box-sizing: border-box;
+}
+
+.ks-preview-side-btn {
+  height: 14px;
+  border-radius: 5px;
+  opacity: 0.92;
+}
+
+.ks-preview-side-line {
+  height: 6px;
+  border-radius: 4px;
+  background: currentColor;
+  opacity: 0.14;
+}
+
+.ks-preview-side-line.is-active {
+  opacity: 0.34;
+}
+
+.ks-preview-side-line.short {
+  width: 68%;
+}
+
+.ks-preview-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid transparent;
+  overflow: hidden;
+  transition: border-radius 160ms ease, background-color 160ms ease;
+}
+
+.ks-preview-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  transition: opacity 180ms ease;
+}
+
+.ks-preview-overlay {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  padding: 12px 16px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.ks-preview-off-pill {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  opacity: 0.85;
+}
+
+.ks-preview-chat-col {
+  width: 66%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ks-preview-user-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ks-preview-bubble {
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  backdrop-filter: blur(8px);
+}
+
+.ks-preview-reply {
+  font-size: 11px;
+  line-height: 1.45;
+  opacity: 0.92;
+}
+
+.ks-preview-home-col {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ks-preview-greeting {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  backdrop-filter: blur(10px);
+}
+
+.ks-preview-composer {
+  width: 66%;
+  height: 24px;
+  margin: 0 auto;
+  padding: 0 7px 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  backdrop-filter: blur(8px);
+  box-sizing: border-box;
+}
+
+.ks-preview-composer-line {
+  width: 44%;
+  height: 5px;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.20;
+}
+
+.ks-preview-send {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  display: inline-block;
 }

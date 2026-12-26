@@ -6,7 +6,7 @@
  * 2. 支持双模式热更新：
  *    - Git 模式：检测干净工作区后经系统代理执行 `git fetch --tags && git pull --ff-only`，绝不覆盖未提交本地改动；
  *    - 发行包 ZIP 模式：严格限制可信 GitHub HTTPS 域名与重定向白名单，临时目录解包校验核心结构后带备份原子覆写，
- *      保留用户自定义词典（`modules/i18n/custom-dict.json`）与数据目录，任何异常全量自动回滚；
+ *      保留数据目录，任何异常全量自动回滚；
  * 3. 更新完成后刷新运行时代码版本与模块缓存并调度 `main.mjs` Worker Isolate 平滑热替换，无需重启 Antigravity。
  */
 
@@ -86,7 +86,6 @@ const DEFAULT_PRESERVED_REL_PATHS = Object.freeze([
   '.git',
   '.data',
   'node_modules',
-  'modules/i18n/custom-dict.json',
   'sidecars/panel/data',
 ]);
 

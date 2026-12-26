@@ -460,9 +460,18 @@ export function formatTimingDetailSec(sec) {
   return `${num.toFixed(2)}s`;
 }
 
+export function formatMsCompact(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n < 1000) return `${Math.round(n)}ms`;
+  if (n >= 10000) return `${(n / 1000).toFixed(1)}s`;
+  return `${(n / 1000).toFixed(2)}s`;
+}
+
 export function hasStepTimingData(st) {
   if (!st || typeof st !== 'object') return false;
   return (
+    Boolean(st.gwTiming) ||
     finiteNonNegativeSec(st.nativeTtftSec ?? st.ttftSec) !== null ||
     finiteNonNegativeSec(st.totalDurationSec ?? st.streamDurationSec) !== null ||
     finiteNonNegativeSec(st.nativeStreamSec) !== null ||
@@ -486,6 +495,7 @@ export function buildStepTimingDiagnostic(st) {
       : null;
 
   const rows = [];
+  const gw = st.gwTiming && typeof st.gwTiming === 'object' ? st.gwTiming : null;
   if (ttft !== null) {
     let valText = formatTimingDetailSec(ttft);
     if (total !== null && total > 0 && ttft <= total + 0.01) {
@@ -498,22 +508,77 @@ export function buildStepTimingDiagnostic(st) {
       toneClass: getTtftToneClass(ttft),
     });
   }
-  if (nativeStream !== null) {
+  if (gw) {
+    const shapeMs = Math.max(0, Number(gw.shapeMs || 0));
+    const gateBufMs = Math.max(0, Number(gw.gateBufferMs || 0));
+    const retryMs = Math.max(0, Number(gw.retryMs || 0));
+    const pluginTotal = Math.max(0, Number(gw.pluginOverheadMs ?? shapeMs + gateBufMs + retryMs));
+    let pluginDetail = '';
+    if (gw.lane === 'inject-fast-tool' || gw.lane === 'native-bypass') {
+      pluginDetail = `${formatMsCompact(pluginTotal)} (直通0扣留)`;
+    } else if (retryMs > 0) {
+      pluginDetail = `${formatMsCompact(pluginTotal)} (整形${shapeMs}ms+门卫${formatMsCompact(gateBufMs)}+重试${formatMsCompact(retryMs)})`;
+    } else {
+      pluginDetail = `${formatMsCompact(pluginTotal)} (整形${shapeMs}ms+门卫${formatMsCompact(gateBufMs)})`;
+    }
     rows.push({
-      text: t('steps.timingStreamLabel'),
-      value: formatTimingDetailSec(nativeStream),
+      text: t('steps.timingGwPluginLabel'),
+      value: pluginDetail,
     });
-  } else if (afterTtft !== null) {
     rows.push({
-      text: t('steps.timingAfterTtftLabel'),
-      value: formatTimingDetailSec(afterTtft),
+      text: t('steps.timingGwProxyLabel'),
+      value: gw.reusedSocket
+        ? t('armor.perfReused')
+        : `${formatMsCompact(gw.proxyConnectMs)} (冷握手)`,
     });
-  }
-  if (think !== null) {
     rows.push({
-      text: t('steps.timingThinkLabel'),
-      value: formatTimingDetailSec(think),
+      text: t('steps.timingGwUpstreamLabel'),
+      value: formatMsCompact(gw.upstreamTtfbMs),
     });
+    const gwThinkMs =
+      gw.thinkingMs > 0
+        ? gw.thinkingMs
+        : think !== null
+          ? Math.round(think * 1000)
+          : 0;
+    rows.push({
+      text: t('steps.timingGwThinkLabel'),
+      value: formatMsCompact(gwThinkMs),
+    });
+    const gwStreamSec = gw.streamMs > 0 ? gw.streamMs / 1000 : nativeStream ?? afterTtft;
+    if (gwStreamSec !== null && gwStreamSec >= 0) {
+      rows.push({
+        text: t('steps.timingStreamLabel'),
+        value: formatTimingDetailSec(gwStreamSec),
+      });
+    }
+    const outTok = Math.max(0, Number(st.outputTokens || 0));
+    if (outTok >= 8 && gw.streamMs >= 150) {
+      const trueTps = outTok / (gw.streamMs / 1000);
+      rows.push({
+        text: t('steps.timingGwTrueSpeedLabel'),
+        value: `${trueTps >= 100 ? Math.round(trueTps) : trueTps.toFixed(1)} tok/s`,
+        toneClass: 'accent-speed',
+      });
+    }
+  } else {
+    if (nativeStream !== null) {
+      rows.push({
+        text: t('steps.timingStreamLabel'),
+        value: formatTimingDetailSec(nativeStream),
+      });
+    } else if (afterTtft !== null) {
+      rows.push({
+        text: t('steps.timingAfterTtftLabel'),
+        value: formatTimingDetailSec(afterTtft),
+      });
+    }
+    if (think !== null) {
+      rows.push({
+        text: t('steps.timingThinkLabel'),
+        value: formatTimingDetailSec(think),
+      });
+    }
   }
 
   const showTotalInSub = total !== null && rows.length > 0;
@@ -525,7 +590,30 @@ export function buildStepTimingDiagnostic(st) {
   }
 
   const hints = [];
+  if (gw && gw.totalMs > 0) {
+    const preStreamSum =
+      (gw.pluginOverheadMs || 0) +
+      (gw.proxyConnectMs || 0) +
+      (gw.upstreamTtfbMs || 0) +
+      (gw.thinkingMs || 0);
+    if (preStreamSum >= 500) {
+      if ((gw.thinkingMs || 0) >= preStreamSum * 0.5) {
+        hints.push(
+          `首字主要耗时在模型思考 (${Math.round(((gw.thinkingMs || 0) / preStreamSum) * 100)}%)，折甲楔仅占 ${formatMsCompact(gw.pluginOverheadMs || 0)}`
+        );
+      } else if ((gw.upstreamTtfbMs || 0) >= preStreamSum * 0.5) {
+        hints.push(
+          `首字主要耗时在上游预填 (${formatMsCompact(gw.upstreamTtfbMs)})，折甲楔仅占 ${formatMsCompact(gw.pluginOverheadMs || 0)}`
+        );
+      } else if ((gw.proxyConnectMs || 0) >= 600) {
+        hints.push(`出口代理冷握手耗时 ${formatMsCompact(gw.proxyConnectMs)}，可留意节点延迟`);
+      } else if ((gw.gateBufferMs || 0) >= 500) {
+        hints.push(`折甲楔首包门卫缓冲了 ${formatMsCompact(gw.gateBufferMs)} 以校验前160字`);
+      }
+    }
+  }
   const hasOverlap =
+    !gw &&
     think !== null &&
     total !== null &&
     ((ttft !== null && ttft + think > total + 0.05) ||

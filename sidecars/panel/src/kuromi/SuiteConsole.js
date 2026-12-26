@@ -1,6 +1,7 @@
 import { App } from '../App.js';
 import {
   createSuiteRangeControl,
+  normalizeCanvasBackdropClient,
   normalizeEffortSliderInkFadeClient,
   normalizeEffortSliderStyleClient,
   normalizePerformanceModeClient,
@@ -9,6 +10,7 @@ import {
   normalizeRunningEffectRangeClient,
   normalizeThemePresetClient,
 } from '../components/settings/BridgeStatusNotice.js';
+import { createBackdropPreviewCard } from './BackdropPreviewCard.js';
 import { CustomSelect } from '../components/ui/CustomSelect.js';
 import { ToggleSwitch } from '../components/ui/ToggleSwitch.js';
 import { defineComponent } from '../core/component.js';
@@ -102,11 +104,37 @@ const NATIVE_APPEARANCE_HANDLES = {
   themeModeProvider: null,
   settingsStore: null,
   storageService: null,
+  i18nController: null,
 };
+
+function resolveValidHostI18nRef(candidate) {
+  if (
+    candidate &&
+    typeof candidate === 'object' &&
+    typeof candidate.setEnabled === 'function' &&
+    typeof candidate.setLocale === 'function' &&
+    candidate.isDisposed !== true
+  ) {
+    return candidate;
+  }
+  return null;
+}
 
 function scanNativeAppearanceHandles() {
   const handles = NATIVE_APPEARANCE_HANDLES;
-  if (handles.themeModeProvider && handles.settingsStore && handles.storageService) {
+  if (handles.i18nController && !resolveValidHostI18nRef(handles.i18nController)) {
+    handles.i18nController = null;
+  }
+  if (!handles.i18nController && typeof window !== 'undefined') {
+    const cached = resolveValidHostI18nRef(window.__KUROMI_HOST_I18N_REF__);
+    if (cached) handles.i18nController = cached;
+  }
+  if (
+    handles.themeModeProvider &&
+    handles.settingsStore &&
+    handles.storageService &&
+    handles.i18nController
+  ) {
     return handles;
   }
   try {
@@ -125,7 +153,17 @@ function scanNativeAppearanceHandles() {
       const node = queue.shift();
       if (!node || visited.has(node)) continue;
       visited.add(node);
-      const val = node.memoizedProps?.value;
+      const mp = node.memoizedProps;
+      if (!handles.i18nController && mp && typeof mp === 'object') {
+        const directI18n = resolveValidHostI18nRef(mp.i18n);
+        if (directI18n) {
+          handles.i18nController = directI18n;
+          if (typeof window !== 'undefined') {
+            window.__KUROMI_HOST_I18N_REF__ = directI18n;
+          }
+        }
+      }
+      const val = mp?.value;
       if (val && typeof val === 'object') {
         if (
           !handles.settingsStore &&
@@ -154,12 +192,81 @@ function scanNativeAppearanceHandles() {
           handles.storageService = val.core.storageService;
         }
       }
-      if (handles.themeModeProvider && handles.settingsStore && handles.storageService) break;
+      if (
+        handles.themeModeProvider &&
+        handles.settingsStore &&
+        handles.storageService &&
+        handles.i18nController
+      ) {
+        break;
+      }
       if (node.child) queue.push(node.child);
       if (node.sibling) queue.push(node.sibling);
     }
   } catch {}
   return handles;
+}
+
+const PSEUDO_HOST_LOCALES = new Set(['en-xa', 'ar-xb']);
+const PRIORITY_HOST_LOCALES = ['zh-CN', 'en', 'zh-TW', 'ja', 'ko'];
+const FRIENDLY_LOCALE_LABELS = Object.freeze({
+  'zh-cn': '简体中文',
+  'zh-tw': '繁體中文（台灣）',
+  en: 'English',
+});
+
+function formatNativeLocaleDisplayName(code) {
+  const tag = String(code || '').trim();
+  if (!tag) return '';
+  const friendly = FRIENDLY_LOCALE_LABELS[tag.toLowerCase()];
+  if (friendly) return friendly;
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function') {
+      const dn = new Intl.DisplayNames([tag], { type: 'language' });
+      const raw = dn.of(tag);
+      if (raw) {
+        const cp = raw.codePointAt(0);
+        if (cp !== undefined) {
+          const first = String.fromCodePoint(cp);
+          const upper = first.toLocaleUpperCase(tag);
+          return upper !== first ? upper + raw.slice(first.length) : raw;
+        }
+        return raw;
+      }
+    }
+  } catch {}
+  return tag;
+}
+
+function buildNativeLanguageOptions(supportedLocales = []) {
+  const cleanList = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(supportedLocales) ? supportedLocales : []) {
+    const tag = String(raw || '').trim();
+    const low = tag.toLowerCase();
+    if (!tag || seen.has(low) || PSEUDO_HOST_LOCALES.has(low)) continue;
+    seen.add(low);
+    cleanList.push(tag);
+  }
+  const rankMap = new Map(PRIORITY_HOST_LOCALES.map((k, idx) => [k.toLowerCase(), idx]));
+  cleanList.sort((a, b) => {
+    const ra = rankMap.has(a.toLowerCase()) ? rankMap.get(a.toLowerCase()) : 999;
+    const rb = rankMap.has(b.toLowerCase()) ? rankMap.get(b.toLowerCase()) : 999;
+    if (ra !== rb) return ra - rb;
+    return a.localeCompare(b);
+  });
+  return [
+    {
+      value: 'auto',
+      label: t('settings.suite.nativeLanguageAuto'),
+      searchText: 'auto system follow 自动 跟随系统',
+    },
+    ...cleanList.map((code) => ({
+      value: code,
+      label: formatNativeLocaleDisplayName(code),
+      searchText: `${code} ${formatNativeLocaleDisplayName(code)}`,
+    })),
+  ];
 }
 
 function disposeSubscription(sub) {
@@ -199,6 +306,13 @@ function resolveNativeAppearanceBridge() {
         typeof srPref === 'boolean'
           ? srPref
           : h.storageService?.get?.('screenReaderMode') === 'true';
+      const i18nCtrl = resolveValidHostI18nRef(h.i18nController);
+      const supportedLocales = Array.isArray(i18nCtrl?.supportedLocales)
+        ? i18nCtrl.supportedLocales
+        : [];
+      const rawPref = i18nCtrl?.preference;
+      const i18nPreference =
+        typeof rawPref === 'string' && rawPref.trim() ? rawPref.trim() : 'auto';
       return {
         themeMode,
         contrast,
@@ -207,7 +321,21 @@ function resolveNativeAppearanceBridge() {
         verboseConversationSteps,
         conversationWidth,
         screenReaderMode,
+        i18nAvailable: Boolean(i18nCtrl && supportedLocales.length > 1),
+        i18nPreference,
+        i18nLocale: String(i18nCtrl?.locale || document.documentElement?.lang || 'en'),
+        supportedLocales,
       };
+    },
+    async setLanguage(pref) {
+      const h = scanNativeAppearanceHandles();
+      const i18nCtrl = resolveValidHostI18nRef(h.i18nController);
+      if (!i18nCtrl) return false;
+      if (i18nCtrl.enabled !== true) {
+        await i18nCtrl.setEnabled(true);
+      }
+      const nextPref = String(pref || '').trim();
+      return Boolean(await i18nCtrl.setLocale(!nextPref || nextPref === 'auto' ? 'auto' : nextPref));
     },
     setThemeMode(mode) {
       const h = scanNativeAppearanceHandles();
@@ -276,12 +404,16 @@ function resolveNativeAppearanceBridge() {
               'jetski.typeface' in changes ||
               'jetski.contrast' in changes ||
               'jetski.fontSize' in changes ||
-              'screenReaderMode' in changes
+              'screenReaderMode' in changes ||
+              'agy.locale' in changes
             ) {
               onChange?.();
             }
           })
         );
+      }
+      if (typeof h.i18nController?.subscribe === 'function') {
+        subs.push(h.i18nController.subscribe(() => onChange?.()));
       }
       return () => {
         for (const s of subs) disposeSubscription(s);
@@ -370,6 +502,9 @@ const KuromiSuiteGeneralView = defineComponent({
     let draftThemePreset = normalizeThemePresetClient(
       typeof window !== 'undefined' ? window.__KUROMI_THEME_PRESET__ : 'kuromi'
     );
+    let draftCanvasBackdrop = normalizeCanvasBackdropClient(
+      typeof window !== 'undefined' ? window.__KUROMI_CANVAS_BACKDROP__ : 'silk'
+    );
     let draftRunningEffect = normalizeRunningEffectClient(
       typeof window !== 'undefined' ? window.__KUROMI_RUNNING_EFFECT__ : 'webgl-flame'
     );
@@ -385,8 +520,6 @@ const KuromiSuiteGeneralView = defineComponent({
       typeof window !== 'undefined' ? window.__KUROMI_IDLE_DITHER_BEAM_ENABLED__ === true : false;
     let draftComposerSnowEnabled =
       typeof window !== 'undefined' ? window.__KUROMI_COMPOSER_SNOW_ENABLED__ === true : false;
-    let draftI18nEnabled =
-      typeof window !== 'undefined' ? window.__KUROMI_I18N_ENABLED__ !== false : true;
     const initEffortCfg =
       typeof window !== 'undefined' && window.__KUROMI_EFFORT_CONFIG__ && typeof window.__KUROMI_EFFORT_CONFIG__ === 'object'
         ? window.__KUROMI_EFFORT_CONFIG__
@@ -403,6 +536,8 @@ const KuromiSuiteGeneralView = defineComponent({
     );
     let draftForceTurboEnabled =
       typeof window !== 'undefined' ? window.__KUROMI_FORCE_TURBO_ENABLED__ === true : false;
+    let draftWorkbenchEnabled =
+      typeof window !== 'undefined' ? window.__KUROMI_WORKBENCH_ENABLED__ !== false : true;
     let draftComposerQuotaBarStyle = normalizeClientComposerQuotaBarStyle(
       telemetryStore.getState().telemetry?.settings?.composerQuotaBarStyle ??
         DEFAULT_CLIENT_COMPOSER_QUOTA_BAR_STYLE
@@ -416,13 +551,13 @@ const KuromiSuiteGeneralView = defineComponent({
         const msg =
           patch.themeEnabled !== undefined ||
           patch.themePreset !== undefined ||
+          patch.canvasBackdrop !== undefined ||
           patch.runningEffect !== undefined ||
           patch.runningEffectIntensity !== undefined ||
           patch.runningEffectRange !== undefined ||
           patch.innerFlameEnabled !== undefined ||
           patch.idleDitherBeamEnabled !== undefined ||
           patch.composerSnowEnabled !== undefined ||
-          patch.i18nEnabled !== undefined ||
           patch.performanceMode !== undefined ||
           patch.effortSliderEnabled !== undefined ||
           patch.effortSliderStyle !== undefined ||
@@ -430,7 +565,8 @@ const KuromiSuiteGeneralView = defineComponent({
           patch.effortSliderTintTrigger !== undefined ||
           patch.effortSliderInkFade !== undefined ||
           patch.modelSelectorPosition !== undefined ||
-          patch.forceTurboEnabled !== undefined
+          patch.forceTurboEnabled !== undefined ||
+          patch.workbenchEnabled !== undefined
             ? t('settings.suite.reloadedMsg', { count: res?.reloadedCount ?? 0 })
             : t('settings.saved');
         notifyFeedback(msg, 2000);
@@ -570,47 +706,6 @@ const KuromiSuiteGeneralView = defineComponent({
       },
     });
 
-    const i18nModeDefs = [
-      { value: true, labelKey: 'settings.suite.langZh' },
-      { value: false, labelKey: 'settings.suite.langEn' },
-    ];
-    const i18nButtons = new Map();
-    const i18nSegEl = h('div', {
-      className: 'ks-seg',
-      role: 'group',
-      'aria-label': t('settings.suite.i18nLabel'),
-    });
-
-    function renderI18nButtons() {
-      for (const [val, entry] of i18nButtons.entries()) {
-        const active = val === draftI18nEnabled;
-        patchClasses(entry.btn, { 'is-active': active });
-        patchAttr(entry.btn, 'aria-pressed', active ? 'true' : 'false');
-      }
-    }
-
-    for (const def of i18nModeDefs) {
-      const btn = h('button', {
-        type: 'button',
-        className: 'ks-seg-btn',
-        'aria-pressed': 'false',
-        text: t(def.labelKey),
-        onClick: () => {
-          if (draftI18nEnabled === def.value) return;
-          const prev = draftI18nEnabled;
-          draftI18nEnabled = def.value;
-          renderI18nButtons();
-          void submitSuiteConfigPatch({ i18nEnabled: def.value }, () => {
-            draftI18nEnabled = prev;
-            renderI18nButtons();
-          });
-        },
-      });
-      i18nButtons.set(def.value, { btn, def });
-      i18nSegEl.appendChild(btn);
-    }
-    renderI18nButtons();
-
     const perfModeDefs = [
       { value: 'off', labelKey: 'settings.suite.perfOff' },
       { value: 'balanced', labelKey: 'settings.suite.perfBalanced' },
@@ -704,11 +799,6 @@ const KuromiSuiteGeneralView = defineComponent({
       desc: t('settings.suite.composerSnowDesc'),
       controlEl: composerSnowSwitch.el,
     });
-    const rowI18n = createSettingRow({
-      title: t('settings.suite.i18nLabel'),
-      desc: t('settings.suite.i18nDesc'),
-      controlEl: i18nSegEl,
-    });
     const rowPerformanceMode = createSettingRow({
       title: t('settings.suite.performanceModeLabel'),
       desc: t('settings.suite.performanceModeDesc'),
@@ -726,7 +816,6 @@ const KuromiSuiteGeneralView = defineComponent({
         rowInnerFlame.el,
         rowIdleDitherBeam.el,
         rowComposerSnow.el,
-        rowI18n.el,
         rowPerformanceMode.el,
       ]),
     ]);
@@ -738,6 +827,40 @@ const KuromiSuiteGeneralView = defineComponent({
     let draftVerboseSteps = Boolean(nativeState.verboseConversationSteps);
     let draftConversationWidth = nativeState.conversationWidth || 1;
     let draftScreenReaderMode = Boolean(nativeState.screenReaderMode);
+    let draftNativeLanguage = nativeState.i18nPreference || 'auto';
+    let cachedSupportedLocales = nativeState.supportedLocales || [];
+
+    const nativeLanguageSelect = CustomSelect({
+      className: 'ks-custom-select',
+      ariaLabel: t('settings.suite.nativeLanguageLabel'),
+      searchable: true,
+      modelValue: draftNativeLanguage,
+      options: buildNativeLanguageOptions(cachedSupportedLocales),
+      onUpdateModelValue: async (val) => {
+        const nextVal = String(val || 'auto').trim() || 'auto';
+        if (nextVal === draftNativeLanguage) return;
+        const prev = draftNativeLanguage;
+        draftNativeLanguage = nextVal;
+        nativeLanguageSelect.setProps({ modelValue: nextVal });
+        notifyFeedback(t('settings.saving'), 0);
+        try {
+          const ok = await bridge.setLanguage(nextVal);
+          if (ok) {
+            setI18nLanguage('auto', nextVal === 'auto' ? '' : nextVal);
+            notifyFeedback(t('settings.saved'), 1800);
+            props?.onHostAppearanceChange?.();
+          } else {
+            draftNativeLanguage = prev;
+            syncNativeAppearance();
+            notifyFeedback(t('settings.saveFailed'), 2400);
+          }
+        } catch (err) {
+          draftNativeLanguage = prev;
+          syncNativeAppearance();
+          notifyFeedback(err?.message || t('settings.saveFailed'), 2400);
+        }
+      },
+    });
 
     const themeModeDefs = [
       { value: 1, icon: 'monitor', labelKey: 'settings.suite.themeSystem' },
@@ -763,8 +886,12 @@ const KuromiSuiteGeneralView = defineComponent({
           onClick: () => {
             draftThemeMode = def.value;
             renderThemeModeButtons();
+            syncBackdropPreview();
             bridge.setThemeMode(def.value);
-            setTimeout(() => props?.onHostAppearanceChange?.(), 50);
+            setTimeout(() => {
+              syncBackdropPreview();
+              props?.onHostAppearanceChange?.();
+            }, 60);
           },
         },
         [createKsAppearanceSvgIcon(def.icon, 15)]
@@ -870,6 +997,7 @@ const KuromiSuiteGeneralView = defineComponent({
             window.dispatchEvent(new CustomEvent('kurogravity:theme-change'));
           }
           renderThemePresetButtons();
+          syncBackdropPreview();
           props?.onHostAppearanceChange?.();
           void submitSuiteConfigPatch({ themePreset: def.value }, () => {
             draftThemePreset = prev;
@@ -878,6 +1006,7 @@ const KuromiSuiteGeneralView = defineComponent({
               window.dispatchEvent(new CustomEvent('kurogravity:theme-change'));
             }
             renderThemePresetButtons();
+            syncBackdropPreview();
             props?.onHostAppearanceChange?.();
           });
         },
@@ -928,6 +1057,74 @@ const KuromiSuiteGeneralView = defineComponent({
       },
     });
 
+    const rowNativeLanguage = createSettingRow({
+      title: t('settings.suite.nativeLanguageLabel'),
+      desc: t('settings.suite.nativeLanguageDesc'),
+      controlEl: nativeLanguageSelect.el,
+    });
+    patchAttr(rowNativeLanguage.el, 'hidden', !nativeState.i18nAvailable);
+
+    const getCanvasBackdropOptions = () => [
+      { value: 'silk', label: t('settings.suite.backdropSilk') },
+      { value: 'aurora', label: t('settings.suite.backdropAurora') },
+      { value: 'prism', label: t('settings.suite.backdropPrism') },
+      { value: 'topo', label: t('settings.suite.backdropTopo') },
+      { value: 'off', label: t('settings.suite.backdropOff') },
+    ];
+    const canvasBackdropSelect = CustomSelect({
+      className: 'ks-custom-select',
+      ariaLabel: t('settings.suite.canvasBackdropLabel'),
+      modelValue: draftCanvasBackdrop,
+      options: getCanvasBackdropOptions(),
+      onUpdateModelValue: (val) => {
+        const next = normalizeCanvasBackdropClient(val);
+        if (next === draftCanvasBackdrop) return;
+        const prev = draftCanvasBackdrop;
+        draftCanvasBackdrop = next;
+        if (typeof window !== 'undefined') {
+          window.__KUROMI_CANVAS_BACKDROP__ = next;
+        }
+        canvasBackdropSelect.setProps({ modelValue: next });
+        syncBackdropPreview();
+        void submitSuiteConfigPatch({ canvasBackdrop: next }, () => {
+          draftCanvasBackdrop = prev;
+          if (typeof window !== 'undefined') {
+            window.__KUROMI_CANVAS_BACKDROP__ = prev;
+          }
+          canvasBackdropSelect.setProps({ modelValue: prev });
+          syncBackdropPreview();
+        });
+      },
+    });
+
+    function resolvePreviewIsDark() {
+      if (draftThemeMode === 2) return false;
+      if (draftThemeMode === 3) return true;
+      if (typeof document !== 'undefined') {
+        if (document.body?.classList?.contains('theme-dark') || document.body?.classList?.contains('dark')) {
+          return true;
+        }
+        if (document.body?.classList?.contains('theme-light')) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    const backdropPreviewCard = createBackdropPreviewCard({
+      preset: draftThemePreset,
+      isDark: resolvePreviewIsDark(),
+      backdropStyle: draftCanvasBackdrop,
+    });
+
+    function syncBackdropPreview() {
+      backdropPreviewCard.update({
+        preset: draftThemePreset,
+        isDark: resolvePreviewIsDark(),
+        backdropStyle: draftCanvasBackdrop,
+      });
+    }
+
     const rowThemePreset = createSettingRow({
       title: t('settings.suite.themePresetLabel'),
       controlEl: themePresetSegEl,
@@ -935,6 +1132,11 @@ const KuromiSuiteGeneralView = defineComponent({
     const rowNativeTheme = createSettingRow({
       title: t('settings.suite.nativeThemeLabel'),
       controlEl: themeSegEl,
+    });
+    const rowCanvasBackdrop = createSettingRow({
+      title: t('settings.suite.canvasBackdropLabel'),
+      desc: t('settings.suite.canvasBackdropDesc'),
+      controlEl: canvasBackdropSelect.el,
     });
     const rowContrast = createSettingRow({
       title: t('settings.suite.contrastLabel'),
@@ -959,8 +1161,11 @@ const KuromiSuiteGeneralView = defineComponent({
       [
         secAppTitle,
         h('div', { className: 'ks-group' }, [
+          rowNativeLanguage.el,
           rowThemePreset.el,
           rowNativeTheme.el,
+          rowCanvasBackdrop.el,
+          backdropPreviewCard.el,
           rowContrast.el,
           rowFontFamily.el,
           rowFontSize.el,
@@ -1097,6 +1302,29 @@ const KuromiSuiteGeneralView = defineComponent({
       desc: t('settings.suite.forceTurboDesc'),
       controlEl: forceTurboSwitch.el,
     });
+    const workbenchSwitch = createToggleSwitch({
+      checked: draftWorkbenchEnabled,
+      ariaLabel: t('settings.suite.workbenchLabel'),
+      onToggle: (next) => {
+        const prev = !next;
+        draftWorkbenchEnabled = next;
+        if (typeof window !== 'undefined') {
+          window.__KUROMI_WORKBENCH_ENABLED__ = next;
+        }
+        void submitSuiteConfigPatch({ workbenchEnabled: next }, () => {
+          draftWorkbenchEnabled = prev;
+          if (typeof window !== 'undefined') {
+            window.__KUROMI_WORKBENCH_ENABLED__ = prev;
+          }
+          workbenchSwitch.setChecked(prev);
+        });
+      },
+    });
+    const rowWorkbench = createSettingRow({
+      title: t('settings.suite.workbenchLabel'),
+      desc: t('settings.suite.workbenchDesc'),
+      controlEl: workbenchSwitch.el,
+    });
     const rowStepDetail = createSettingRow({
       title: t('settings.suite.stepDetailLabel'),
       desc: t('settings.suite.stepDetailDesc'),
@@ -1120,6 +1348,7 @@ const KuromiSuiteGeneralView = defineComponent({
     const conversationSection = h('section', { className: 'ks-section' }, [
       secConversationTitle,
       h('div', { className: 'ks-group' }, [
+        rowWorkbench.el,
         rowForceTurbo.el,
         rowStepDetail.el,
         rowConversationWidth.el,
@@ -1143,13 +1372,13 @@ const KuromiSuiteGeneralView = defineComponent({
     });
 
     const getEffortStyleOptions = () => [
-      { value: 'potion', label: t('settings.suite.effortStylePotion') },
       { value: 'claude', label: t('settings.suite.effortStyleClaude') },
       { value: 'codex', label: t('settings.suite.effortStyleCodex') },
-      { value: 'arc', label: t('settings.suite.effortStyleArc') },
-      { value: 'rings', label: t('settings.suite.effortStyleRings') },
-      { value: 'nebula', label: t('settings.suite.effortStyleNebula') },
-      { value: 'jelly', label: t('settings.suite.effortStyleJelly') },
+      { value: 'slosh', label: t('settings.suite.effortStyleSlosh') },
+      { value: 'smoke', label: t('settings.suite.effortStyleSmoke') },
+      { value: 'bands', label: t('settings.suite.effortStyleBands') },
+      { value: 'grain', label: t('settings.suite.effortStyleGrain') },
+      { value: 'liquid', label: t('settings.suite.effortStyleLiquid') },
     ];
     const effortStyleSelect = CustomSelect({
       className: 'ks-custom-select',
@@ -1510,6 +1739,9 @@ const KuromiSuiteGeneralView = defineComponent({
       if (bridgeUnsub) return;
       const unsub = bridge.subscribe(() => {
         syncNativeAppearance();
+        const curLang =
+          (typeof document !== 'undefined' && document.documentElement?.lang) || '';
+        setI18nLanguage('auto', curLang);
         props?.onHostAppearanceChange?.();
       });
       if (typeof unsub === 'function') bridgeUnsub = unsub;
@@ -1523,8 +1755,19 @@ const KuromiSuiteGeneralView = defineComponent({
       draftVerboseSteps = Boolean(next.verboseConversationSteps);
       draftConversationWidth = next.conversationWidth || 1;
       draftScreenReaderMode = Boolean(next.screenReaderMode);
+      draftNativeLanguage = next.i18nPreference || 'auto';
+      if (Array.isArray(next.supportedLocales) && next.supportedLocales.length > 0) {
+        cachedSupportedLocales = next.supportedLocales;
+      }
+      patchAttr(rowNativeLanguage.el, 'hidden', !next.i18nAvailable);
+      nativeLanguageSelect.setProps({
+        ariaLabel: t('settings.suite.nativeLanguageLabel'),
+        modelValue: draftNativeLanguage,
+        options: buildNativeLanguageOptions(cachedSupportedLocales),
+      });
       renderThemeModeButtons();
       renderContrastButtons();
+      syncBackdropPreview();
       fontSelect.setProps({ modelValue: next.typeface });
       fontSizeSelect.setProps({ modelValue: String(next.fontSize) });
       renderStepDetailButtons();
@@ -1538,13 +1781,13 @@ const KuromiSuiteGeneralView = defineComponent({
       const cfg = status.config || {};
       draftThemeEnabled = cfg.themeEnabled !== false;
       draftThemePreset = normalizeThemePresetClient(cfg.themePreset);
+      draftCanvasBackdrop = normalizeCanvasBackdropClient(cfg.canvasBackdrop);
       draftRunningEffect = normalizeRunningEffectClient(cfg.runningEffect);
       draftRunningEffectIntensity = normalizeRunningEffectIntensityClient(cfg.runningEffectIntensity);
       draftRunningEffectRange = normalizeRunningEffectRangeClient(cfg.runningEffectRange);
       draftInnerFlameEnabled = cfg.innerFlameEnabled !== false;
       draftIdleDitherBeamEnabled = cfg.idleDitherBeamEnabled === true;
       draftComposerSnowEnabled = cfg.composerSnowEnabled === true;
-      draftI18nEnabled = cfg.i18nEnabled !== false;
       draftEffortEnabled = cfg.effortSliderEnabled !== false;
       draftEffortStyle = normalizeEffortSliderStyleClient(cfg.effortSliderStyle);
       draftEffortShake = cfg.effortSliderShake !== false;
@@ -1553,18 +1796,20 @@ const KuromiSuiteGeneralView = defineComponent({
       draftModelSelectorPos = normalizeModelSelectorPositionClient(cfg.modelSelectorPosition);
       draftPerformanceMode = normalizePerformanceModeClient(cfg.performanceMode);
       draftForceTurboEnabled = cfg.forceTurboEnabled === true;
+      draftWorkbenchEnabled = cfg.workbenchEnabled !== false;
       if (typeof window !== 'undefined') {
         window.__KUROMI_THEME_ENABLED__ = draftThemeEnabled;
         window.__KUROMI_THEME_PRESET__ = draftThemePreset;
+        window.__KUROMI_CANVAS_BACKDROP__ = draftCanvasBackdrop;
         window.__KUROMI_RUNNING_EFFECT__ = draftRunningEffect;
         window.__KUROMI_RUNNING_EFFECT_INTENSITY__ = draftRunningEffectIntensity;
         window.__KUROMI_RUNNING_EFFECT_RANGE__ = draftRunningEffectRange;
         window.__KUROMI_INNER_FLAME_ENABLED__ = draftInnerFlameEnabled;
         window.__KUROMI_IDLE_DITHER_BEAM_ENABLED__ = draftIdleDitherBeamEnabled;
         window.__KUROMI_COMPOSER_SNOW_ENABLED__ = draftComposerSnowEnabled;
-        window.__KUROMI_I18N_ENABLED__ = draftI18nEnabled;
         window.__KUROMI_PERFORMANCE_MODE__ = draftPerformanceMode;
         window.__KUROMI_FORCE_TURBO_ENABLED__ = draftForceTurboEnabled;
+        window.__KUROMI_WORKBENCH_ENABLED__ = draftWorkbenchEnabled;
         window.__KUROMI_EFFORT_ENABLED__ = draftEffortEnabled;
         window.__KUROMI_EFFORT_CONFIG_EXPLICIT__ = true;
         window.__KUROMI_EFFORT_CONFIG__ = {
@@ -1586,10 +1831,15 @@ const KuromiSuiteGeneralView = defineComponent({
             detail: { performanceMode: draftPerformanceMode },
           })
         );
-        setI18nLanguage('auto');
       }
       themeSwitch.setChecked(draftThemeEnabled);
       renderThemePresetButtons();
+      canvasBackdropSelect.setProps({
+        ariaLabel: t('settings.suite.canvasBackdropLabel'),
+        modelValue: draftCanvasBackdrop,
+        options: getCanvasBackdropOptions(),
+      });
+      syncBackdropPreview();
       runningEffectSelect.setProps({
         ariaLabel: t('settings.suite.runningEffectLabel'),
         modelValue: draftRunningEffect,
@@ -1600,9 +1850,9 @@ const KuromiSuiteGeneralView = defineComponent({
       innerFlameSwitch.setChecked(draftInnerFlameEnabled);
       idleDitherBeamSwitch.setChecked(draftIdleDitherBeamEnabled);
       composerSnowSwitch.setChecked(draftComposerSnowEnabled);
-      renderI18nButtons();
       renderPerfModeButtons();
       forceTurboSwitch.setChecked(draftForceTurboEnabled);
+      workbenchSwitch.setChecked(draftWorkbenchEnabled);
       effortEnabledSwitch.setChecked(draftEffortEnabled);
       renderModelPosButtons();
       effortStyleSelect.setProps({
@@ -1708,13 +1958,6 @@ const KuromiSuiteGeneralView = defineComponent({
       rowComposerSnow.setTitle(t('settings.suite.composerSnowLabel'));
       rowComposerSnow.setDesc(t('settings.suite.composerSnowDesc'));
       composerSnowSwitch.setAriaLabel(t('settings.suite.composerSnowLabel'));
-      rowI18n.setTitle(t('settings.suite.i18nLabel'));
-      rowI18n.setDesc(t('settings.suite.i18nDesc'));
-      patchAttr(i18nSegEl, 'aria-label', t('settings.suite.i18nLabel'));
-      for (const entry of i18nButtons.values()) {
-        patchText(entry.btn, t(entry.def.labelKey));
-      }
-      renderI18nButtons();
       rowPerformanceMode.setTitle(t('settings.suite.performanceModeLabel'));
       rowPerformanceMode.setDesc(t('settings.suite.performanceModeDesc'));
       patchAttr(perfModeSegEl, 'aria-label', t('settings.suite.performanceModeLabel'));
@@ -1727,6 +1970,13 @@ const KuromiSuiteGeneralView = defineComponent({
         applySuiteStatus(latestSuiteStatus);
       }
       patchText(secAppTitle, t('settings.suite.secAppearance'));
+      rowNativeLanguage.setTitle(t('settings.suite.nativeLanguageLabel'));
+      rowNativeLanguage.setDesc(t('settings.suite.nativeLanguageDesc'));
+      nativeLanguageSelect.setProps({
+        ariaLabel: t('settings.suite.nativeLanguageLabel'),
+        modelValue: draftNativeLanguage,
+        options: buildNativeLanguageOptions(cachedSupportedLocales),
+      });
       rowThemePreset.setTitle(t('settings.suite.themePresetLabel'));
       patchAttr(themePresetSegEl, 'aria-label', t('settings.suite.themePresetLabel'));
       for (const entry of themePresetButtons.values()) {
@@ -1737,6 +1987,14 @@ const KuromiSuiteGeneralView = defineComponent({
       }
       renderThemePresetButtons();
       rowNativeTheme.setTitle(t('settings.suite.nativeThemeLabel'));
+      rowCanvasBackdrop.setTitle(t('settings.suite.canvasBackdropLabel'));
+      rowCanvasBackdrop.setDesc(t('settings.suite.canvasBackdropDesc'));
+      canvasBackdropSelect.setProps({
+        ariaLabel: t('settings.suite.canvasBackdropLabel'),
+        modelValue: draftCanvasBackdrop,
+        options: getCanvasBackdropOptions(),
+      });
+      backdropPreviewCard.refreshLabels();
       patchAttr(themeSegEl, 'aria-label', t('settings.suite.nativeThemeLabel'));
       for (const entry of themeModeButtons.values()) {
         const lbl = t(entry.def.labelKey);
@@ -1895,11 +2153,13 @@ const KuromiSuiteGeneralView = defineComponent({
     }
 
     onCleanup(() => {
+      backdropPreviewCard.destroy();
       if (typeof window !== 'undefined') {
         window.removeEventListener('kurogravity:effort-config-change', handleEffortConfigChange);
       }
       runningEffectSelect.destroy();
       effortStyleSelect.destroy();
+      nativeLanguageSelect.destroy();
       fontSelect.destroy();
       fontSizeSelect.destroy();
       currencySelect.destroy();
@@ -1926,224 +2186,6 @@ const KuromiSuiteGeneralView = defineComponent({
   },
 });
 
-const KuromiCustomDictTab = defineComponent({
-  name: 'KuromiCustomDictTab',
-  setup({ props, onCleanup }) {
-    let entries = [];
-    let statusTimer = null;
-    let dirty = false;
-
-    const titleEl = h('h3', { className: 'ks-section-title', text: t('settings.suite.dictPanelTitle') });
-    const descEl = h('p', {
-      className: 'ks-row-desc',
-      style: 'margin: 0 0 10px 2px;',
-      text: t('settings.suite.dictPanelHint'),
-    });
-    const statusMsg = h('span', { className: 'ks-feedback', text: '' });
-
-    function showStatus(text, ms = 2500) {
-      if (statusTimer) {
-        clearTimeout(statusTimer);
-        statusTimer = null;
-      }
-      patchText(statusMsg, text);
-      if (text && ms > 0) {
-        statusTimer = setTimeout(() => {
-          statusTimer = null;
-          patchText(statusMsg, '');
-        }, ms);
-      }
-    }
-
-    const srcInput = h('input', {
-      type: 'text',
-      className: 'ks-dict-input',
-      placeholder: t('settings.suite.dictSrcPlaceholder'),
-    });
-    const dstInput = h('input', {
-      type: 'text',
-      className: 'ks-dict-input',
-      placeholder: t('settings.suite.dictDstPlaceholder'),
-    });
-
-    function commitDraftEntry() {
-      const k = String(srcInput.value || '').trim();
-      const v = String(dstInput.value || '').trim();
-      if (!k || !v) return;
-      const idx = entries.findIndex((item) => item.key === k);
-      if (idx >= 0) {
-        entries[idx].value = v;
-      } else {
-        entries.unshift({ key: k, value: v });
-      }
-      srcInput.value = '';
-      dstInput.value = '';
-      dirty = true;
-      renderList();
-    }
-
-    dstInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        commitDraftEntry();
-      }
-    });
-
-    const addBtnText = h('span', { text: t('settings.suite.dictAddBtn') });
-    const addBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'ks-btn',
-        onClick: commitDraftEntry,
-      },
-      [createSvgIcon('plus', { size: 12 }), addBtnText]
-    );
-
-    const listContainer = h('div', { className: 'ks-dict-list' });
-    const saveBtnText = h('span', { text: t('settings.suite.dictSaveBtn') });
-    const saveBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'ks-btn ks-btn-primary',
-        onClick: async () => {
-          patchAttr(saveBtn, 'disabled', true);
-          showStatus(t('settings.saving'), 0);
-          const obj = {};
-          for (const item of entries) {
-            const k = String(item.key || '').trim();
-            const v = String(item.value || '').trim();
-            if (k && v) obj[k] = v;
-          }
-          try {
-            const res = await postSuiteAction({ action: 'saveCustomDict', customDict: obj });
-            dirty = false;
-            if (res?.customDict) {
-              setEntriesFromObject(res.customDict);
-            }
-            props?.onDictSaved?.(res);
-            showStatus(t('settings.suite.dictSavedMsg', { count: res?.reloadedCount ?? 0 }), 2800);
-          } catch (err) {
-            showStatus(err?.message || t('settings.saveFailed'), 3500);
-          } finally {
-            patchAttr(saveBtn, 'disabled', false);
-          }
-        },
-      },
-      [createSvgIcon('refresh', { size: 12 }), saveBtnText]
-    );
-
-    function renderList() {
-      listContainer.replaceChildren();
-      if (!entries.length) {
-        listContainer.appendChild(
-          h('div', { className: 'ks-dict-empty', text: t('settings.suite.dictEmpty') })
-        );
-        return;
-      }
-      entries.forEach((item, index) => {
-        const keyInput = h('input', {
-          type: 'text',
-          className: 'ks-dict-input',
-          value: item.key,
-          onInput: (e) => {
-            entries[index].key = String(e.target?.value || '');
-            dirty = true;
-          },
-        });
-        const valInput = h('input', {
-          type: 'text',
-          className: 'ks-dict-input',
-          value: item.value,
-          onInput: (e) => {
-            entries[index].value = String(e.target?.value || '');
-            dirty = true;
-          },
-        });
-        const delBtn = h(
-          'button',
-          {
-            type: 'button',
-            className: 'ks-icon-btn',
-            title: t('settings.suite.dictRemoveBtn'),
-            'aria-label': t('settings.suite.dictRemoveBtn'),
-            onClick: () => {
-              entries.splice(index, 1);
-              dirty = true;
-              renderList();
-            },
-          },
-          [createSvgIcon('close', { size: 13 })]
-        );
-        listContainer.appendChild(
-          h('div', { className: 'ks-dict-item' }, [
-            keyInput,
-            h('span', { className: 'ks-dict-arrow', text: '→' }),
-            valInput,
-            delBtn,
-          ])
-        );
-      });
-    }
-
-    function setEntriesFromObject(dictObj) {
-      if (!dictObj || typeof dictObj !== 'object') return;
-      entries = Object.entries(dictObj).map(([key, value]) => ({
-        key: String(key),
-        value: String(value),
-      }));
-      renderList();
-    }
-
-    function applySuiteStatus(status) {
-      if (dirty || !status || typeof status !== 'object') return;
-      if (status.customDict && typeof status.customDict === 'object') {
-        setEntriesFromObject(status.customDict);
-      }
-    }
-
-    function refreshLabels() {
-      patchText(titleEl, t('settings.suite.dictPanelTitle'));
-      patchText(descEl, t('settings.suite.dictPanelHint'));
-      patchAttr(srcInput, 'placeholder', t('settings.suite.dictSrcPlaceholder'));
-      patchAttr(dstInput, 'placeholder', t('settings.suite.dictDstPlaceholder'));
-      patchText(addBtnText, t('settings.suite.dictAddBtn'));
-      patchText(saveBtnText, t('settings.suite.dictSaveBtn'));
-      renderList();
-    }
-
-    renderList();
-
-    const rootEl = h('section', { className: 'ks-section' }, [
-      titleEl,
-      descEl,
-      h('div', { className: 'ks-group' }, [
-        h('div', { className: 'ks-dict-add' }, [
-          srcInput,
-          h('span', { className: 'ks-dict-arrow', text: '→' }),
-          dstInput,
-          addBtn,
-        ]),
-        listContainer,
-      ]),
-      h('div', { className: 'ks-dict-footer' }, [statusMsg, saveBtn]),
-    ]);
-
-    onCleanup(() => {
-      if (statusTimer) clearTimeout(statusTimer);
-    });
-
-    return {
-      el: rootEl,
-      refs: {
-        applySuiteStatus,
-        refreshLabels,
-      },
-    };
-  },
-});
-
 const KS_TAB_ITEMS = Object.freeze([
   { key: 'suite', labelKey: 'settings.suite.tabGeneral' },
   { key: 'structure', labelKey: 'settings.suite.tabUsage' },
@@ -2156,7 +2198,7 @@ export const KuromiSuiteConsole = defineComponent({
   setup({ props, onCleanup }) {
     let activeTab = uiStore.getState().suiteStageTab || 'suite';
     let feedbackTimer = null;
-    let latestPluginVersion = '2.3.1';
+    let latestPluginVersion = '2.4.0';
 
     const versionTextEl = h('span', {
       className: 'ks-mode-text',
@@ -2397,7 +2439,7 @@ export const KuromiSuiteConsole = defineComponent({
       }
       if (!cs) return;
       lastAboutCloudStatus = cs;
-      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.3.1').trim();
+      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.4.0').trim();
       if (curVer) {
         latestPluginVersion = curVer;
         patchText(versionTextEl, `v${curVer}`);
@@ -2456,19 +2498,6 @@ export const KuromiSuiteConsole = defineComponent({
       hotUpdateSectionEl,
     ]);
 
-    const dictSummaryTitleEl = h('span', {
-      className: 'ks-dict-summary-title',
-      text: t('settings.suite.dictPanelTitle'),
-    });
-    const dictSummaryHintEl = h('span', {
-      className: 'ks-dict-summary-hint',
-      text: t('settings.suite.dictCollapseHint'),
-    });
-    const dictSummaryCountEl = h('span', {
-      className: 'ks-dict-summary-count',
-      text: '0',
-    });
-
     function updateSuiteStatus(status) {
       if (!status || typeof status !== 'object') return;
       if (typeof status.pluginVersion === 'string' && status.pluginVersion.trim()) {
@@ -2482,11 +2511,6 @@ export const KuromiSuiteConsole = defineComponent({
         }
         patchAttr(aboutLogoEl, 'hidden', false);
       }
-      const dictCount = Number.isFinite(Number(status.customDictCount))
-        ? Number(status.customDictCount)
-        : Object.keys(status.customDict || {}).length;
-      patchText(dictSummaryCountEl, String(dictCount));
-      dictTab.refs.applySuiteStatus(status);
     }
 
     const scrollRefWrap = { el: null };
@@ -2502,22 +2526,6 @@ export const KuromiSuiteConsole = defineComponent({
       onSuiteStatusChange: updateSuiteStatus,
       onHostAppearanceChange: () => props?.onHostAppearanceChange?.(),
     });
-    const dictTab = KuromiCustomDictTab({
-      onDictSaved: updateSuiteStatus,
-    });
-    const dictDetailsEl = h('details', { className: 'ks-section ks-dict-details' }, [
-      h('summary', { className: 'ks-dict-summary' }, [
-        h('div', { className: 'ks-dict-summary-left' }, [
-          dictSummaryTitleEl,
-          dictSummaryHintEl,
-        ]),
-        h('div', { className: 'ks-dict-summary-right' }, [
-          dictSummaryCountEl,
-          createSvgIcon('chevron-down', { size: 13, className: 'ks-dict-chevron' }),
-        ]),
-      ]),
-      h('div', { className: 'ks-dict-body' }, [dictTab.el]),
-    ]);
 
     const structureTab = SettingsStructureTab({ onLayoutChange: refreshInnerScroll });
     const usageOtherTab = SettingsOtherTab({
@@ -2529,7 +2537,7 @@ export const KuromiSuiteConsole = defineComponent({
     });
 
     const panes = {
-      suite: h('div', { className: 'ks-pane' }, [generalView.el, dictDetailsEl]),
+      suite: h('div', { className: 'ks-pane' }, [generalView.el]),
       structure: h('div', { className: 'ks-pane ks-pane-legacy', hidden: true }, [
         structureTab.refs.thirdNavBar,
         structureTab.el,
@@ -2696,8 +2704,6 @@ export const KuromiSuiteConsole = defineComponent({
       if (!reloadBtn.hasAttribute('disabled')) {
         patchText(reloadBtnText, t('settings.suite.reloadBtn'));
       }
-      patchText(dictSummaryTitleEl, t('settings.suite.dictPanelTitle'));
-      patchText(dictSummaryHintEl, t('settings.suite.dictCollapseHint'));
       patchText(aboutDescEl, t('settings.suite.aboutDesc'));
       patchText(aboutCreditEl, t('settings.suite.aboutCredit'));
       patchText(hotUpdateSecTitleEl, t('settings.suite.hotUpdateSec'));
@@ -2715,7 +2721,6 @@ export const KuromiSuiteConsole = defineComponent({
         telemetryStore.getState().telemetry?.settings
       );
       generalView.refs.refreshLabels();
-      dictTab.refs.refreshLabels();
       structureTab.refs.refreshLabels();
       usageOtherTab.refs.refreshLabels();
       accountTab.refs.refreshLabels();
@@ -2752,7 +2757,6 @@ export const KuromiSuiteConsole = defineComponent({
       unsubTelemetry();
       unsubI18n();
       generalView.destroy();
-      dictTab.destroy();
       structureTab.destroy();
       usageOtherTab.destroy();
       accountTab.destroy();

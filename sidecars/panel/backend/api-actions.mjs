@@ -95,13 +95,11 @@ import {
   triggerDesktopHostRelaunch,
 } from './desktop-launcher-config.mjs';
 import {
-  collectHostI18nUntranslatedFromActiveTargets,
   ensureIdeRemoteDebuggingArgv,
   evaluateOnDefaultLocalChatWindow,
   evaluateOnDefaultLocalMainWindows,
   getDefaultWindowBridgeStatus,
   isDefaultWindowBridgeLeaderActive,
-  notifyHostI18nChanged,
   notifyModelContextWindowsChanged,
   notifyWindowOverlaySetting,
   resolveDevToolsPortCandidates,
@@ -124,6 +122,12 @@ import {
   getCliStatusLineRuntimeStatus,
 } from './cli-statusline-config.mjs';
 import { setAgarmorProxyEnabled } from './agarmor-status.mjs';
+import {
+  applyWorkbenchPolicyMutation,
+  buildWorkbenchStatePayload,
+  executeWorkbenchDeleteAction,
+  executeWorkbenchSunderAction,
+} from './workbench-manager.mjs';
 
 export const bootBundleVersion = computeRuntimeCodeVersion();
 
@@ -267,8 +271,9 @@ function maybeNotifyPromptCacheDesktop(payload) {
     if (!oldest) break;
     notifiedPromptCacheDesktopCycles.delete(oldest);
   }
+  const hostLoc = String(payload?.hostLocale || '').trim().toLowerCase();
   const lang = String(settings.language || 'auto').toLowerCase();
-  const isZh = lang.startsWith('zh') || lang === 'auto';
+  const isZh = hostLoc ? hostLoc.startsWith('zh') : (lang === 'auto' ? false : lang.startsWith('zh'));
   const remText = formatPromptCacheCountdown(ev.remainingSec);
   const ctxText = formatPromptCacheContextSummary(ev.contextPct, ev.contextTokens);
   const modelText = ev.modelLabel || ev.modelFamily || 'Model';
@@ -1486,14 +1491,6 @@ export function executeQuotaReservationLogAction() {
   };
 }
 
-export async function executeHostI18nGetAction() {
-  return buildJsonResponse({ ok: false, disabled: true, reason: 'zh_engine_managed' });
-}
-
-export async function executeHostI18nPostAction() {
-  return buildJsonResponse({ ok: false, disabled: true, reason: 'zh_engine_managed' });
-}
-
 export function executeRevealFileAction(data, opts = {}) {
   const result = revealLocalExportFile(data?.filePath, {
     ...(opts?.platform ? { platform: opts.platform } : {}),
@@ -1520,6 +1517,52 @@ export async function executeAgyCliDetectAction(data = {}) {
     contentType: 'application/json',
     headers: { 'Cache-Control': 'no-store' },
     body: JSON.stringify({ ok: true, ...status }),
+  };
+}
+
+export async function executeWorkbenchStateAction(data = {}, opts = {}) {
+  const epCtx = resolveActionEndpoint(data, opts);
+  const endpoint = epCtx.ok ? epCtx.endpoint : null;
+  const force = data?.force === '1' || data?.force === true;
+  const includeLayers = data?.includeLayers === '1' || data?.includeLayers === true;
+  const payload = await buildWorkbenchStatePayload({ force, includeLayers, endpoint });
+  return {
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    body: JSON.stringify(payload),
+  };
+}
+
+export async function executeWorkbenchPolicyAction(data = {}) {
+  const res = await applyWorkbenchPolicyMutation(isPlainObject(data) ? data : {});
+  return {
+    status: res.ok ? 200 : 400,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    body: JSON.stringify(res),
+  };
+}
+
+export async function executeWorkbenchSunderApiAction(data = {}) {
+  const res = await executeWorkbenchSunderAction(isPlainObject(data) ? data : {});
+  return {
+    status: res.ok ? 200 : 502,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    body: JSON.stringify(res),
+  };
+}
+
+export async function executeWorkbenchDeleteApiAction(data = {}, opts = {}) {
+  const epCtx = resolveActionEndpoint(data, opts);
+  const endpoint = epCtx.ok ? epCtx.endpoint : null;
+  const res = await executeWorkbenchDeleteAction(isPlainObject(data) ? data : {}, { endpoint });
+  return {
+    status: res.ok ? 200 : 400,
+    contentType: 'application/json',
+    headers: { 'Cache-Control': 'no-store' },
+    body: JSON.stringify(res),
   };
 }
 
@@ -1584,15 +1627,6 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
       if (isPlainObject(data) && data.__agarmorAction === 'toggle') {
         return executeAgarmorToggleAction(data.payload || data);
       }
-      if (isPlainObject(data) && typeof data.__hostI18nAction === 'string') {
-        if (data.__hostI18nAction === 'get') {
-          return executeHostI18nGetAction(opts);
-        }
-        return executeHostI18nPostAction(
-          { ...(isPlainObject(data.payload) ? data.payload : {}), action: data.__hostI18nAction },
-          opts
-        );
-      }
       return executeSettingsAction(data);
     case 'accounts_get':
       return executeAccountCredentialAction(undefined, opts);
@@ -1626,10 +1660,14 @@ export async function dispatchBridgeApiRequest(pathname, method, data, opts = un
       return executeQuotaReservationLogAction();
     case 'agy_cli_detect':
       return executeAgyCliDetectAction(data);
-    case 'host_i18n_get':
-      return executeHostI18nGetAction();
-    case 'host_i18n_action':
-      return executeHostI18nPostAction();
+    case 'workbench_state':
+      return executeWorkbenchStateAction(data, opts);
+    case 'workbench_policy':
+      return executeWorkbenchPolicyAction(data);
+    case 'workbench_sunder':
+      return executeWorkbenchSunderApiAction(data);
+    case 'workbench_delete':
+      return executeWorkbenchDeleteApiAction(data, opts);
     default:
       return {
         status: 404,

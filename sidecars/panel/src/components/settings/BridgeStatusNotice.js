@@ -287,6 +287,13 @@ export function normalizeThemePresetClient(val) {
   return String(val || '').trim().toLowerCase() === 'claude' ? 'claude' : 'kuromi';
 }
 
+export function normalizeCanvasBackdropClient(val) {
+  const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return clean === 'aurora' || clean === 'prism' || clean === 'topo' || clean === 'off'
+    ? clean
+    : 'silk';
+}
+
 export function normalizeRunningEffectClient(val) {
   if (val === 'frosted-rays-v2') return 'frosted-rays';
   return val === 'embers' ||
@@ -310,11 +317,11 @@ export function normalizeRunningEffectRangeClient(val) {
   return Math.round(Math.min(360, Math.max(140, num)));
 }
 
-const VALID_EFFORT_STYLES_CLIENT = new Set(['potion', 'claude', 'codex', 'arc', 'rings', 'nebula', 'jelly']);
+const VALID_EFFORT_STYLES_CLIENT = new Set(['claude', 'codex', 'slosh', 'smoke', 'bands', 'grain', 'liquid']);
 
 export function normalizeEffortSliderStyleClient(val) {
   const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
-  return VALID_EFFORT_STYLES_CLIENT.has(clean) ? clean : 'potion';
+  return VALID_EFFORT_STYLES_CLIENT.has(clean) ? clean : 'claude';
 }
 
 export function normalizeEffortSliderInkFadeClient(val) {

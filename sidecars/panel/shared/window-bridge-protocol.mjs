@@ -52,6 +52,26 @@ export const BRIDGE_API_ROUTE_DEFS = Object.freeze([
     method: 'POST',
     action: 'agy_cli_detect',
   }),
+  Object.freeze({
+    path: '/api/workbench/state',
+    method: 'GET',
+    action: 'workbench_state',
+  }),
+  Object.freeze({
+    path: '/api/workbench/policy',
+    method: 'POST',
+    action: 'workbench_policy',
+  }),
+  Object.freeze({
+    path: '/api/workbench/sunder',
+    method: 'POST',
+    action: 'workbench_sunder',
+  }),
+  Object.freeze({
+    path: '/api/workbench/delete',
+    method: 'POST',
+    action: 'workbench_delete',
+  }),
 ]);
 
 export const BRIDGE_API_PATHS = Object.freeze(BRIDGE_API_ROUTE_DEFS.map((r) => r.path));

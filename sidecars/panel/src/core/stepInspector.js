@@ -9,6 +9,7 @@ import {
   formatAnomalyKindLabel,
   formatCompactDateTime,
   formatMetric,
+  formatMsCompact,
   formatPctNumber,
   formatSpeedMetric,
   formatTimingDetailSec,
@@ -653,6 +654,11 @@ export function buildStepDiagnosticMarkdown(
       ? [`- **Model ID**: \`${modelInfo.title}\``]
       : []),
     `- **Speed / Timing**: ${formatSpeedMetric(st.tokPerSec, ' tok/s')} | TTFT ${formatMetric(st.ttftSec, 's')} | Total ${wf ? formatTimingDetailSec(wf.totalSec) : '—'}${st.selectedSpeedReason ? ` (${speedReasonText(st.selectedSpeedReason) || st.selectedSpeedReason})` : ''}`,
+    ...(st.gwTiming
+      ? [
+          `- **Gateway Breakdown**: SunderWedge ${formatMsCompact(st.gwTiming.pluginOverheadMs)} (shape ${st.gwTiming.shapeMs}ms + gate ${formatMsCompact(st.gwTiming.gateBufferMs)}) | Proxy ${st.gwTiming.reusedSocket ? '0ms (Keep-Alive)' : formatMsCompact(st.gwTiming.proxyConnectMs)} | Upstream Prefill ${formatMsCompact(st.gwTiming.upstreamTtfbMs)} | Thinking ${formatMsCompact(st.gwTiming.thinkingMs)} | Stream ${formatMsCompact(st.gwTiming.streamMs)}`,
+        ]
+      : []),
     `- **Tokens**: Input ${formatTokensPrecise(st.inputTokens || 0)} | Cache ${formatTokensPrecise(st.cacheReadTokens || 0)} (${cachePct}) | Output ${formatTokensPrecise(st.outputTokens || 0)} (Think ${formatTokensPrecise(st.thinkingTokens || 0)} / Reply ${formatTokensPrecise(st.responseTokens || 0)})`,
     `- **Context / Cost**: ${formatTokensPrecise(ctxTok)}${ctxDelta} | ${formatUsd(st.costUsd, { precise: true })}`,
   ];

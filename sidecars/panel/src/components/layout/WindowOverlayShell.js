@@ -32,7 +32,7 @@ import {
   patchStyleVar,
   patchText,
 } from '../../core/domPatch.js';
-import { formatCountdown, formatPctNumber } from '../../core/formatters.js';
+import { formatCountdown, formatMsCompact, formatPctNumber } from '../../core/formatters.js';
 import { copyTextWithFeedback } from '../../core/fileExportClient.js';
 import {
   normalizePromptCacheOverlayAlert,
@@ -172,14 +172,21 @@ export function mountWindowOverlay() {
     delete bridgeConfig.initialTelemetry;
   }
   if (seedTelemetry) {
-    setI18nLanguage(seedTelemetry?.settings?.language);
+    setI18nLanguage(
+      seedTelemetry?.settings?.language,
+      seedTelemetry?.hostLocale || seedTelemetry?.windowBridge?.hostLocale || ''
+    );
     telemetryStore.setState({
       telemetry: seedTelemetry,
       minuteTick: Math.floor(Date.now() / 30000),
       syncState: 'idle',
     });
   } else {
-    setI18nLanguage(telemetryStore.getState().telemetry?.settings?.language);
+    const curTel = telemetryStore.getState().telemetry;
+    setI18nLanguage(
+      curTel?.settings?.language,
+      curTel?.hostLocale || curTel?.windowBridge?.hostLocale || ''
+    );
   }
 
   let disposed = false;
@@ -3807,6 +3814,8 @@ export function mountWindowOverlay() {
       ag?.probeRetries || 0,
       ag?.uptimeSec ?? null,
       ag?.latencyMs ?? null,
+      ag?.perf?.samples ?? 0,
+      ag?.perf?.lastTurn?.at ?? 0,
       ag?.error || '',
     ]);
     if (sig === lastArmorHoverSig) return;
@@ -4016,6 +4025,59 @@ export function mountWindowOverlay() {
     }
 
     children.push(h('div', { className: 'wm-armor-pop-rows' }, rows));
+    if (alive && ag?.perf?.samples > 0 && ag?.perf?.lastTurn) {
+      const lt = ag.perf.lastTurn;
+      const pf = ag.perf;
+      const pMs = Math.max(0, Number(lt.pluginOverheadMs || 0));
+      const cMs = Math.max(0, Number(lt.proxyConnectMs || 0));
+      const uMs = Math.max(0, Number(lt.upstreamTtfbMs || 0));
+      const tMs = Math.max(0, Number(lt.thinkingMs || 0));
+      const sMs = Math.max(0, Number(lt.streamMs || 0));
+      const totalBar = Math.max(1, pMs + cMs + uMs + tMs + sMs);
+      const wPct = (v) => `${Math.max(v > 0 ? 2 : 0, (v / totalBar) * 100).toFixed(1)}%`;
+
+      const perfBoxEl = h('div', { className: 'wm-armor-perf-box' }, [
+        h('div', { className: 'wm-armor-perf-head' }, [
+          h('span', { text: t('armor.perfTitle') }),
+          h('span', {
+            className: 'wm-armor-perf-sub',
+            text: `${t('armor.perfAvgTitle', { n: pf.samples })} · ${t('armor.perfReuseRate', { pct: pf.keepAliveHitPct ?? 0 })}`,
+          }),
+        ]),
+        h('div', { className: 'wm-armor-perf-bar' }, [
+          h('span', { className: 'wm-armor-pseg is-plugin', style: `width:${wPct(pMs)}` }),
+          h('span', { className: 'wm-armor-pseg is-proxy', style: `width:${wPct(cMs)}` }),
+          h('span', { className: 'wm-armor-pseg is-up', style: `width:${wPct(uMs)}` }),
+          h('span', { className: 'wm-armor-pseg is-think', style: `width:${wPct(tMs)}` }),
+          h('span', { className: 'wm-armor-pseg is-stream', style: `width:${wPct(sMs)}` }),
+        ]),
+        makeRow(
+          t('armor.perfPlugin'),
+          t('armor.perfPluginVal', {
+            total: formatMsCompact(pMs),
+            shape: lt.shapeMs || 0,
+            gate: formatMsCompact(lt.gateBufferMs || 0),
+            avg: formatMsCompact(pf.avgPluginOverheadMs || 0),
+          })
+        ),
+        makeRow(
+          t('armor.perfProxy'),
+          t('armor.perfProxyVal', {
+            cur: lt.reusedSocket ? t('armor.perfReused') : formatMsCompact(cMs),
+            avg: formatMsCompact(pf.avgColdConnectMs || 0),
+          })
+        ),
+        makeRow(
+          t('armor.perfUpThinkLabel'),
+          t('armor.perfUpThinkVal', {
+            up: formatMsCompact(uMs),
+            think: formatMsCompact(tMs),
+            stream: formatMsCompact(sMs),
+          })
+        ),
+      ]);
+      children.push(perfBoxEl);
+    }
     if (ag && !alive) {
       children.push(
         h('div', {
@@ -5011,7 +5073,10 @@ export function mountWindowOverlay() {
     const uiSt = uiStore.getState();
     const telemetry = telSt.telemetry;
 
-    setI18nLanguage(telemetry?.settings?.language);
+    setI18nLanguage(
+      telemetry?.settings?.language,
+      telemetry?.hostLocale || telemetry?.windowBridge?.hostLocale || ''
+    );
     syncPortalAppearance(telemetry?.settings);
     syncCapsuleOsAttr();
 
@@ -5793,21 +5858,25 @@ export function mountWindowOverlay() {
   }
   function scheduleThemeSync() {
     if (disposed) return;
+    const syncNow = () => {
+      const curTel = telemetryStore.getState().telemetry;
+      setI18nLanguage('auto', curTel?.hostLocale || curTel?.windowBridge?.hostLocale || '');
+      syncWorkbenchThemeVars();
+      syncPortalAppearance(curTel?.settings);
+    };
     const rafFn =
       (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
         ? window.requestAnimationFrame.bind(window)
         : null) || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
     if (!rafFn) {
-      syncWorkbenchThemeVars();
-      syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
+      syncNow();
       return;
     }
     if (themeSyncRafId) return;
     themeSyncRafId = rafFn(() => {
       themeSyncRafId = 0;
       if (disposed) return;
-      syncWorkbenchThemeVars();
-      syncPortalAppearance(telemetryStore.getState().telemetry?.settings);
+      syncNow();
     });
   }
 
@@ -5821,6 +5890,18 @@ export function mountWindowOverlay() {
         lastNormalizedBodyStyle = stripKuromiFlameVars(document.body.style.cssText || '');
       }
       themeObserver = new MutationObserver((records) => {
+        if (
+          Array.isArray(records) &&
+          records.some(
+            (r) =>
+              r?.type === 'attributes' &&
+              r?.target === document.documentElement &&
+              r?.attributeName === 'lang'
+          )
+        ) {
+          const curTel = telemetryStore.getState().telemetry;
+          setI18nLanguage('auto', curTel?.hostLocale || curTel?.windowBridge?.hostLocale || '');
+        }
         if (
           Array.isArray(records) &&
           records.length > 0 &&
@@ -5850,6 +5931,7 @@ export function mountWindowOverlay() {
         themeObserver.observe(document.documentElement, {
           attributes: true,
           attributeFilter: [
+            'lang',
             'class',
             'style',
             'data-theme',
@@ -5932,6 +6014,8 @@ export function mountWindowOverlay() {
     const nowMs = Date.now();
     if (isUnfocused && nowMs - lastWatchdogRunAtMs < 8000) return;
     lastWatchdogRunAtMs = nowMs;
+    const wdTel = telemetryStore.getState().telemetry;
+    setI18nLanguage(wdTel?.settings?.language, wdTel?.hostLocale || wdTel?.windowBridge?.hostLocale || '');
     syncHostRouteIfChanged();
     ensureWorkbenchThemeObserved();
     const dock = resolveRuntimeDockTarget();

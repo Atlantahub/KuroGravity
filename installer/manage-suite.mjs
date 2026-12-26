@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * KuroGravity — 纯净 CDP 主题与汉化热重载工具
+ * KuroGravity — 纯净 CDP 套件热重载工具
  *
  * 用法：
  *   node installer/manage-suite.mjs reload
@@ -39,8 +39,9 @@ function safeReadJson(filePath, fallback) {
 }
 
 const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'off']);
+const VALID_CANVAS_BACKDROPS = new Set(['silk', 'aurora', 'prism', 'topo', 'off']);
 const VALID_THEME_PRESETS = new Set(['kuromi', 'claude']);
-const VALID_EFFORT_STYLES = new Set(['potion', 'claude', 'codex', 'arc', 'rings', 'nebula', 'jelly']);
+const VALID_EFFORT_STYLES = new Set(['claude', 'codex', 'slosh', 'smoke', 'bands', 'grain', 'liquid']);
 const VALID_EFFORT_INK_FADES = new Set(['ink', 'theme', 'off']);
 const VALID_PERFORMANCE_MODES = new Set(['off', 'balanced', 'eco']);
 
@@ -52,6 +53,11 @@ function normalizePerformanceMode(val) {
 function normalizeThemePreset(val) {
   const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
   return VALID_THEME_PRESETS.has(clean) ? clean : 'kuromi';
+}
+
+function normalizeCanvasBackdrop(val) {
+  const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return VALID_CANVAS_BACKDROPS.has(clean) ? clean : 'silk';
 }
 
 function normalizeRunningEffect(val) {
@@ -74,7 +80,7 @@ function normalizeRunningEffectRange(val) {
 
 function normalizeEffortSliderStyle(val) {
   const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
-  return VALID_EFFORT_STYLES.has(clean) ? clean : 'potion';
+  return VALID_EFFORT_STYLES.has(clean) ? clean : 'claude';
 }
 
 function normalizeEffortSliderInkFade(val) {
@@ -105,14 +111,13 @@ function readSuiteConfigSnapshot() {
   return {
     themeEnabled: raw.themeEnabled !== false,
     themePreset: normalizeThemePreset(raw.themePreset),
+    canvasBackdrop: normalizeCanvasBackdrop(raw.canvasBackdrop),
     runningEffect: normalizeRunningEffect(raw.runningEffect),
     runningEffectIntensity: normalizeRunningEffectIntensity(raw.runningEffectIntensity),
     runningEffectRange: normalizeRunningEffectRange(raw.runningEffectRange),
     innerFlameEnabled: raw.innerFlameEnabled !== false,
     idleDitherBeamEnabled: raw.idleDitherBeamEnabled === true,
     composerSnowEnabled: raw.composerSnowEnabled === true,
-    i18nEnabled: raw.i18nEnabled !== false,
-    showLegacyZhBadge: false,
     effortSliderEnabled: raw.effortSliderEnabled !== false,
     effortSliderStyle: normalizeEffortSliderStyle(raw.effortSliderStyle),
     effortSliderShake: raw.effortSliderShake !== false,
@@ -122,12 +127,13 @@ function readSuiteConfigSnapshot() {
     effortConfigExplicit: hasExplicitEffortConfig(raw),
     performanceMode: normalizePerformanceMode(raw.performanceMode),
     forceTurboEnabled: raw.forceTurboEnabled === true,
+    workbenchEnabled: raw.workbenchEnabled !== false,
   };
 }
 
 function readPluginVersion() {
   const raw = safeReadJson(path.join(PLUGIN_ROOT, 'plugin.json'), {});
-  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.3.1';
+  return typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.4.0';
 }
 
 function getMtime(filePath) {
@@ -225,35 +231,84 @@ export async function reloadViaCdp() {
   const themeFile = path.join(PLUGIN_ROOT, 'modules', 'theme', 'kuromi-theme.js');
   const effortFile = path.join(PLUGIN_ROOT, 'modules', 'effort', 'effort-slider.js');
   const forceTurboFile = path.join(PLUGIN_ROOT, 'modules', 'permission', 'force-turbo.js');
-  const zhFile = path.join(PLUGIN_ROOT, 'modules', 'i18n', 'zh-engine.js');
-  const customDictFile = path.join(PLUGIN_ROOT, 'modules', 'i18n', 'custom-dict.json');
+  const workbenchFile = path.join(PLUGIN_ROOT, 'modules', 'workbench', 'workbench.js');
 
   const cfg = readSuiteConfigSnapshot();
-  const customDict = safeReadJson(customDictFile, {});
   const themeCode = fs.existsSync(themeFile) ? fs.readFileSync(themeFile, 'utf8') : '';
   const effortCode = fs.existsSync(effortFile) ? fs.readFileSync(effortFile, 'utf8') : '';
   const forceTurboCode = fs.existsSync(forceTurboFile) ? fs.readFileSync(forceTurboFile, 'utf8') : '';
-  const zhCode = fs.existsSync(zhFile) ? fs.readFileSync(zhFile, 'utf8') : '';
+  const workbenchCode = fs.existsSync(workbenchFile) ? fs.readFileSync(workbenchFile, 'utf8') : '';
 
   const pluginVer = readPluginVersion();
-  const themeVer = `${getMtime(themeFile)}:${pluginVer}:${cfg.themeEnabled ? 1 : 0}:${cfg.themePreset}:${cfg.runningEffect}:${cfg.innerFlameEnabled ? 1 : 0}:${cfg.idleDitherBeamEnabled ? 1 : 0}:${cfg.composerSnowEnabled ? 1 : 0}:${cfg.runningEffectIntensity}:${cfg.runningEffectRange}:${cfg.performanceMode}`;
-  const i18nVer = `${getMtime(zhFile)}:${getMtime(customDictFile)}:${cfg.i18nEnabled ? 1 : 0}:0`;
+  const themeVer = `${getMtime(themeFile)}:${pluginVer}:${cfg.themeEnabled ? 1 : 0}:${cfg.themePreset}:${cfg.canvasBackdrop}:${cfg.runningEffect}:${cfg.innerFlameEnabled ? 1 : 0}:${cfg.idleDitherBeamEnabled ? 1 : 0}:${cfg.composerSnowEnabled ? 1 : 0}:${cfg.runningEffectIntensity}:${cfg.runningEffectRange}:${cfg.performanceMode}`;
   const effortVer = `${getMtime(effortFile)}:${pluginVer}:${cfg.effortSliderEnabled ? 1 : 0}:${cfg.effortSliderStyle}:${cfg.effortSliderShake ? 1 : 0}:${cfg.effortSliderTintTrigger ? 1 : 0}:${cfg.effortSliderInkFade}:${cfg.modelSelectorPosition}:${cfg.performanceMode}`;
   const forceTurboVer = `${getMtime(forceTurboFile)}:${pluginVer}:${cfg.forceTurboEnabled ? 1 : 0}`;
+  const workbenchVer = `${getMtime(workbenchFile)}:${pluginVer}:${cfg.workbenchEnabled ? 1 : 0}:${cfg.themeEnabled ? 1 : 0}:${cfg.themePreset}`;
 
-  const i18nExpr = zhCode
-    ? `(() => {
-        window.__KUROMI_I18N_ENABLED__ = ${JSON.stringify(Boolean(cfg.i18nEnabled))};
-        window.__KUROMI_I18N_SHOW_LEGACY_BADGE__ = false;
-        window.__KUROMI_I18N_CUSTOM_DICT__ = ${JSON.stringify(customDict)};
-        window.__KUROMI_I18N_VERSION__ = ${JSON.stringify(i18nVer)};
-      })();\n${zhCode}`
-    : '';
+  const legacyI18nCleanupExpr = `(() => {
+    try {
+      if (typeof window.__KUROMI_I18N_CLEANUP__ === 'function') window.__KUROMI_I18N_CLEANUP__();
+    } catch {}
+    try {
+      delete window.__KUROMI_I18N_ENABLED__;
+      delete window.__KUROMI_I18N_SHOW_LEGACY_BADGE__;
+      delete window.__KUROMI_I18N_CUSTOM_DICT__;
+      delete window.__KUROMI_I18N_VERSION__;
+      delete window.__KUROMI_I18N_FORCE_RELOAD__;
+      delete window.__KUROMI_I18N_SHADOW_ROOTS__;
+      delete window.__KUROMI_I18N_ON_SHADOW__;
+      delete window.__KUROMI_I18N_ACTIVE__;
+      delete window.__KUROMI_I18N_CLEANUP__;
+    } catch {}
+  })();`;
+
+  const nativeI18nUnlockExpr = `(() => {
+    try {
+      if (window.__KUROMI_NATIVE_I18N_UNSUPPORTED__ === true) return;
+      const now = Date.now();
+      if (window.__KUROMI_NATIVE_I18N_INFLIGHT__ && now - Number(window.__KUROMI_NATIVE_I18N_INFLIGHT__ || 0) < 4000) return;
+      let i18nObj = window.__KUROMI_HOST_I18N_REF__ || null;
+      if (i18nObj && (typeof i18nObj.setEnabled !== 'function' || i18nObj.isDisposed === true)) {
+        i18nObj = null;
+        window.__KUROMI_HOST_I18N_REF__ = null;
+      }
+      if (!i18nObj) {
+        const root = document.getElementById('root') || (document.body && document.body.firstElementChild);
+        const fk = root ? Object.keys(root).find((k) => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$')) : null;
+        if (fk && root[fk]) {
+          const q = [root[fk]];
+          const visited = new Set();
+          let seen = 0;
+          while (q.length > 0 && seen < 6000) {
+            const n = q.shift();
+            if (!n || visited.has(n)) continue;
+            visited.add(n);
+            seen++;
+            const p = n.memoizedProps;
+            if (p && p.i18n && typeof p.i18n.setEnabled === 'function' && typeof p.i18n.setLocale === 'function') {
+              i18nObj = p.i18n;
+              break;
+            }
+            if (n.child) q.push(n.child);
+            if (n.sibling) q.push(n.sibling);
+          }
+        }
+        if (i18nObj) window.__KUROMI_HOST_I18N_REF__ = i18nObj;
+      }
+      if (i18nObj && i18nObj.enabled !== true) {
+        window.__KUROMI_NATIVE_I18N_INFLIGHT__ = now;
+        Promise.resolve(i18nObj.setEnabled(true)).catch(() => {}).finally(() => {
+          window.__KUROMI_NATIVE_I18N_INFLIGHT__ = 0;
+        });
+      }
+    } catch {}
+  })();`;
 
   const themeExpr = themeCode
     ? `(() => {
         window.__KUROMI_THEME_ENABLED__ = ${JSON.stringify(Boolean(cfg.themeEnabled))};
         window.__KUROMI_THEME_PRESET__ = ${JSON.stringify(cfg.themePreset)};
+        window.__KUROMI_CANVAS_BACKDROP__ = ${JSON.stringify(cfg.canvasBackdrop)};
         window.__KUROMI_PLUGIN_VERSION__ = ${JSON.stringify(pluginVer)};
         window.__KUROMI_RUNNING_EFFECT__ = ${JSON.stringify(cfg.runningEffect)};
         window.__KUROMI_RUNNING_EFFECT_INTENSITY__ = ${JSON.stringify(cfg.runningEffectIntensity)};
@@ -296,6 +351,17 @@ export async function reloadViaCdp() {
       })();\n${forceTurboCode}`
     : '';
 
+  const workbenchExpr = workbenchCode
+    ? `(() => {
+        window.__KUROMI_PLUGIN_VERSION__ = ${JSON.stringify(pluginVer)};
+        window.__KUROMI_THEME_ENABLED__ = ${JSON.stringify(Boolean(cfg.themeEnabled))};
+        window.__KUROMI_THEME_PRESET__ = ${JSON.stringify(cfg.themePreset)};
+        window.__KUROMI_WORKBENCH_ENABLED__ = ${JSON.stringify(Boolean(cfg.workbenchEnabled))};
+        window.__KUROMI_WORKBENCH_VERSION__ = ${JSON.stringify(workbenchVer)};
+        window.__KUROMI_WORKBENCH_FORCE_RELOAD__ = true;
+      })();\n${workbenchCode}`
+    : '';
+
   try {
     const rawList = await new Promise((resolve, reject) => {
       const req = http.get(`http://127.0.0.1:${port}/json/list`, (res) => {
@@ -327,10 +393,8 @@ export async function reloadViaCdp() {
     let count = 0;
     for (const target of hubTargets) {
       let targetOk = false;
-      if (i18nExpr) {
-        const r1 = await evaluateViaWebSocket(target.webSocketDebuggerUrl, `${i18nExpr}\n;true;`);
-        if (r1.ok) targetOk = true;
-      }
+      await evaluateViaWebSocket(target.webSocketDebuggerUrl, `${legacyI18nCleanupExpr}\n;true;`);
+      await evaluateViaWebSocket(target.webSocketDebuggerUrl, `${nativeI18nUnlockExpr}\n;true;`);
       if (themeExpr) {
         const r2 = await evaluateViaWebSocket(target.webSocketDebuggerUrl, `${themeExpr}\n;true;`);
         if (r2.ok) targetOk = true;
@@ -343,9 +407,13 @@ export async function reloadViaCdp() {
         const r4 = await evaluateViaWebSocket(target.webSocketDebuggerUrl, `${forceTurboExpr}\n;true;`);
         if (r4.ok) targetOk = true;
       }
+      if (workbenchExpr) {
+        const r5 = await evaluateViaWebSocket(target.webSocketDebuggerUrl, `${workbenchExpr}\n;true;`);
+        if (r5.ok) targetOk = true;
+      }
       if (targetOk) count += 1;
     }
-    return { ok: count > 0, count, themeVer, i18nVer, effortVer, forceTurboVer };
+    return { ok: count > 0, count, themeVer, effortVer, forceTurboVer, workbenchVer };
   } catch (err) {
     return { ok: false, count: 0, reason: err?.message || 'CDP 连接失败' };
   }

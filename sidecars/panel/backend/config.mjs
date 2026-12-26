@@ -522,9 +522,9 @@ export function computeRuntimeCodeVersion({ force = false } = {}) {
     PLUGIN_MANIFEST_FILE,
     join(PLUGIN_ROOT, 'modules', 'theme', 'kuromi-theme.js'),
     join(PLUGIN_ROOT, 'modules', 'effort', 'effort-slider.js'),
-    join(PLUGIN_ROOT, 'modules', 'i18n', 'zh-engine.js'),
+    join(PLUGIN_ROOT, 'modules', 'workbench', 'workbench.js'),
   ];
-  for (const subDir of ['shared', 'backend', join('backend', 'host-i18n')]) {
+  for (const subDir of ['shared', 'backend']) {
     const absDir = join(HERE, subDir);
     try {
       if (statSync(absDir, { throwIfNoEntry: false })) {

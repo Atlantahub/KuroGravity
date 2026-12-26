@@ -20,10 +20,10 @@ function readUtf8(relPath) {
 // 1. 核心入口与模块语法预检 (`node --check`)
 const syntaxTargets = [
   'installer/manage-suite.mjs',
-  'modules/i18n/zh-engine.js',
   'modules/theme/kuromi-theme.js',
   'modules/effort/effort-slider.js',
   'modules/permission/force-turbo.js',
+  'modules/workbench/workbench.js',
   'sidecars/panel/main.mjs',
   'sidecars/panel/bridge-daemon.mjs',
   'sidecars/panel/cli-statusline.mjs',
@@ -113,16 +113,48 @@ for (const rel of syntaxTargets) {
     'plugin-updater 不应残留已禁用旧更新死代码'
   );
 
-  const zhEngineSrc = readUtf8('modules/i18n/zh-engine.js');
   assert.ok(
-    zhEngineSrc.includes("hid.startsWith('ag-usage-monitor-')") &&
-      zhEngineSrc.includes('MERGED_DICT'),
-    'zh-engine 应包含自有 ShadowRoot 白名单与词典'
+    !fs.existsSync(path.join(PLUGIN_ROOT, 'modules', 'i18n', 'zh-engine.js')) &&
+      !fs.existsSync(path.join(PLUGIN_ROOT, 'modules', 'i18n', 'custom-dict.json')),
+    '旧版 CDP 中文汉化模块 modules/i18n 已移除，不应继续存在'
   );
-  const dictMatch = zhEngineSrc.match(/const MERGED_DICT = (\{[\s\S]*?\});\r?\n/);
-  assert.ok(dictMatch, 'zh-engine MERGED_DICT 必须可解析');
-  const parsedDict = JSON.parse(dictMatch[1]);
-  assert.ok(Object.keys(parsedDict).length > 3500, 'zh-engine 词典条数异常偏低');
+
+  const panelI18nSrc = readUtf8('sidecars/panel/src/i18n/index.js');
+  assert.ok(
+    panelI18nSrc.includes('document.documentElement.lang') &&
+      panelI18nSrc.includes('getUILanguage') &&
+      !panelI18nSrc.includes('__KUROMI_I18N_ENABLED__'),
+    'panel i18n 必须跟随 Antigravity 原生界面语言而非旧版 __KUROMI_I18N_ENABLED__'
+  );
+  const workbenchSrc = readUtf8('modules/workbench/workbench.js');
+  const workbenchMgrSrc = readUtf8('sidecars/panel/backend/workbench-manager.mjs');
+  assert.ok(
+    workbenchSrc.includes('isHostUiChinese') &&
+      workbenchSrc.includes('getUILanguage') &&
+      workbenchSrc.includes("'lang'"),
+    'workbench.js 必须根据宿主原生语言实时切换中英文并监听 <html lang>'
+  );
+  assert.ok(
+    !workbenchSrc.includes('if (item.forkParentConversationId) continue;') &&
+      !workbenchMgrSrc.includes('if (item.forkParentConversationId) continue;') &&
+      workbenchSrc.includes('CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION') &&
+      workbenchMgrSrc.includes('CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION'),
+    '工作台前后端不得误过滤用户 Fork 对话，同时仍应过滤旁路提问'
+  );
+  assert.ok(
+    workbenchSrc.includes('z-index:45;') &&
+      !workbenchSrc.includes('z-index:9990;') &&
+      workbenchSrc.includes('syncSwitchThumb') &&
+      workbenchSrc.includes('*, *::before, *::after { box-sizing:border-box; }'),
+    '工作台宿主层级必须低于顶栏与原生菜单（z-index:45），且顶栏切换胶囊须采用动态测量滑块与 border-box'
+  );
+  assert.ok(
+    effortSrc.includes('isHostUiChinese') &&
+      effortSrc.includes('getUILanguage') &&
+      effortSrc.includes("'lang'") &&
+      !effortSrc.includes('function isUiChinese('),
+    'effort-slider.js 必须使用 isHostUiChinese 跟随宿主语言并监听 <html lang>'
+  );
 
   const claudeCss = readUtf8('sidecars/panel/src/styles/claude-preset.css');
   assert.ok(
@@ -574,18 +606,32 @@ for (const rel of syntaxTargets) {
     );
   }
 
-  // 8.6 宿主 2.39.0 兼容与前端/后端静态不变量
+  // 8.6 宿主 2.39.0+ 兼容、语言自动跟随与前端/后端静态不变量
   {
-    const zhSrc = readUtf8('modules/i18n/zh-engine.js');
+    const { normalizeHostUiLocaleTag, detectHostSystemLocale } = await import('../src/i18n/index.js');
+    assert.equal(normalizeHostUiLocaleTag('zh-CN'), 'zh-CN');
+    assert.equal(normalizeHostUiLocaleTag('zh-TW'), 'zh-CN');
+    assert.equal(normalizeHostUiLocaleTag('zh'), 'zh-CN');
+    assert.equal(normalizeHostUiLocaleTag('en'), 'en-US');
+    assert.equal(normalizeHostUiLocaleTag('en-US'), 'en-US');
+    assert.equal(normalizeHostUiLocaleTag('ja'), 'en-US');
+    assert.equal(normalizeHostUiLocaleTag('auto'), '');
+    assert.equal(detectHostSystemLocale('en'), 'en-US');
+    assert.equal(detectHostSystemLocale('zh-CN'), 'zh-CN');
+
+    const { buildNativeI18nUnlockScript } = await import('../backend/suite-manager.mjs');
+    const unlockScript = buildNativeI18nUnlockScript();
+    new Function(unlockScript);
     assert.ok(
-      zhSrc.includes('[data-lexical-editor="true"]') &&
-        zhSrc.includes('[data-base-ui-portal]') &&
-        !zhSrc.includes('getThemePalette('),
-      'zh-engine 必须保护 Lexical 编辑器、支持 Base UI 弹层且无 getThemePalette 未定义调用'
+      unlockScript.includes('i18nObj.setEnabled(true)') &&
+        !unlockScript.includes('setLocale('),
+      '官方多语言自解锁脚本必须仅调用 setEnabled(true)，绝不强锁指定语种'
     );
+    const bridgeSrc = readUtf8('sidecars/panel/backend/window-bridge.mjs');
     assert.ok(
-      !/relCompactMatch\s*=\s*s\.match\(\/[^/]+\/i\)/.test(zhSrc),
-      'zh-engine relCompactMatch 不应开启 /i 标志以免将 1M 误译为 1分钟前'
+      bridgeSrc.includes('needsNativeI18nUnlock') &&
+        bridgeSrc.includes('buildNativeI18nUnlockScript'),
+      'window-bridge.mjs 必须探测并在重启后自动解锁宿主官方多语言'
     );
 
     const effortSrc = readUtf8('modules/effort/effort-slider.js');
@@ -1173,27 +1219,25 @@ for (const rel of syntaxTargets) {
       rebuildHotCatalog();
     }
 
-    // 2) 验证 ZIP 暂存目录原子覆写保留 custom-dict.json 与 .data 且拒绝缺文件包
+    // 2) 验证 ZIP 暂存目录原子覆写保留 .data 且拒绝缺文件包
     const hotSandbox = fs.mkdtempSync(path.join(osMod.tmpdir(), 'kuro-hot-upd-test-'));
     try {
       const targetRoot = path.join(hotSandbox, 'target');
       const stagedRoot = path.join(hotSandbox, 'staged');
       const badRoot = path.join(hotSandbox, 'bad');
-      const seedTree = (root, ver, dictText, themeText) => {
+      const seedTree = (root, ver, themeText) => {
         fs.mkdirSync(path.join(root, 'sidecars', 'panel'), { recursive: true });
         fs.mkdirSync(path.join(root, 'modules', 'theme'), { recursive: true });
-        fs.mkdirSync(path.join(root, 'modules', 'i18n'), { recursive: true });
         fs.mkdirSync(path.join(root, '.data'), { recursive: true });
         fs.writeFileSync(path.join(root, 'plugin.json'), JSON.stringify({ name: 'kurogravity', version: ver }));
         fs.writeFileSync(path.join(root, 'sidecars', 'panel', 'main.mjs'), '// main ' + ver);
         fs.writeFileSync(path.join(root, 'sidecars', 'panel', 'app.js'), '// app ' + ver);
         fs.writeFileSync(path.join(root, 'sidecars', 'panel', 'styles.css'), '/* css ' + ver + ' */');
         fs.writeFileSync(path.join(root, 'modules', 'theme', 'kuromi-theme.js'), themeText);
-        fs.writeFileSync(path.join(root, 'modules', 'i18n', 'custom-dict.json'), dictText);
         fs.writeFileSync(path.join(root, '.data', 'keep.txt'), 'secret-user-data');
       };
-      seedTree(targetRoot, '2.0.0', '{"MyTerm":"我的词条"}', '// old theme');
-      seedTree(stagedRoot, '2.1.0', '{}', '// new theme 2.1.0');
+      seedTree(targetRoot, '2.0.0', '// old theme');
+      seedTree(stagedRoot, '2.1.0', '// new theme 2.1.0');
 
       const applied = applyStagedPluginDirectory(stagedRoot, targetRoot);
       assert.equal(applied.version, '2.1.0');
@@ -1204,11 +1248,6 @@ for (const rel of syntaxTargets) {
       assert.equal(
         fs.readFileSync(path.join(targetRoot, 'modules', 'theme', 'kuromi-theme.js'), 'utf8'),
         '// new theme 2.1.0'
-      );
-      assert.equal(
-        fs.readFileSync(path.join(targetRoot, 'modules', 'i18n', 'custom-dict.json'), 'utf8'),
-        '{"MyTerm":"我的词条"}',
-        '热更新覆写必须保留用户 custom-dict.json'
       );
       assert.equal(
         fs.readFileSync(path.join(targetRoot, '.data', 'keep.txt'), 'utf8'),
@@ -1234,7 +1273,7 @@ for (const rel of syntaxTargets) {
         }),
         downloadBufferFn: async () => Buffer.alloc(256, 0x50),
         extractZipFn: async (_zipPath, destDir) => {
-          seedTree(path.join(destDir, 'KuroGravity-9.9.0'), '9.9.0', '{}', '// new theme 9.9.0');
+          seedTree(path.join(destDir, 'KuroGravity-9.9.0'), '9.9.0', '// new theme 9.9.0');
         },
         restartFn: (ms) => {
           restartDelay = ms;
@@ -1644,6 +1683,149 @@ for (const rel of syntaxTargets) {
       assert.equal(state.onboarding.agentOnboardingState, 1);
       assert.equal(state.onboarding.initialized, false);
     }
+  }
+
+  // 14.11 KuroGravity 内置工作台（项目用量聚合、折甲楔自动路由与 Kuromi/Claude 双主题前端）回归校验
+  {
+    const {
+      WORKBENCH_CONFIG_FILE,
+      buildDivertProjectPoliciesMap,
+      executeWorkbenchDeleteAction,
+      loadWorkbenchConfig,
+      normalizeWorkbenchConfig,
+      normalizeWorkbenchProjectKey,
+      resolveEffectiveSessionArmor,
+      saveWorkbenchConfig,
+    } = await import('../backend/workbench-manager.mjs');
+
+    assert.equal(
+      normalizeWorkbenchProjectKey('file:///d%3A/Workspace/KuroGravity/'),
+      'd:/workspace/kurogravity'
+    );
+    assert.equal(
+      normalizeWorkbenchProjectKey('D:\\Workspace\\DemoApp'),
+      'd:/workspace/demoapp'
+    );
+    assert.equal(normalizeWorkbenchProjectKey('project:ABC-123'), 'project:abc-123');
+
+    const wbCfg = normalizeWorkbenchConfig({
+      autoRoute: true,
+      autoHeal: true,
+      defaultUsageWindow: '7d',
+      projectPolicies: {
+        'D:\\Workspace\\KuroGravity': { armorDefault: true, frame: 'home', probeGate: true, cleanOnBypass: true },
+        'file:///d%3A/Workspace/DemoApp': { armorDefault: false, frame: 'neutral', probeGate: false, cleanOnBypass: true },
+      },
+      sessionOverrides: {
+        'cid-override': { enabled: true },
+      },
+      hiddenProjects: {
+        'D:\\Workspace\\DeletedProj\\': 1700000000000,
+      },
+      deletedConversations: {
+        'CID-DELETED': 1700000000001,
+      },
+    });
+
+    assert.equal(wbCfg.defaultUsageWindow, '7d');
+    assert.equal(wbCfg.hiddenProjects['d:/workspace/deletedproj'], 1700000000000);
+    assert.equal(wbCfg.deletedConversations['cid-deleted'], 1700000000001);
+    const divertMap = buildDivertProjectPoliciesMap(wbCfg.projectPolicies);
+    assert.equal(divertMap['d:/workspace/kurogravity'].enabled, true);
+    assert.equal(divertMap['d:/workspace/demoapp'].enabled, false);
+
+    assert.deepEqual(
+      resolveEffectiveSessionArmor(wbCfg, true, { cascadeId: 'cid-a', projectKey: 'd:/workspace/demoapp' }),
+      { enabled: false, source: 'project' }
+    );
+    assert.deepEqual(
+      resolveEffectiveSessionArmor(wbCfg, true, { cascadeId: 'cid-override', projectKey: 'd:/workspace/demoapp' }),
+      { enabled: true, source: 'session' }
+    );
+    assert.deepEqual(
+      resolveEffectiveSessionArmor(wbCfg, true, { cascadeId: 'cid-sub', projectKey: 'd:/workspace/demoapp/crates/app' }),
+      { enabled: false, source: 'project' }
+    );
+
+    // 删除对话与删除项目后端逻辑验证（备份并无损还原真实配置文件）
+    const hadWbCfgFile = fs.existsSync(WORKBENCH_CONFIG_FILE);
+    const prevWbCfgRaw = hadWbCfgFile ? fs.readFileSync(WORKBENCH_CONFIG_FILE, 'utf8') : null;
+    try {
+      saveWorkbenchConfig({
+        autoRoute: true,
+        autoHeal: true,
+        defaultUsageWindow: 'today',
+        projectPolicies: {
+          'd:/workspace/tmp-del-proj': { armorDefault: false, frame: 'neutral', probeGate: false, cleanOnBypass: true },
+        },
+        sessionOverrides: {
+          'cid-del-running': { enabled: false },
+          'cid-del-in-proj': { enabled: true },
+        },
+      });
+      const rpcCalls = [];
+      const syncCalls = [];
+      const mockRpc = async (method, body) => {
+        rpcCalls.push({ method, body });
+        return {};
+      };
+      const mockSync = async (patch) => {
+        syncCalls.push(patch);
+        return { ok: true, status: { alive: true } };
+      };
+      const delConvRes = await executeWorkbenchDeleteAction(
+        { kind: 'conversation', cascadeId: 'CID-DEL-RUNNING', isRunning: true, hostDeleted: false },
+        { callLsRpcFn: mockRpc, syncAgarmorFn: mockSync, clearMemoFn: () => {} }
+      );
+      assert.equal(delConvRes.ok, true);
+      assert.equal(delConvRes.deletedVia, 'ls_rpc');
+      assert.deepEqual(rpcCalls.map((c) => c.method), ['CancelCascadeInvocation', 'DeleteCascadeTrajectory']);
+      assert.equal(loadWorkbenchConfig().sessionOverrides['cid-del-running'], undefined);
+      assert.ok(loadWorkbenchConfig().deletedConversations['cid-del-running'] > 0);
+
+      rpcCalls.length = 0;
+      const delProjRes = await executeWorkbenchDeleteAction(
+        {
+          kind: 'project',
+          projectKey: 'D:\\Workspace\\tmp-del-proj',
+          hostProjectId: 'proj-uuid-1',
+          conversationIds: ['cid-del-in-proj'],
+          hostDeleted: false,
+        },
+        { callLsRpcFn: mockRpc, syncAgarmorFn: mockSync, clearMemoFn: () => {} }
+      );
+      assert.equal(delProjRes.ok, true);
+      assert.equal(delProjRes.deletedVia, 'ls_rpc');
+      assert.deepEqual(rpcCalls, [{ method: 'DeleteProject', body: { id: 'proj-uuid-1' } }]);
+      const afterProjCfg = loadWorkbenchConfig();
+      assert.equal(afterProjCfg.projectPolicies['d:/workspace/tmp-del-proj'], undefined);
+      assert.ok(afterProjCfg.hiddenProjects['d:/workspace/tmp-del-proj'] > 0);
+      assert.equal(afterProjCfg.sessionOverrides['cid-del-in-proj'], undefined);
+      assert.ok(afterProjCfg.deletedConversations['cid-del-in-proj'] > 0);
+      assert.ok(syncCalls.some((p) => p.replaceProjectPolicies === true));
+    } finally {
+      if (hadWbCfgFile && prevWbCfgRaw !== null) {
+        fs.writeFileSync(WORKBENCH_CONFIG_FILE, prevWbCfgRaw, 'utf8');
+      } else {
+        fs.rmSync(WORKBENCH_CONFIG_FILE, { force: true });
+      }
+    }
+
+    const { buildWorkbenchInjectionScript } = await import('../backend/suite-manager.mjs');
+    assert.equal(normalizeSuiteConfig({}).workbenchEnabled, true, 'workbenchEnabled 默认应开启');
+    assert.equal(normalizeSuiteConfig({ workbenchEnabled: false }).workbenchEnabled, false);
+    const wbScript = buildWorkbenchInjectionScript(true);
+    assert.ok(wbScript.includes('__KUROMI_WORKBENCH_ENABLED__'));
+    assert.ok(wbScript.includes('__KUROMI_SUITE_WORKBENCH__'));
+    assert.ok(wbScript.includes('/api/workbench/state'));
+    assert.ok(wbScript.includes('/api/workbench/policy'));
+    assert.ok(wbScript.includes('/api/workbench/sunder'));
+    assert.ok(wbScript.includes('/api/workbench/delete'));
+    assert.ok(wbScript.includes('ask-delete-conv'));
+    assert.ok(wbScript.includes('ask-delete-project'));
+    assert.ok(wbScript.includes('[data-theme="kuromi"][data-scheme="dark"]'));
+    assert.ok(wbScript.includes('[data-theme="claude"][data-scheme="light"]'));
+    assert.ok(wbScript.includes('data-kwb-split'));
   }
 }
 

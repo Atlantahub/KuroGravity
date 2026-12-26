@@ -1044,6 +1044,7 @@ export function buildBundle(panelDir = PANEL_DIR, { minify = true } = {}) {
     'src/views/StepsDetailView.js',
     'src/views/SettingsView.js',
     'src/App.js',
+    'src/kuromi/BackdropPreviewCard.js',
     'src/kuromi/SuiteConsole.js',
     'src/components/layout/overlayHostAnchors.js',
     'src/components/widgets/SunderWedgeLaunchFx.js',

@@ -2777,25 +2777,90 @@ export async function buildTelemetryPayloadInternal(
       }
     }
   }
+function attachGatewayTimingsToStepList(steps, cidLower, recentTurns, usedTurnIndices) {
+  if (!Array.isArray(steps) || !steps.length || !Array.isArray(recentTurns) || !recentTurns.length) {
+    return;
+  }
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const st = steps[i];
+    if (!st || st.isCompactionStep || !(Number(st.createdAtMs) > 0)) continue;
+    const stepMs = Number(st.createdAtMs);
+    let bestIdx = -1;
+    let bestDiff = Infinity;
+    for (let t = recentTurns.length - 1; t >= 0; t--) {
+      if (usedTurnIndices.has(t)) continue;
+      const turn = recentTurns[t];
+      if (!turn || !(Number(turn.at) > 0)) continue;
+      const turnCid = String(turn.cid || '').trim().toLowerCase();
+      if (cidLower && turnCid && turnCid !== cidLower) continue;
+      const maxWin = cidLower && turnCid === cidLower ? 15000 : 6000;
+      const diff = Math.abs(Number(turn.at) - stepMs);
+      if (diff <= maxWin && diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = t;
+      }
+    }
+    if (bestIdx >= 0) {
+      usedTurnIndices.add(bestIdx);
+      const turn = recentTurns[bestIdx];
+      st.gwTiming = {
+        at: Number(turn.at || 0),
+        lane: String(turn.lane || 'inject-gate'),
+        gateMode: String(turn.gateMode || ''),
+        reusedSocket: Boolean(turn.reusedSocket),
+        shapeMs: Math.max(0, Number(turn.shapeMs || 0)),
+        proxyConnectMs: Math.max(0, Number(turn.proxyConnectMs || 0)),
+        upstreamTtfbMs: Math.max(0, Number(turn.upstreamTtfbMs || 0)),
+        thinkingMs: Math.max(0, Number(turn.thinkingMs || 0)),
+        gateBufferMs: Math.max(0, Number(turn.gateBufferMs || 0)),
+        gateHoldTotalMs: Math.max(0, Number(turn.gateHoldTotalMs || 0)),
+        retryMs: Math.max(0, Number(turn.retryMs || 0)),
+        pluginOverheadMs: Math.max(0, Number(turn.pluginOverheadMs || 0)),
+        streamMs: Math.max(0, Number(turn.streamMs || 0)),
+        totalMs: Math.max(0, Number(turn.totalMs || 0)),
+      };
+    }
+  }
+}
+
+function attachGatewayTimingsToConversation(conv, agarmorProxy) {
+  if (!conv || typeof conv !== 'object') return;
+  const recentTurns = agarmorProxy?.recentTurns;
+  if (!Array.isArray(recentTurns) || recentTurns.length === 0) return;
+  const used = new Set();
+  const mainCid = String(conv.cascadeId || '').trim().toLowerCase();
+  attachGatewayTimingsToStepList(conv.recentSteps, mainCid, recentTurns, used);
+  if (Array.isArray(conv.subagents)) {
+    for (const sub of conv.subagents) {
+      const subCid = String(sub?.cascadeId || '').trim().toLowerCase();
+      attachGatewayTimingsToStepList(sub?.recentSteps, subCid, recentTurns, used);
+    }
+  }
+}
+
   const fxRates = getFxRatesSnapshot({ triggerBackgroundRefresh: !isRemote });
   const agarmorProxy =
     !isRemote && lsRuntimeEndpoint.addr !== 'test.invalid'
       ? await getAgarmorProxyStatus({ force: Boolean(forceQuotaRefresh) })
       : null;
+  attachGatewayTimingsToConversation(assembledActiveConversation, agarmorProxy);
 
+  const windowBridgeStatus = getDefaultWindowBridgeStatus();
+  const hostLocale = String(windowBridgeStatus?.hostLocale || '').trim();
   const finalPayload = {
     timestamp: new Date().toISOString(),
     promptCacheAlert,
     safetyAudit,
     fxRates,
     hostPlatform: process.platform || 'unknown',
+    hostLocale,
     endpoint: {
       id: endpointId,
       isRemote,
       label: endpointLabel,
     },
     uiBundleVersion,
-    windowBridge: getDefaultWindowBridgeStatus(),
+    windowBridge: windowBridgeStatus,
     cloudCodeProxy: getDefaultCloudCodeProxyStatus(),
     agarmorProxy,
     cliStatusLine: getCliStatusLineRuntimeStatus(),
@@ -3105,14 +3170,17 @@ function tryBuildFastConversationPayload(requestedConvId, filterOpts = {}) {
     void getAgarmorProxyStatus({ force: false });
   }
 
+  const resolvedAgarmor = !endpoint
+    ? getCachedAgarmorProxyStatus() || snap.basePayload.agarmorProxy || null
+    : null;
+  attachGatewayTimingsToConversation(activeConversation, resolvedAgarmor);
+
   return {
     scope: 'conversation',
     timestamp: new Date().toISOString(),
     endpoint: snap.basePayload.endpoint,
     uiBundleVersion: snap.basePayload.uiBundleVersion || computeRuntimeCodeVersion(),
-    agarmorProxy: !endpoint
-      ? getCachedAgarmorProxyStatus() || snap.basePayload.agarmorProxy || null
-      : null,
+    agarmorProxy: resolvedAgarmor,
     account: snap.basePayload.account,
     activeCascadeId,
     activeConversation,

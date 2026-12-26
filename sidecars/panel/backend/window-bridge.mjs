@@ -63,22 +63,31 @@ import { callLsRpc, getContextModelCatalog } from './ls-rpc.mjs';
 import {
   buildEffortInjectionScript,
   buildForceTurboInjectionScript,
-  buildI18nInjectionScript,
+  buildLegacyI18nCleanupScript,
+  buildNativeI18nUnlockScript,
   buildThemeInjectionScript,
+  buildWorkbenchInjectionScript,
   getSuiteModuleVersions,
   loadSuiteConfig,
 } from './suite-manager.mjs';
 import { isSidecarHostAlive } from './host-lock.mjs';
 import { getDefaultCloudCodeProxy } from './cloudcode-proxy.mjs';
 
+function normalizeHostUiLocale(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s.startsWith('zh')) return 'zh-CN';
+  return 'en-US';
+}
+
 function isSuiteCdpNeeded() {
   try {
     const sc = loadSuiteConfig();
     return Boolean(
       sc?.themeEnabled !== false ||
-        sc?.i18nEnabled !== false ||
         sc?.effortSliderEnabled !== false ||
-        sc?.forceTurboEnabled === true
+        sc?.forceTurboEnabled === true ||
+        sc?.workbenchEnabled !== false
     );
   } catch {
     return true;
@@ -1183,7 +1192,6 @@ export function createWindowBridgeController(options) {
     cloudCodeProxy = null,
     manageCloudCodeProxy = false,
     resolveLocalContextRulesFn = null,
-    getHostI18nDescriptorFn = () => ({ active: false, revision: '', getPayload: null }),
   } = options || {};
 
   const activeCloudCodeProxy =
@@ -1260,14 +1268,12 @@ export function createWindowBridgeController(options) {
     targetProduct: currentHostProduct || 'auto',
     canRelaunch,
     leasedBySelf: false,
+    hostLocale: '',
     updatedAtMs: 0,
   };
+  let lastKnownHostLocale = '';
   let hadContextWindows = false;
   let contextWindowBootId = `${process.pid}:${Date.now()}`;
-  let hadHostI18n = false;
-  let hostI18nBootId = `hi18n:${process.pid}:${Date.now()}`;
-  let lastHostI18nAppliedCount = 0;
-  let cachedHostI18nApply = { revision: '', bootId: '', expr: '' };
   const cachedBackendCtxModelsByEndpoint = new Map();
   const targetClassifyCache = new Map();
   let lastKnownRemoteWsUrls = new Set();
@@ -2076,7 +2082,6 @@ export function createWindowBridgeController(options) {
     const suiteNeeded = isSuiteCdpNeeded();
     const autoSwitchEnabled = Boolean(curSettings.autoSwitchEnabled);
     const cdpNeeded = enabled || keepDesktopShell || needsMainCdpContext || suiteNeeded || autoSwitchEnabled;
-    const needsHostI18n = false;
 
     if (leaseRole !== 'sidecar' && sidecarLeaseFilePath) {
       const sidecarHost = isSidecarHostAlive({
@@ -2205,7 +2210,7 @@ export function createWindowBridgeController(options) {
     }
 
     const shouldCheckLaunchers =
-      (enabled || keepDesktopShell || needsMainCdpContext || needsHostI18n) &&
+      (enabled || keepDesktopShell || needsMainCdpContext) &&
       autoConfigureIdeArgv &&
       (lastLauncherProvisionAtMs === 0 ||
         Date.now() - lastLauncherProvisionAtMs >= launcherRecheckIntervalMs);
@@ -2287,8 +2292,6 @@ export function createWindowBridgeController(options) {
       !needsAnyCdpContext &&
       !suiteNeeded &&
       !hadContextWindows &&
-      !needsHostI18n &&
-      !hadHostI18n &&
       !hadInjectedTargets &&
       !hadInjectedChatFrames &&
       !forceReinject
@@ -2614,6 +2617,15 @@ export function createWindowBridgeController(options) {
         const rpcBatch = Array.isArray(br?.rpcQueue) && br.rpcQueue.length > 0
           ? br.rpcQueue.splice(0, 8)
           : [];
+        const hostUiLocale = String(
+          (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) ||
+            (typeof window !== 'undefined' &&
+              window.chrome &&
+              window.chrome.i18n &&
+              typeof window.chrome.i18n.getUILanguage === 'function' &&
+              window.chrome.i18n.getUILanguage()) ||
+            ''
+        ).trim();
         const routeCascadeId = !alive ? ${domRouteExpr} : '';
         return {
           alive,
@@ -2621,6 +2633,7 @@ export function createWindowBridgeController(options) {
           clientMountMode,
           visible,
           focused,
+          hostUiLocale,
           bundleVersion: String(ov?.bundleVersion || ''),
           bridgePort: Number(br?.port || 0),
           hasToken: Boolean(br?.token),
@@ -2630,13 +2643,18 @@ export function createWindowBridgeController(options) {
           hostRouteCascadeId: String(br?.[${windowBridgeRouteKey}] || ''),
           routeCascadeId,
           kuromiThemeVer: String(window.__KUROMI_THEME_VERSION__ || ''),
-          kuromiI18nVer: String(window.__KUROMI_I18N_VERSION__ || ''),
+          hasLegacyI18n: Boolean(window.__KUROMI_I18N_CLEANUP__ || window.__KUROMI_I18N_VERSION__ || window.__KUROMI_I18N_ACTIVE__),
+          needsNativeI18nUnlock: Boolean(
+            window.__KUROMI_NATIVE_I18N_UNSUPPORTED__ !== true &&
+              !(window.__KUROMI_HOST_I18N_REF__ && window.__KUROMI_HOST_I18N_REF__.enabled === true && window.__KUROMI_HOST_I18N_REF__.isDisposed !== true)
+          ),
           kuromiEffortVer: String(window.__KUROMI_EFFORT_VERSION__ || ''),
           kuromiForceTurboVer: String(window.__KUROMI_FORCE_TURBO_VERSION__ || ''),
+          kuromiWorkbenchVer: String(window.__KUROMI_WORKBENCH_VERSION__ || ''),
           rpcBatch,
         };
       } catch {
-        return { alive: false, dockKind: '', visible: true, focused: true, bundleVersion: '', bridgePort: 0, hasToken: false, transportMode: 'http', endpointId: ${JSON.stringify(LOCAL_ENDPOINT_ID)}, endpointLabel: '', hostRouteCascadeId: '', routeCascadeId: '', kuromiThemeVer: '', kuromiI18nVer: '', kuromiEffortVer: '', kuromiForceTurboVer: '', rpcBatch: [] };
+        return { alive: false, dockKind: '', visible: true, focused: true, hostUiLocale: '', bundleVersion: '', bridgePort: 0, hasToken: false, transportMode: 'http', endpointId: ${JSON.stringify(LOCAL_ENDPOINT_ID)}, endpointLabel: '', hostRouteCascadeId: '', routeCascadeId: '', kuromiThemeVer: '', hasLegacyI18n: false, needsNativeI18nUnlock: false, kuromiEffortVer: '', kuromiForceTurboVer: '', kuromiWorkbenchVer: '', rpcBatch: [] };
       }
     })()`;
 
@@ -2748,19 +2766,31 @@ export function createWindowBridgeController(options) {
     let sawCdpTransport = false;
 
     const suiteVersions = getSuiteModuleVersions();
-    let cachedI18nExpr = null;
+    let cachedLegacyI18nCleanupExpr = null;
+    let cachedNativeI18nUnlockExpr = null;
     let cachedThemeExpr = null;
     let cachedEffortExpr = null;
     let cachedForceTurboExpr = null;
+    let cachedWorkbenchExpr = null;
+    let probedHostLocale = '';
 
     async function syncSuiteModulesOnTarget(wsUrl, snap, isChatFrame) {
       if (isChatFrame || !wsUrl) return;
       try {
-        const curI18n = String(snap?.kuromiI18nVer || '');
-        if (suiteVersions.i18nVer && curI18n !== suiteVersions.i18nVer) {
-          if (cachedI18nExpr === null) cachedI18nExpr = buildI18nInjectionScript(true);
-          if (cachedI18nExpr) {
-            await evaluateOnTarget(wsUrl, `${cachedI18nExpr}\n;true;`);
+        if (!snap || snap.hasLegacyI18n) {
+          if (cachedLegacyI18nCleanupExpr === null) {
+            cachedLegacyI18nCleanupExpr = buildLegacyI18nCleanupScript();
+          }
+          if (cachedLegacyI18nCleanupExpr) {
+            await evaluateOnTarget(wsUrl, `${cachedLegacyI18nCleanupExpr}\n;true;`);
+          }
+        }
+        if (!snap || snap.needsNativeI18nUnlock) {
+          if (cachedNativeI18nUnlockExpr === null) {
+            cachedNativeI18nUnlockExpr = buildNativeI18nUnlockScript();
+          }
+          if (cachedNativeI18nUnlockExpr) {
+            await evaluateOnTarget(wsUrl, `${cachedNativeI18nUnlockExpr}\n;true;`);
           }
         }
         const curTheme = String(snap?.kuromiThemeVer || '');
@@ -2786,6 +2816,15 @@ export function createWindowBridgeController(options) {
             await evaluateOnTarget(wsUrl, `${cachedForceTurboExpr}\n;true;`);
           }
         }
+        const curWorkbench = String(snap?.kuromiWorkbenchVer || '');
+        if (suiteVersions.workbenchVer && curWorkbench !== suiteVersions.workbenchVer) {
+          if (cachedWorkbenchExpr === null) {
+            cachedWorkbenchExpr = buildWorkbenchInjectionScript(true);
+          }
+          if (cachedWorkbenchExpr) {
+            await evaluateOnTarget(wsUrl, `${cachedWorkbenchExpr}\n;true;`);
+          }
+        }
       } catch {
         // 套件模块热注入异常不阻塞主桥接
       }
@@ -2804,6 +2843,10 @@ export function createWindowBridgeController(options) {
         const probeRes = await evaluateOnTarget(wsUrl, probeExpr);
         const snap = probeRes?.result?.result?.value;
         probedRouteId = sanitizeRouteCascadeId(snap?.routeCascadeId);
+        const snapHostLoc = normalizeHostUiLocale(snap?.hostUiLocale);
+        if (snapHostLoc && (!probedHostLocale || snap?.focused)) {
+          probedHostLocale = snapHostLoc;
+        }
         if (snap && snap.alive === true) {
           const snapVerNum = Number(snap.bundleVersion) || 0;
           const curVerNum = Number(bundleVersion) || 0;
@@ -2945,11 +2988,24 @@ export function createWindowBridgeController(options) {
         const focused = Boolean(
           typeof document !== 'undefined' && typeof document.hasFocus === 'function' && document.hasFocus()
         );
-        return { alive, dockKind: String(ov?.[${overlayMethods.getDockKind}]?.() || ''), visible, focused };
+        const hostUiLocale = String(
+          (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) ||
+            (typeof window !== 'undefined' &&
+              window.chrome &&
+              window.chrome.i18n &&
+              typeof window.chrome.i18n.getUILanguage === 'function' &&
+              window.chrome.i18n.getUILanguage()) ||
+            ''
+        ).trim();
+        return { alive, dockKind: String(ov?.[${overlayMethods.getDockKind}]?.() || ''), visible, focused, hostUiLocale };
       })();`;
 
       const evalRes = await evaluateOnTarget(wsUrl, injectionScript);
       const evalVal = evalRes?.result?.result?.value;
+      const injHostLoc = normalizeHostUiLocale(evalVal?.hostUiLocale);
+      if (injHostLoc && (!probedHostLocale || evalVal?.focused)) {
+        probedHostLocale = injHostLoc;
+      }
       const isInjectedAlive =
         Boolean(evalRes && !evalRes.error && !evalRes.result?.exceptionDetails) &&
         (evalVal === true || evalVal?.alive === true);
@@ -3039,6 +3095,9 @@ export function createWindowBridgeController(options) {
       lastAnyWindowVisible = true;
       lastAnyWindowFocused = true;
     }
+    if (probedHostLocale) {
+      lastKnownHostLocale = probedHostLocale;
+    }
     pruneStaleRemoteEndpoints(activeRemoteWsUrls);
     cdpFallbackActive = sawCdpTransport;
     updateBridgeStatus(aliveCount > 0 ? 'active' : 'no_targets', {
@@ -3047,6 +3106,7 @@ export function createWindowBridgeController(options) {
       targets: targets.length,
       leasedBySelf,
       bundleVersion,
+      hostLocale: lastKnownHostLocale,
       prevLease: currentLease,
     });
     return {
@@ -3206,7 +3266,7 @@ export function createWindowBridgeController(options) {
     }
     if (
       disposeWindows &&
-      (hadInjectedTargets || hadInjectedChatFrames || hadContextWindows || hadHostI18n)
+      (hadInjectedTargets || hadInjectedChatFrames || hadContextWindows)
     ) {
       const prevStopped = stopped;
       stopped = false;
@@ -3243,9 +3303,6 @@ export function createWindowBridgeController(options) {
     hadInjectedTargets = false;
     hadInjectedChatFrames = false;
     hadContextWindows = false;
-    hadHostI18n = false;
-    lastHostI18nAppliedCount = 0;
-    cachedHostI18nApply = { revision: '', bootId: '', expr: '' };
     if (activeCloudCodeProxy) {
       await activeCloudCodeProxy.stop().catch(() => {});
     }
@@ -3501,14 +3558,6 @@ export function createWindowBridgeController(options) {
     };
   }
 
-  function notifyHostI18nChanged() {
-    return Promise.resolve({ ok: false });
-  }
-
-  async function collectHostI18nUntranslatedFromTargets() {
-    return { targets: 0, items: [] };
-  }
-
   return {
     ensureBridgeServer,
     syncAllWindows,
@@ -3517,12 +3566,10 @@ export function createWindowBridgeController(options) {
     evaluateOnLocalMainWindows,
     notifySettingChanged,
     notifyContextWindowsChanged,
-    notifyHostI18nChanged,
-    collectHostI18nUntranslatedFromTargets,
     start,
     stop,
     getBridgeInfo: () => ({ port: bridgePort, token: bridgeToken, running: Boolean(server) }),
-    getBridgeStatus: () => ({ ...lastBridgeStatus }),
+    getBridgeStatus: () => ({ ...lastBridgeStatus, hostLocale: lastKnownHostLocale || lastBridgeStatus.hostLocale || '' }),
     isLeaderActive: () => !stopped && Boolean(lastBridgeStatus.leasedBySelf),
   };
 }
@@ -3545,6 +3592,7 @@ export function getDefaultWindowBridgeStatus() {
       hasReadOnlyShortcuts: false,
       targetProduct: detectCurrentHostProduct() || 'auto',
       canRelaunch: false,
+      hostLocale: '',
       updatedAtMs: 0,
     };
   }
@@ -3604,12 +3652,4 @@ export function evaluateOnDefaultLocalMainWindows(expression, opts = {}) {
 export function isDefaultWindowBridgeLeaderActive() {
   if (!defaultBridgeController) return false;
   return Boolean(defaultBridgeController.isLeaderActive?.());
-}
-
-export function notifyHostI18nChanged() {
-  return Promise.resolve({ ok: false });
-}
-
-export function collectHostI18nUntranslatedFromActiveTargets() {
-  return Promise.resolve({ targets: 0, items: [] });
 }

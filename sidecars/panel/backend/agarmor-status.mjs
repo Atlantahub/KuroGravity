@@ -5,7 +5,7 @@
  * 提取端口、工作模式、出口链路、整形/请求计数、运行时长与探活延迟，供顶栏居中 HUD 实时展示。
  */
 
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { homedir } from 'node:os';
@@ -20,6 +20,18 @@ let cachedStatus = null;
 let cachedAtMs = 0;
 let inFlightProbe = null;
 let lastAutoHealAtMs = 0;
+let cachedLayerReport = null;
+let cachedLayerReportAtMs = 0;
+let inFlightLayerInspect = null;
+const AGARMOR_LAYERS_TTL_MS = 60000;
+
+function buildAgarmorCliEnv(baseEnv = process.env) {
+  return {
+    ...baseEnv,
+    ELECTRON_RUN_AS_NODE: '1',
+    ELECTRON_NO_ASAR: '1',
+  };
+}
 
 export function resolveAgarmorCliEntry({
   env = process.env,
@@ -81,6 +93,7 @@ function triggerAgarmorAutoEnsure({ force = false, env = process.env } = {}) {
       detached: true,
       stdio: 'ignore',
       cwd: kitRoot,
+      env: buildAgarmorCliEnv(env),
       windowsHide: true,
     });
     child.unref?.();
@@ -151,7 +164,7 @@ function loopbackHttpGet(port, path, timeoutMs = AGARMOR_PROBE_TIMEOUT_MS) {
         let totalBytes = 0;
         res.on('data', (chunk) => {
           totalBytes += chunk.length;
-          if (totalBytes <= 32 * 1024) chunks.push(chunk);
+          if (totalBytes <= 128 * 1024) chunks.push(chunk);
         });
         res.on('end', () => {
           const bodyText = Buffer.concat(chunks).toString('utf8');
@@ -248,7 +261,7 @@ function loopbackHttpPostJson(port, path, payload = {}, timeoutMs = 1500) {
         let totalBytes = 0;
         res.on('data', (chunk) => {
           totalBytes += chunk.length;
-          if (totalBytes <= 32 * 1024) chunks.push(chunk);
+          if (totalBytes <= 128 * 1024) chunks.push(chunk);
         });
         res.on('end', () => {
           const bodyText = Buffer.concat(chunks).toString('utf8');
@@ -341,10 +354,24 @@ export async function probeAgarmorDivertOnce({
             .map((x) => String(x || '').trim().toLowerCase())
             .filter(Boolean)
         : [];
+      const projectPolicies =
+        parsed.projectPolicies && typeof parsed.projectPolicies === 'object' && !Array.isArray(parsed.projectPolicies)
+          ? parsed.projectPolicies
+          : {};
+      const sessionOverrides =
+        parsed.sessionOverrides && typeof parsed.sessionOverrides === 'object' && !Array.isArray(parsed.sessionOverrides)
+          ? parsed.sessionOverrides
+          : {};
       return {
         alive: true,
         enabled,
+        autoRoute: parsed.autoRoute !== false,
         cleanSessions,
+        projectPolicies,
+        sessionOverrides,
+        sessionProjectsCount: Number.isFinite(Number(parsed.sessionProjectsCount))
+          ? Math.max(0, Number(parsed.sessionProjectsCount))
+          : 0,
         port: targetPort,
         mode,
         configuredMode,
@@ -356,8 +383,15 @@ export async function probeAgarmorDivertOnce({
         requests: Number.isFinite(Number(parsed.requests)) ? Math.max(0, Number(parsed.requests)) : 0,
         shaped: Number.isFinite(Number(parsed.shaped)) ? Math.max(0, Number(parsed.shaped)) : 0,
         bypassed: Number.isFinite(Number(parsed.bypassed)) ? Math.max(0, Number(parsed.bypassed)) : 0,
+        routedByProject: Number.isFinite(Number(parsed.routedByProject)) ? Math.max(0, Number(parsed.routedByProject)) : 0,
+        routedBySession: Number.isFinite(Number(parsed.routedBySession)) ? Math.max(0, Number(parsed.routedBySession)) : 0,
+        auxBypassed: Number.isFinite(Number(parsed.auxBypassed)) ? Math.max(0, Number(parsed.auxBypassed)) : 0,
         sysCacheHits: Number.isFinite(Number(parsed.sysCacheHits)) ? Math.max(0, Number(parsed.sysCacheHits)) : 0,
         probeRetries: Number.isFinite(Number(parsed.probeRetries)) ? Math.max(0, Number(parsed.probeRetries)) : 0,
+        staleRetries: Number.isFinite(Number(parsed.staleRetries)) ? Math.max(0, Number(parsed.staleRetries)) : 0,
+        probeExtensions: Number.isFinite(Number(parsed.probeExtensions)) ? Math.max(0, Number(parsed.probeExtensions)) : 0,
+        perf: parsed.perf && typeof parsed.perf === 'object' ? parsed.perf : null,
+        recentTurns: Array.isArray(parsed.recentTurns) ? parsed.recentTurns : [],
         latencyMs: healthRes.latencyMs,
         checkedAtMs,
         error: null,
@@ -528,4 +562,205 @@ export async function setAgarmorProxyEnabled({
       ? null
       : toggleRes.error || (toggleRes.status ? `HTTP_${toggleRes.status}` : 'offline'),
   };
+}
+
+export async function syncAgarmorRoutingPolicy(
+  patch = {},
+  {
+    port = 0,
+    timeoutMs = 1800,
+    autoHeal = true,
+    httpPostFn = loopbackHttpPostJson,
+    httpGetFn = loopbackHttpGet,
+  } = {}
+) {
+  const targetPort = parseValidPort(port) || resolveAgarmorDivertPort();
+  const body = patch && typeof patch === 'object' ? { ...patch } : {};
+  let res = await httpPostFn(targetPort, '/__agarmor_toggle', body, timeoutMs);
+  if (
+    !res.ok &&
+    autoHeal &&
+    httpPostFn === loopbackHttpPostJson &&
+    httpGetFn === loopbackHttpGet &&
+    triggerAgarmorAutoEnsure({ force: true })
+  ) {
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((r) => setTimeout(r, 450));
+      const check = await probeAgarmorDivertOnce({ port: targetPort, timeoutMs: 500, httpGetFn });
+      if (check.alive) {
+        res = await httpPostFn(targetPort, '/__agarmor_toggle', body, timeoutMs);
+        break;
+      }
+    }
+  }
+  clearAgarmorProxyStatusMemo();
+  const freshStatus = await probeAgarmorDivertOnce({ port: targetPort, timeoutMs, httpGetFn });
+  cachedStatus = freshStatus;
+  cachedAtMs = Date.now();
+  return {
+    ok: Boolean(res.ok),
+    status: freshStatus,
+    error: res.ok ? null : res.error || (res.status ? `HTTP_${res.status}` : 'offline'),
+  };
+}
+
+export async function triggerAgarmorEnsureNow({ port = 0, timeoutMs = 4500 } = {}) {
+  const targetPort = parseValidPort(port) || resolveAgarmorDivertPort();
+  const triggered = triggerAgarmorAutoEnsure({ force: true });
+  const deadline = Date.now() + Math.max(1200, Number(timeoutMs) || 4500);
+  let fresh = await probeAgarmorDivertOnce({ port: targetPort, timeoutMs: 650 });
+  while (!fresh.alive && triggered && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 420));
+    fresh = await probeAgarmorDivertOnce({ port: targetPort, timeoutMs: 650 });
+  }
+  clearAgarmorProxyStatusMemo();
+  cachedStatus = fresh;
+  cachedAtMs = Date.now();
+  cachedLayerReport = null;
+  cachedLayerReportAtMs = 0;
+  return {
+    ok: Boolean(fresh.alive),
+    triggered,
+    status: fresh,
+  };
+}
+
+function summarizeAgarmorStatusJson(parsed, proxyStatus) {
+  const layersObj = parsed?.layers && typeof parsed.layers === 'object' ? parsed.layers : {};
+  const baseline = layersObj.baseline || {};
+  const rules = layersObj.rules || {};
+  const hooks = layersObj.hooks || {};
+  const ide = layersObj.ide || {};
+  const binary = layersObj.binary || {};
+  const update = layersObj.update || {};
+  const hostVersion = String(parsed?.host?.version || parsed?.profile?.version || '');
+  const rulesBytes = Number(rules.bytes || 0);
+  const rulesKb = rulesBytes > 0 ? `${(rulesBytes / 1024).toFixed(1)} KB` : '未部署';
+  const proxyOnline = Boolean(proxyStatus?.alive);
+  const proxyPort = Number(proxyStatus?.port || DEFAULT_AGARMOR_DIVERT_PORT);
+  const layers = [
+    {
+      code: 'L0',
+      name: '基线策略',
+      ok: Number(baseline.pending || 0) === 0,
+      detail: Number(baseline.pending || 0) === 0 ? 'config.json 已对齐' : `待同步 ${baseline.pending} 项`,
+    },
+    {
+      code: 'L1',
+      name: '规则层',
+      ok: Number(rules.pending || 0) === 0 && rulesBytes > 0,
+      detail: rulesBytes > 0 ? `AGENTS.md (${rulesKb})` : '未检测到规则文件',
+    },
+    {
+      code: 'L2',
+      name: '生命周期钩子',
+      ok: Boolean(hooks.exists) && !hooks.bom && Number(hooks.drift || 0) === 0 && Number(hooks.dead || 0) === 0,
+      detail: `${Number(hooks.ours || 0)}/5 Hooks · 漂移 ${Number(hooks.drift || 0)} · 异常 ${Number(hooks.dead || 0)}`,
+    },
+    {
+      code: 'L3',
+      name: `打包与 :${proxyPort} 代理`,
+      ok: Boolean(ide.local) && proxyOnline,
+      detail: proxyOnline
+        ? `divert 在线 (${proxyStatus?.latencyMs ?? '-'}ms) · asar 已改道`
+        : ide.local
+          ? 'asar 已改道但本地代理离线'
+          : '宿主端点未改道至本地代理',
+    },
+    {
+      code: 'L4',
+      name: '内存分流管线',
+      ok: proxyOnline,
+      detail: proxyOnline
+        ? `已整形 ${Number(proxyStatus?.shaped || 0)} / 直通 ${Number(proxyStatus?.bypassed || 0)}`
+        : '等待本地代理上线',
+    },
+    {
+      code: 'L5',
+      name: '二进制画像',
+      ok: Boolean(binary.armored) && Number(binary.residual || 0) === 0,
+      detail: binary.total
+        ? `${hostVersion || 'host'} · 锚点 ${Number(binary.achievable || 0)}/${Number(binary.total || 0)}`
+        : String(binary.shape || '未检测'),
+    },
+    {
+      code: 'UP',
+      name: '更新策略',
+      ok: Number(update.pending || 0) === 0,
+      detail: update.mode === 'manual' ? 'manual（拒自动更新）' : String(update.mode || '默认'),
+    },
+  ];
+  return {
+    available: true,
+    hostVersion,
+    checkedAtMs: Date.now(),
+    layers,
+    reds: Array.isArray(parsed?.reds) ? parsed.reds.filter((r) => r?.code !== 'appRunning') : [],
+  };
+}
+
+export async function inspectAgarmorLayers({ force = false, proxyStatus = null } = {}) {
+  const now = Date.now();
+  if (!force && cachedLayerReport && now - cachedLayerReportAtMs < AGARMOR_LAYERS_TTL_MS) {
+    return cachedLayerReport;
+  }
+  if (inFlightLayerInspect) return inFlightLayerInspect;
+  const cliEntry = resolveAgarmorCliEntry();
+  if (!cliEntry) {
+    return {
+      available: false,
+      hostVersion: '',
+      checkedAtMs: now,
+      layers: [],
+      reds: [],
+      error: 'cli_not_found',
+    };
+  }
+  const kitRoot = resolve(dirname(cliEntry), '..');
+  inFlightLayerInspect = new Promise((resolveDone) => {
+    execFile(
+      process.execPath,
+      [cliEntry, 'status', '--json'],
+      {
+        cwd: kitRoot,
+        env: buildAgarmorCliEnv(process.env),
+        timeout: 25000,
+        maxBuffer: 512 * 1024,
+        windowsHide: true,
+      },
+      async (err, stdout) => {
+        const raw = String(stdout || '').trim();
+        let parsed = null;
+        if (raw) {
+          const jsonStart = raw.indexOf('{');
+          if (jsonStart >= 0) {
+            try {
+              parsed = JSON.parse(raw.slice(jsonStart));
+            } catch {
+              parsed = null;
+            }
+          }
+        }
+        const liveProxy = proxyStatus || (await getAgarmorProxyStatus({ force: false }).catch(() => null));
+        if (parsed && typeof parsed === 'object') {
+          const summary = summarizeAgarmorStatusJson(parsed, liveProxy);
+          cachedLayerReport = summary;
+          cachedLayerReportAtMs = Date.now();
+          resolveDone(summary);
+          return;
+        }
+        resolveDone({
+          available: false,
+          hostVersion: '',
+          checkedAtMs: Date.now(),
+          layers: [],
+          reds: [],
+          error: err?.message || 'status_parse_failed',
+        });
+      }
+    );
+  }).finally(() => {
+    inFlightLayerInspect = null;
+  });
+  return inFlightLayerInspect;
 }

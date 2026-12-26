@@ -286,10 +286,10 @@
       .trim()
       .toLowerCase();
     if (
-      /(?:^|\b)turbo(?:\s+mode)?(?:\b|$)|极速模式|始终继续|总是直接执行|始终直接执行|always\s+proceeds?/i.test(
+      /(?:^|\b)turbo(?:\s+mode)?(?:\b|$)|极速(?:模式)?|始终继续|总是直接执行|始终直接执行|always\s+proceeds?/i.test(
         combinedText
       ) &&
-      !/request\s+review|请求审核|请求审阅|请求人工审查|始终询问|always\s+ask|\bauto\b|自动模式|\bdefault\b|默认模式/i.test(
+      !/request\s+review|请求审[核查阅]|请求人工审查|始终询问|always\s+ask|\bauto\b|自动(?:模式)?|\bdefault\b|默认(?:模式)?/i.test(
         combinedText
       )
     ) {

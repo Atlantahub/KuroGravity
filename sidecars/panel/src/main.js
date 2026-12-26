@@ -26,7 +26,13 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
       typeof slice?.suiteThemePreset === 'string'
         ? slice.suiteThemePreset
         : telemetryStore.getState().telemetry?.suiteThemePreset;
-    setI18nLanguage(settings?.language);
+    const hostLocale =
+      typeof slice?.hostLocale === 'string' && slice.hostLocale
+        ? slice.hostLocale
+        : telemetryStore.getState().telemetry?.hostLocale ||
+          telemetryStore.getState().telemetry?.windowBridge?.hostLocale ||
+          '';
+    setI18nLanguage(settings?.language, hostLocale);
     if (typeof document !== 'undefined' && document.documentElement) {
       applyAppearanceToRoot(document.documentElement, settings, {
         includeFontScale: true,
@@ -42,6 +48,7 @@ async function bootstrapApp(mountTarget = document.getElementById('app-root')) {
       settings: st.telemetry?.settings,
       suiteThemeEnabled: st.telemetry?.suiteThemeEnabled,
       suiteThemePreset: st.telemetry?.suiteThemePreset,
+      hostLocale: st.telemetry?.hostLocale || st.telemetry?.windowBridge?.hostLocale || '',
     }),
     syncDocAppearance
   );

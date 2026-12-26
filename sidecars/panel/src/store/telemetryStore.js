@@ -659,6 +659,8 @@ export function isEquivalentTelemetry(prev, next) {
     Number(prev.agarmorProxy?.bypassed || 0) !== Number(next.agarmorProxy?.bypassed || 0) ||
     Number(prev.agarmorProxy?.sysCacheHits || 0) !== Number(next.agarmorProxy?.sysCacheHits || 0) ||
     Number(prev.agarmorProxy?.probeRetries || 0) !== Number(next.agarmorProxy?.probeRetries || 0) ||
+    Number(prev.agarmorProxy?.perf?.samples || 0) !== Number(next.agarmorProxy?.perf?.samples || 0) ||
+    Number(prev.agarmorProxy?.perf?.lastTurn?.at || 0) !== Number(next.agarmorProxy?.perf?.lastTurn?.at || 0) ||
     String(prev.agarmorProxy?.error || '') !== String(next.agarmorProxy?.error || '')
   ) {
     return false;
@@ -1011,7 +1013,8 @@ export function isEquivalentTelemetry(prev, next) {
         bs?.isLatestTurn !== as?.isLatestTurn ||
         bs?.isRootLatestTurn !== as?.isRootLatestTurn ||
         bs?.turnPrompt !== as?.turnPrompt ||
-        bs?.rootTurnPrompt !== as?.rootTurnPrompt
+        bs?.rootTurnPrompt !== as?.rootTurnPrompt ||
+        Number(bs?.gwTiming?.totalMs || 0) !== Number(as?.gwTiming?.totalMs || 0)
       ) {
         return false;
       }
@@ -1055,6 +1058,7 @@ export function isEquivalentTelemetry(prev, next) {
       before.costUsd !== after.costUsd ||
       before.tokPerSec !== after.tokPerSec ||
       before.ttftSec !== after.ttftSec ||
+      Number(before.gwTiming?.totalMs || 0) !== Number(after.gwTiming?.totalMs || 0) ||
       before.outputTokens !== after.outputTokens ||
       before.thinkingTokens !== after.thinkingTokens ||
       before.responseTokens !== after.responseTokens ||

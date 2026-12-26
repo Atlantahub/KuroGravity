@@ -13,8 +13,7 @@ const MODULES_DIR = join(PLUGIN_ROOT, 'modules');
 const THEME_SCRIPT_FILE = join(MODULES_DIR, 'theme', 'kuromi-theme.js');
 const EFFORT_SCRIPT_FILE = join(MODULES_DIR, 'effort', 'effort-slider.js');
 const FORCE_TURBO_SCRIPT_FILE = join(MODULES_DIR, 'permission', 'force-turbo.js');
-const ZH_ENGINE_FILE = join(MODULES_DIR, 'i18n', 'zh-engine.js');
-const CUSTOM_DICT_FILE = join(MODULES_DIR, 'i18n', 'custom-dict.json');
+const WORKBENCH_SCRIPT_FILE = join(MODULES_DIR, 'workbench', 'workbench.js');
 const PLUGIN_MANIFEST_FILE = join(PLUGIN_ROOT, 'plugin.json');
 const PLUGIN_LOGO_FILE = join(PLUGIN_ROOT, 'assets', 'logo.png');
 
@@ -45,7 +44,7 @@ function readPluginMeta() {
   }
   const raw = loadJson(PLUGIN_MANIFEST_FILE, {});
   const meta = {
-    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.3.1',
+    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.4.0',
     displayName:
       typeof raw?.displayName === 'string' && raw.displayName.trim()
         ? raw.displayName.trim()
@@ -96,8 +95,9 @@ function readTextSafe(filePath) {
 }
 
 const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'off']);
+const VALID_CANVAS_BACKDROPS = new Set(['silk', 'aurora', 'prism', 'topo', 'off']);
 const VALID_THEME_PRESETS = new Set(['kuromi', 'claude']);
-const VALID_EFFORT_STYLES = new Set(['potion', 'claude', 'codex', 'arc', 'rings', 'nebula', 'jelly']);
+const VALID_EFFORT_STYLES = new Set(['claude', 'codex', 'slosh', 'smoke', 'bands', 'grain', 'liquid']);
 const VALID_EFFORT_INK_FADES = new Set(['ink', 'theme', 'off']);
 const VALID_MODEL_SELECTOR_POSITIONS = new Set(['left', 'right']);
 const VALID_PERFORMANCE_MODES = new Set(['off', 'balanced', 'eco']);
@@ -115,6 +115,11 @@ export function normalizePerformanceMode(val) {
 export function normalizeThemePreset(val) {
   const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
   return VALID_THEME_PRESETS.has(clean) ? clean : 'kuromi';
+}
+
+export function normalizeCanvasBackdrop(val) {
+  const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return VALID_CANVAS_BACKDROPS.has(clean) ? clean : 'silk';
 }
 
 export function normalizeRunningEffect(val) {
@@ -138,7 +143,7 @@ export function normalizeRunningEffectRange(val) {
 
 export function normalizeEffortSliderStyle(val) {
   const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
-  return VALID_EFFORT_STYLES.has(clean) ? clean : 'potion';
+  return VALID_EFFORT_STYLES.has(clean) ? clean : 'claude';
 }
 
 export function normalizeEffortSliderInkFade(val) {
@@ -164,14 +169,13 @@ export function normalizeSuiteConfig(raw) {
   return {
     themeEnabled: safe.themeEnabled !== false,
     themePreset: normalizeThemePreset(safe.themePreset),
+    canvasBackdrop: normalizeCanvasBackdrop(safe.canvasBackdrop),
     runningEffect: normalizeRunningEffect(safe.runningEffect),
     runningEffectIntensity: normalizeRunningEffectIntensity(safe.runningEffectIntensity),
     runningEffectRange: normalizeRunningEffectRange(safe.runningEffectRange),
     innerFlameEnabled: safe.innerFlameEnabled !== false,
     idleDitherBeamEnabled: safe.idleDitherBeamEnabled === true,
     composerSnowEnabled: safe.composerSnowEnabled === true,
-    i18nEnabled: safe.i18nEnabled !== false,
-    showLegacyZhBadge: false,
     effortSliderEnabled: safe.effortSliderEnabled !== false,
     effortSliderStyle: normalizeEffortSliderStyle(safe.effortSliderStyle),
     effortSliderShake: safe.effortSliderShake !== false,
@@ -180,6 +184,7 @@ export function normalizeSuiteConfig(raw) {
     modelSelectorPosition: normalizeModelSelectorPosition(safe.modelSelectorPosition),
     performanceMode: normalizePerformanceMode(safe.performanceMode),
     forceTurboEnabled: safe.forceTurboEnabled === true,
+    workbenchEnabled: safe.workbenchEnabled !== false,
   };
 }
 
@@ -230,24 +235,13 @@ export function saveSuiteConfig(patch) {
   return next;
 }
 
-export function loadCustomDict() {
-  const raw = loadJson(CUSTOM_DICT_FILE, {});
-  if (!isPlainObject(raw)) return {};
-  const clean = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (typeof k === 'string' && typeof v === 'string' && k.trim()) {
-      clean[k] = v;
-    }
-  }
-  return clean;
-}
-
 export function getSuiteModuleVersions(cfg) {
   const hasExplicitCfg = cfg !== undefined;
   const resolvedCfg = hasExplicitCfg ? cfg : loadSuiteConfig();
   const isTestEnv = lsRuntimeEndpoint.addr === 'test.invalid';
   const pluginVer = readPluginMeta().version;
   const presetSig = normalizeThemePreset(resolvedCfg?.themePreset);
+  const backdropSig = normalizeCanvasBackdrop(resolvedCfg?.canvasBackdrop);
   const effectSig = normalizeRunningEffect(resolvedCfg?.runningEffect);
   const intensitySig = normalizeRunningEffectIntensity(resolvedCfg?.runningEffectIntensity);
   const rangeSig = normalizeRunningEffectRange(resolvedCfg?.runningEffectRange);
@@ -262,7 +256,8 @@ export function getSuiteModuleVersions(cfg) {
   const modelPosSig = normalizeModelSelectorPosition(resolvedCfg?.modelSelectorPosition);
   const perfSig = normalizePerformanceMode(resolvedCfg?.performanceMode);
   const forceTurboFlag = resolvedCfg?.forceTurboEnabled === true ? 1 : 0;
-  const cfgSig = `${pluginVer}:${resolvedCfg?.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${intensitySig}:${rangeSig}:${innerFlameFlag}:${idleDitherFlag}:${composerSnowFlag}:${resolvedCfg?.i18nEnabled ? 1 : 0}:${resolvedCfg?.showLegacyZhBadge ? 1 : 0}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}:${forceTurboFlag}`;
+  const workbenchFlag = resolvedCfg?.workbenchEnabled !== false ? 1 : 0;
+  const cfgSig = `${pluginVer}:${resolvedCfg?.themeEnabled ? 1 : 0}:${presetSig}:${backdropSig}:${effectSig}:${intensitySig}:${rangeSig}:${innerFlameFlag}:${idleDitherFlag}:${composerSnowFlag}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}:${forceTurboFlag}:${workbenchFlag}`;
   const now = Date.now();
   if (
     !hasExplicitCfg &&
@@ -274,15 +269,14 @@ export function getSuiteModuleVersions(cfg) {
     return { ...suiteModuleVersionsMemo.value };
   }
   const themeMtime = getFileMtimeMs(THEME_SCRIPT_FILE);
-  const zhMtime = getFileMtimeMs(ZH_ENGINE_FILE);
-  const customMtime = getFileMtimeMs(CUSTOM_DICT_FILE);
   const effortMtime = getFileMtimeMs(EFFORT_SCRIPT_FILE);
   const forceTurboMtime = getFileMtimeMs(FORCE_TURBO_SCRIPT_FILE);
+  const workbenchMtime = getFileMtimeMs(WORKBENCH_SCRIPT_FILE);
   const versions = {
-    themeVer: `${themeMtime}:${pluginVer}:${resolvedCfg.themeEnabled ? 1 : 0}:${presetSig}:${effectSig}:${innerFlameFlag}:${idleDitherFlag}:${composerSnowFlag}:${intensitySig}:${rangeSig}:${perfSig}`,
-    i18nVer: `${zhMtime}:${customMtime}:${resolvedCfg.i18nEnabled ? 1 : 0}:${resolvedCfg.showLegacyZhBadge ? 1 : 0}`,
+    themeVer: `${themeMtime}:${pluginVer}:${resolvedCfg.themeEnabled ? 1 : 0}:${presetSig}:${backdropSig}:${effectSig}:${innerFlameFlag}:${idleDitherFlag}:${composerSnowFlag}:${intensitySig}:${rangeSig}:${perfSig}`,
     effortVer: `${effortMtime}:${pluginVer}:${effortEnabledFlag}:${effortStyleSig}:${effortShakeFlag}:${effortTintFlag}:${effortInkSig}:${modelPosSig}:${perfSig}`,
     forceTurboVer: `${forceTurboMtime}:${pluginVer}:${forceTurboFlag}`,
+    workbenchVer: `${workbenchMtime}:${pluginVer}:${workbenchFlag}:${resolvedCfg.themeEnabled ? 1 : 0}:${presetSig}`,
   };
   if (!hasExplicitCfg && !isTestEnv) {
     suiteModuleVersionsMemo.ts = now;
@@ -292,19 +286,89 @@ export function getSuiteModuleVersions(cfg) {
   return versions;
 }
 
-export function buildI18nInjectionScript(forceReload = true) {
-  const zhCode = readTextSafe(ZH_ENGINE_FILE);
-  if (!zhCode) return '';
-  const cfg = loadSuiteConfig();
-  const versions = getSuiteModuleVersions(cfg);
-  const customDict = loadCustomDict();
+export function buildLegacyI18nCleanupScript() {
   return `(() => {
-  window.__KUROMI_I18N_ENABLED__ = ${JSON.stringify(cfg.i18nEnabled)};
-  window.__KUROMI_I18N_SHOW_LEGACY_BADGE__ = ${JSON.stringify(cfg.showLegacyZhBadge)};
-  window.__KUROMI_I18N_CUSTOM_DICT__ = ${JSON.stringify(customDict)};
-  window.__KUROMI_I18N_VERSION__ = ${JSON.stringify(versions.i18nVer)};
-  window.__KUROMI_I18N_FORCE_RELOAD__ = ${JSON.stringify(Boolean(forceReload))};
-})();\n${zhCode}`;
+  try {
+    if (typeof window.__KUROMI_I18N_CLEANUP__ === 'function') {
+      window.__KUROMI_I18N_CLEANUP__();
+    }
+  } catch {}
+  try {
+    delete window.__KUROMI_I18N_ENABLED__;
+    delete window.__KUROMI_I18N_SHOW_LEGACY_BADGE__;
+    delete window.__KUROMI_I18N_CUSTOM_DICT__;
+    delete window.__KUROMI_I18N_VERSION__;
+    delete window.__KUROMI_I18N_FORCE_RELOAD__;
+    delete window.__KUROMI_I18N_SHADOW_ROOTS__;
+    delete window.__KUROMI_I18N_ON_SHADOW__;
+    delete window.__KUROMI_I18N_ACTIVE__;
+    delete window.__KUROMI_I18N_CLEANUP__;
+  } catch {}
+})();`;
+}
+
+export function buildNativeI18nUnlockScript() {
+  return `(() => {
+  try {
+    if (window.__KUROMI_NATIVE_I18N_UNSUPPORTED__ === true) return;
+    const now = Date.now();
+    if (window.__KUROMI_NATIVE_I18N_INFLIGHT__ && now - Number(window.__KUROMI_NATIVE_I18N_INFLIGHT__ || 0) < 4000) {
+      return;
+    }
+    let i18nObj = window.__KUROMI_HOST_I18N_REF__ || null;
+    if (i18nObj && (typeof i18nObj.setEnabled !== 'function' || i18nObj.isDisposed === true)) {
+      i18nObj = null;
+      window.__KUROMI_HOST_I18N_REF__ = null;
+    }
+    if (!i18nObj) {
+      const root = document.getElementById('root') || (document.body && document.body.firstElementChild);
+      const fk = root
+        ? Object.keys(root).find((k) => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'))
+        : null;
+      if (fk && root[fk]) {
+        const q = [root[fk]];
+        const visited = new Set();
+        let seen = 0;
+        while (q.length > 0 && seen < 6000) {
+          const n = q.shift();
+          if (!n || visited.has(n)) continue;
+          visited.add(n);
+          seen++;
+          const p = n.memoizedProps;
+          if (p && p.i18n && typeof p.i18n.setEnabled === 'function' && typeof p.i18n.setLocale === 'function') {
+            i18nObj = p.i18n;
+            break;
+          }
+          if (n.child) q.push(n.child);
+          if (n.sibling) q.push(n.sibling);
+        }
+      }
+      if (i18nObj) {
+        window.__KUROMI_HOST_I18N_REF__ = i18nObj;
+        window.__KUROMI_NATIVE_I18N_SCAN_TRIES__ = 0;
+      } else {
+        if (root && root.childElementCount > 0) {
+          const tries = Number(window.__KUROMI_NATIVE_I18N_SCAN_TRIES__ || 0) + 1;
+          window.__KUROMI_NATIVE_I18N_SCAN_TRIES__ = tries;
+          if (tries >= 8) {
+            window.__KUROMI_NATIVE_I18N_UNSUPPORTED__ = true;
+          }
+        }
+        return;
+      }
+    }
+    if (i18nObj.enabled === true) {
+      window.__KUROMI_NATIVE_I18N_INFLIGHT__ = 0;
+      return;
+    }
+    window.__KUROMI_NATIVE_I18N_INFLIGHT__ = now;
+    Promise.resolve(i18nObj.setEnabled(true))
+      .catch(() => {})
+      .finally(() => {
+        window.__KUROMI_NATIVE_I18N_INFLIGHT__ = 0;
+      });
+  } catch {}
+})();`;
 }
 
 export function buildThemeInjectionScript(forceReload = true) {
@@ -316,6 +380,7 @@ export function buildThemeInjectionScript(forceReload = true) {
   return `(() => {
   window.__KUROMI_THEME_ENABLED__ = ${JSON.stringify(cfg.themeEnabled)};
   window.__KUROMI_THEME_PRESET__ = ${JSON.stringify(cfg.themePreset)};
+  window.__KUROMI_CANVAS_BACKDROP__ = ${JSON.stringify(cfg.canvasBackdrop)};
   window.__KUROMI_PLUGIN_VERSION__ = ${JSON.stringify(meta.version)};
   window.__KUROMI_RUNNING_EFFECT__ = ${JSON.stringify(cfg.runningEffect)};
   window.__KUROMI_RUNNING_EFFECT_INTENSITY__ = ${JSON.stringify(cfg.runningEffectIntensity)};
@@ -369,17 +434,30 @@ export function buildForceTurboInjectionScript(forceReload = true) {
 })();\n${forceTurboCode}`;
 }
 
+export function buildWorkbenchInjectionScript(forceReload = true) {
+  const workbenchCode = readTextSafe(WORKBENCH_SCRIPT_FILE);
+  if (!workbenchCode) return '';
+  const cfg = loadSuiteConfig();
+  const versions = getSuiteModuleVersions(cfg);
+  const meta = readPluginMeta();
+  return `(() => {
+  window.__KUROMI_PLUGIN_VERSION__ = ${JSON.stringify(meta.version)};
+  window.__KUROMI_THEME_ENABLED__ = ${JSON.stringify(cfg.themeEnabled)};
+  window.__KUROMI_THEME_PRESET__ = ${JSON.stringify(cfg.themePreset)};
+  window.__KUROMI_WORKBENCH_ENABLED__ = ${JSON.stringify(cfg.workbenchEnabled !== false)};
+  window.__KUROMI_WORKBENCH_VERSION__ = ${JSON.stringify(versions.workbenchVer)};
+  window.__KUROMI_WORKBENCH_FORCE_RELOAD__ = ${JSON.stringify(Boolean(forceReload))};
+})();\n${workbenchCode}`;
+}
+
 export function getSuiteStatus() {
   const config = loadSuiteConfig();
   const versions = getSuiteModuleVersions(config);
-  const customDict = loadCustomDict();
   const meta = readPluginMeta();
   return {
     ok: true,
     config,
     versions,
-    customDict,
-    customDictCount: Object.keys(customDict).length,
     pluginVersion: meta.version,
     pluginDisplayName: meta.displayName,
     pluginDescription: meta.description,
@@ -398,6 +476,9 @@ export async function executeSuiteAction(data, { syncWindowsFn = null } = {}) {
     if (typeof payload.themeEnabled === 'boolean') patch.themeEnabled = payload.themeEnabled;
     if (typeof payload.themePreset === 'string') {
       patch.themePreset = normalizeThemePreset(payload.themePreset);
+    }
+    if (typeof payload.canvasBackdrop === 'string') {
+      patch.canvasBackdrop = normalizeCanvasBackdrop(payload.canvasBackdrop);
     }
     if (typeof payload.runningEffect === 'string') {
       patch.runningEffect = normalizeRunningEffect(payload.runningEffect);
@@ -425,10 +506,6 @@ export async function executeSuiteAction(data, { syncWindowsFn = null } = {}) {
     if (typeof payload.composerSnowEnabled === 'boolean') {
       patch.composerSnowEnabled = payload.composerSnowEnabled;
     }
-    if (typeof payload.i18nEnabled === 'boolean') patch.i18nEnabled = payload.i18nEnabled;
-    if (typeof payload.showLegacyZhBadge === 'boolean') {
-      patch.showLegacyZhBadge = payload.showLegacyZhBadge;
-    }
     if (typeof payload.effortSliderEnabled === 'boolean') {
       patch.effortSliderEnabled = payload.effortSliderEnabled;
     }
@@ -452,6 +529,9 @@ export async function executeSuiteAction(data, { syncWindowsFn = null } = {}) {
     }
     if (typeof payload.forceTurboEnabled === 'boolean') {
       patch.forceTurboEnabled = payload.forceTurboEnabled;
+    }
+    if (typeof payload.workbenchEnabled === 'boolean') {
+      patch.workbenchEnabled = payload.workbenchEnabled;
     }
     const skipReload = payload.skipReload === true;
     const config = saveSuiteConfig(patch);
@@ -485,29 +565,6 @@ export async function executeSuiteAction(data, { syncWindowsFn = null } = {}) {
       reloadOk: Boolean(cdpRes?.ok),
       reloadedCount: Number(cdpRes?.count || 0),
       reason: cdpRes?.reason || '',
-    };
-  }
-
-  if (action === 'saveCustomDict') {
-    const rawDict = isPlainObject(payload.customDict) ? payload.customDict : {};
-    const cleanDict = {};
-    for (const [k, v] of Object.entries(rawDict)) {
-      const cleanKey = typeof k === 'string' ? k.trim() : '';
-      if (cleanKey && typeof v === 'string' && v.trim()) {
-        cleanDict[cleanKey] = v;
-      }
-    }
-    const saved = saveJson(CUSTOM_DICT_FILE, cleanDict);
-    suiteModuleVersionsMemo.ts = 0;
-    const cdpRes = await reloadViaCdp().catch(() => ({ ok: false, count: 0 }));
-    if (typeof syncWindowsFn === 'function') {
-      void Promise.resolve(syncWindowsFn({ forceReinject: false })).catch(() => {});
-    }
-    return {
-      ...getSuiteStatus(),
-      ok: Boolean(saved),
-      action: 'saveCustomDict',
-      reloadedCount: Number(cdpRes?.count || 0),
     };
   }
 

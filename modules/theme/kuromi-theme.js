@@ -28,7 +28,7 @@
   const PLUGIN_VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '2.3.1';
+      : '2.4.0';
   window.__AGY_CODEX_THEME_VERSION__ = PLUGIN_VERSION;
 
   const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'off']);
@@ -42,6 +42,14 @@
   const IS_FROSTED_RAYS = RUNNING_EFFECT === 'frosted-rays';
   const THEME_PRESET = window.__KUROMI_THEME_PRESET__ === 'claude' ? 'claude' : 'kuromi';
   window.__AGY_CODEX_THEME_PRESET__ = THEME_PRESET;
+  const VALID_CANVAS_BACKDROPS = new Set(['silk', 'aurora', 'prism', 'topo', 'off']);
+  const RAW_CANVAS_BACKDROP =
+    typeof window.__KUROMI_CANVAS_BACKDROP__ === 'string'
+      ? window.__KUROMI_CANVAS_BACKDROP__.trim().toLowerCase()
+      : 'silk';
+  const CANVAS_BACKDROP = VALID_CANVAS_BACKDROPS.has(RAW_CANVAS_BACKDROP)
+    ? RAW_CANVAS_BACKDROP
+    : 'silk';
   const clampRunningNum = (val, min, max, fallback) => {
     const n = Number(val);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -69,6 +77,7 @@
   const OUTER_VOICE_CANVAS_ID = 'agy-kuromi-voice-glow-canvas';
   const OUTER_FROSTED_CANVAS_ID = 'agy-kuromi-frosted-rays-canvas';
   const IDLE_DITHER_CANVAS_ID = 'agy-kuromi-idle-dither-canvas';
+  const BACKDROP_CANVAS_ID = 'agy-kuromi-backdrop-canvas';
   const COMPOSER_SNOW_CANVAS_ID = 'agy-kuromi-composer-snow-canvas';
   const COMPOSER_SNOWCAP_ID = 'agy-kuromi-composer-snowcap';
   const COMPOSER_FROST_ID = 'agy-kuromi-composer-frost';
@@ -85,6 +94,49 @@
   const CLAUDE_DARK_HEADER_OVERLAY = { color: '#141413', symbolColor: '#f2efe9' };
   const DEFAULT_LIGHT_OVERLAY = { color: '#f4f4f6', symbolColor: '#383A42' };
   const DEFAULT_DARK_OVERLAY = { color: '#131313', symbolColor: '#FAFAFA' };
+  const NATIVE_PLUGIN_THEME_TYPE = 'jetbox_state_pb.CustomThemeSeeds';
+  const NATIVE_PLUGIN_THEME_PREFIX = 'KuroGravity · ';
+  const BACKDROP_PALETTES = {
+    'kuromi-dark': {
+      isDark: 1.0,
+      c0: [0.094, 0.082, 0.129],
+      c1: [0.305, 0.205, 0.560],
+      c2: [0.510, 0.365, 0.855],
+      c3: [0.865, 0.480, 0.705],
+    },
+    'kuromi-light': {
+      isDark: 0.0,
+      c0: [0.980, 0.973, 0.992],
+      c1: [0.835, 0.755, 0.980],
+      c2: [0.765, 0.828, 0.992],
+      c3: [0.972, 0.780, 0.878],
+    },
+    'claude-dark': {
+      isDark: 1.0,
+      c0: [0.078, 0.078, 0.075],
+      c1: [0.320, 0.155, 0.105],
+      c2: [0.680, 0.310, 0.180],
+      c3: [0.860, 0.560, 0.360],
+    },
+    'claude-light': {
+      isDark: 0.0,
+      c0: [0.933, 0.906, 0.855],
+      c1: [0.898, 0.745, 0.635],
+      c2: [0.865, 0.655, 0.525],
+      c3: [0.955, 0.865, 0.755],
+    },
+  };
+  let backdropCanvas = null;
+  let backdropGl = null;
+  let backdropProgram = null;
+  let backdropUniforms = null;
+  let backdrop2dCtx = null;
+  let backdropRaf = 0;
+  let backdropStartTs = 0;
+  let backdropLastDrawTs = 0;
+  let backdropHostEl = null;
+  let backdropResizeObserver = null;
+  let backdropChatMix = 1.0;
 
   let lastAppliedMode = null;
   let lastAppliedBackdropKey = null;
@@ -342,6 +394,567 @@
       })();
     } else {
       applyTitleBarOverlay(overlayOpts, barInfo.height);
+    }
+  }
+
+  function resolveHostPluginThemeProviders() {
+    const cached = window.__KUROMI_HOST_THEME_PROVIDERS__;
+    if (
+      cached &&
+      typeof cached.pluginThemeProvider?.getState === 'function' &&
+      typeof cached.pluginThemeProvider?.pushUpdate === 'function'
+    ) {
+      return cached;
+    }
+    const found = {
+      pluginThemeProvider: null,
+      customThemeSeedsProvider: null,
+    };
+    try {
+      const rootEl = document.getElementById('root') || document.body?.firstElementChild;
+      const fiberKey = rootEl
+        ? Object.keys(rootEl).find(
+            (k) => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$')
+          )
+        : null;
+      if (!fiberKey || !rootEl[fiberKey]) return found;
+      const visited = new Set();
+      const queue = [rootEl[fiberKey]];
+      let steps = 0;
+      while (queue.length && steps < 15000) {
+        steps++;
+        const node = queue.shift();
+        if (!node || visited.has(node)) continue;
+        visited.add(node);
+        const val = node.memoizedProps?.value;
+        if (val && typeof val === 'object') {
+          if (
+            !found.pluginThemeProvider &&
+            val.pluginThemeProvider &&
+            typeof val.pluginThemeProvider.getState === 'function' &&
+            typeof val.pluginThemeProvider.pushUpdate === 'function'
+          ) {
+            found.pluginThemeProvider = val.pluginThemeProvider;
+          }
+          if (
+            !found.customThemeSeedsProvider &&
+            val.customThemeSeedsProvider &&
+            typeof val.customThemeSeedsProvider.getState === 'function' &&
+            typeof val.customThemeSeedsProvider.pushUpdate === 'function'
+          ) {
+            found.customThemeSeedsProvider = val.customThemeSeedsProvider;
+          }
+          if (found.pluginThemeProvider && found.customThemeSeedsProvider) {
+            break;
+          }
+        }
+        if (node.child) queue.push(node.child);
+        if (node.sibling) queue.push(node.sibling);
+      }
+      if (found.pluginThemeProvider) {
+        window.__KUROMI_HOST_THEME_PROVIDERS__ = found;
+      }
+    } catch {}
+    return found;
+  }
+
+  function cloneSeedRecord(base, overrides) {
+    const out = { $typeName: NATIVE_PLUGIN_THEME_TYPE };
+    if (base && typeof base === 'object') {
+      Object.assign(out, base);
+    }
+    if (overrides && typeof overrides === 'object') {
+      Object.assign(out, overrides);
+    }
+    return out;
+  }
+
+  function buildEmptySeedRecord() {
+    return {
+      $typeName: NATIVE_PLUGIN_THEME_TYPE,
+      background: '',
+      primary: '',
+      foregroundOverride: '',
+      primaryForegroundOverride: '',
+      codeForegroundOverride: '',
+      preset: '',
+    };
+  }
+
+  function clearLegacyKuroGravityNativeTheme() {
+    try {
+      const { pluginThemeProvider, customThemeSeedsProvider } = resolveHostPluginThemeProviders();
+      if (!pluginThemeProvider) return;
+      const curState = pluginThemeProvider.getState?.() || {};
+      const curLightPreset = String(curState.light?.preset || '');
+      const curDarkPreset = String(curState.dark?.preset || '');
+      const patch = {};
+      if (curLightPreset.startsWith(NATIVE_PLUGIN_THEME_PREFIX)) {
+        patch.light = buildEmptySeedRecord();
+      }
+      if (curDarkPreset.startsWith(NATIVE_PLUGIN_THEME_PREFIX)) {
+        patch.dark = buildEmptySeedRecord();
+      }
+      if (patch.light || patch.dark) {
+        pluginThemeProvider.pushUpdate(patch);
+        customThemeSeedsProvider?.pushUpdate?.(patch);
+      }
+      delete window.__KUROMI_PREV_NATIVE_THEME_SNAPSHOT__;
+    } catch {}
+  }
+
+  function resetBackdropGlHandles() {
+    backdropGl = null;
+    backdropProgram = null;
+    backdropUniforms = null;
+  }
+
+  function stopBackdropLoop() {
+    if (backdropRaf) {
+      try {
+        cancelAnimationFrame(backdropRaf);
+      } catch {}
+      backdropRaf = 0;
+    }
+  }
+
+  function destroyBackdropCanvas() {
+    stopBackdropLoop();
+    try {
+      backdropResizeObserver?.disconnect?.();
+    } catch {}
+    backdropResizeObserver = null;
+    try {
+      backdropGl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+    } catch {}
+    resetBackdropGlHandles();
+    backdrop2dCtx = null;
+    try {
+      backdropCanvas?.remove?.();
+    } catch {}
+    backdropCanvas = null;
+    backdropHostEl = null;
+    document.getElementById(BACKDROP_CANVAS_ID)?.remove?.();
+  }
+
+  function initBackdropWebGL(canvas) {
+    resetBackdropGlHandles();
+    backdrop2dCtx = null;
+    let gl = null;
+    try {
+      gl = canvas.getContext('webgl', {
+        alpha: false,
+        antialias: true,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        powerPreference: 'low-power',
+      });
+    } catch {
+      gl = null;
+    }
+    if (!gl) {
+      backdrop2dCtx = canvas.getContext?.('2d') || null;
+      return;
+    }
+    const isTopo = CANVAS_BACKDROP === 'topo';
+    const hasDeriv = isTopo ? Boolean(gl.getExtension('OES_standard_derivatives')) : false;
+
+    const vsSrc = `
+      attribute vec2 a_pos;
+      varying vec2 v_uv;
+      void main() {
+        v_uv = a_pos * 0.5 + 0.5;
+        v_uv.y = 1.0 - v_uv.y;
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+
+    const commonFs = `
+      ${isTopo && hasDeriv ? '#extension GL_OES_standard_derivatives : enable' : ''}
+      precision highp float;
+      varying vec2 v_uv;
+      uniform float u_time;
+      uniform float u_isChat;
+      uniform float u_isDark;
+      uniform vec2 u_res;
+      uniform vec3 u_c0;
+      uniform vec3 u_c1;
+      uniform vec3 u_c2;
+      uniform vec3 u_c3;
+
+      vec3 srgbToLin(vec3 c) {
+        return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+      }
+      vec3 linToSrgb(vec3 c) {
+        c = clamp(c, 0.0, 1.0);
+        return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+      }
+      vec3 rgbToOklab(vec3 rgb) {
+        vec3 c = srgbToLin(rgb);
+        float l = 0.41222147 * c.r + 0.53633254 * c.g + 0.05144599 * c.b;
+        float m = 0.21190350 * c.r + 0.68069955 * c.g + 0.10739696 * c.b;
+        float s = 0.08830246 * c.r + 0.28171884 * c.g + 0.62997870 * c.b;
+        float l_ = pow(max(l, 0.0), 1.0 / 3.0);
+        float m_ = pow(max(m, 0.0), 1.0 / 3.0);
+        float s_ = pow(max(s, 0.0), 1.0 / 3.0);
+        return vec3(
+          0.21045426 * l_ + 0.79361779 * m_ - 0.00407205 * s_,
+          1.97799850 * l_ - 2.42859220 * m_ + 0.45059371 * s_,
+          0.02590404 * l_ + 0.78277177 * m_ - 0.80867577 * s_
+        );
+      }
+      vec3 oklabToRgb(vec3 lab) {
+        float l_ = lab.x + 0.39633778 * lab.y + 0.21580376 * lab.z;
+        float m_ = lab.x - 0.10556135 * lab.y - 0.06385417 * lab.z;
+        float s_ = lab.x - 0.08948418 * lab.y - 1.29148555 * lab.z;
+        float l = l_ * l_ * l_;
+        float m = m_ * m_ * m_;
+        float s = s_ * s_ * s_;
+        vec3 lin = vec3(
+          +4.07674166 * l - 3.30771159 * m + 0.23096993 * s,
+          -1.26843800 * l + 2.60975740 * m - 0.34131940 * s,
+          -0.00419609 * l - 0.70341861 * m + 1.70761470 * s
+        );
+        return linToSrgb(lin);
+      }
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.54;
+        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p = rot * p * 1.92 + vec2(1.7, 9.2);
+          a *= 0.48;
+        }
+        return v;
+      }
+      vec3 finishColor(vec3 lab, vec3 bgLab) {
+        float homeFade = 1.0 - smoothstep(0.32, 0.88, v_uv.y);
+        vec3 homeLab = mix(bgLab, lab, homeFade);
+
+        float kl = smoothstep(0.05, 0.34, v_uv.x);
+        float kr = 1.0 - smoothstep(0.66, 0.95, v_uv.x);
+        float kc = min(kl, kr);
+        float topOpen = 0.20 * (1.0 - smoothstep(0.0, 0.28, v_uv.y));
+        float veil = clamp(0.12 + 0.56 * kc - topOpen + 0.14 * smoothstep(0.82, 1.0, v_uv.y), 0.08, 0.70);
+        vec3 chatLab = mix(lab, bgLab, veil);
+
+        vec3 finalLab = mix(homeLab, chatLab, clamp(u_isChat, 0.0, 1.0));
+        vec3 rgb = oklabToRgb(finalLab);
+        float dither = (hash21(gl_FragCoord.xy + fract(u_time)) - 0.5) / 255.0;
+        return clamp(rgb + dither, 0.0, 1.0);
+      }
+    `;
+
+    let bodyFs = '';
+    if (CANVAS_BACKDROP === 'aurora') {
+      bodyFs = `
+        void main() {
+          float t = u_time * 0.30;
+          vec2 uv = v_uv;
+          float sway = 0.14 * sin(uv.x * 4.2 + t * 0.9) + 0.07 * sin(uv.x * 8.5 - t * 1.3);
+          float curtain1 = fbm(vec2(uv.x * 3.6 + sway + t * 0.12, uv.y * 0.72 - t * 0.08));
+          float curtain2 = fbm(vec2(uv.x * 5.8 - sway * 1.2 - t * 0.15, uv.y * 0.55 + 3.1));
+          float rays = pow(smoothstep(0.28, 0.86, curtain1), 1.35);
+          float shimmer = pow(smoothstep(0.32, 0.88, curtain2), 1.6);
+          float arch = exp(-pow((uv.y - 0.32 - sway * 0.45) / 0.48, 2.0));
+          vec3 bgL = rgbToOklab(u_c0);
+          vec3 l1 = rgbToOklab(u_c1);
+          vec3 l2 = rgbToOklab(u_c2);
+          vec3 l3 = rgbToOklab(u_c3);
+          vec3 lab = mix(bgL, l1, rays * arch * 0.95);
+          lab = mix(lab, l2, rays * shimmer * arch * 0.85);
+          lab = mix(lab, l3, smoothstep(0.45, 0.92, curtain2) * arch * 0.55);
+          gl_FragColor = vec4(finishColor(lab, bgL), 1.0);
+        }
+      `;
+    } else if (CANVAS_BACKDROP === 'prism') {
+      bodyFs = `
+        void main() {
+          float t = u_time * 0.22;
+          vec2 uv = v_uv;
+          float flute = sin(uv.x * 26.0 + sin(uv.y * 2.8 + t * 0.7) * 1.4) * 0.5 + 0.5;
+          float glassShift = (flute - 0.5) * 0.032;
+          vec2 p = vec2(uv.x + glassShift, uv.y);
+          float wave1 = 0.5 + 0.5 * sin(p.x * 2.6 + p.y * 1.8 - t * 0.85 + 0.8 * sin(p.y * 2.2 + t * 0.5));
+          float wave2 = 0.5 + 0.5 * cos(p.x * 2.1 - p.y * 2.4 + t * 0.65);
+          float band = smoothstep(0.18, 0.88, wave1 * 0.65 + wave2 * 0.35);
+          vec3 bgL = rgbToOklab(u_c0);
+          vec3 l1 = rgbToOklab(u_c1);
+          vec3 l2 = rgbToOklab(u_c2);
+          vec3 l3 = rgbToOklab(u_c3);
+          vec3 lab = mix(bgL, l1, band * 0.78);
+          lab = mix(lab, l2, smoothstep(0.32, 0.90, wave2) * 0.68);
+          lab = mix(lab, l3, pow(wave1, 2.2) * 0.45);
+          lab.x += (flute - 0.5) * (u_isDark > 0.5 ? 0.014 : 0.010);
+          gl_FragColor = vec4(finishColor(lab, bgL), 1.0);
+        }
+      `;
+    } else if (CANVAS_BACKDROP === 'topo') {
+      bodyFs = `
+        void main() {
+          float t = u_time * 0.14;
+          vec2 asp = vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+          vec2 p = v_uv * asp * 1.85;
+          float q = fbm(p * 0.85 + vec2(t * 0.25, -t * 0.18));
+          float h = fbm(p + vec2(q * 1.25 - t * 0.14, q * 0.95 + t * 0.16));
+          float levels = 11.0;
+          float v = h * levels;
+          float dist = abs(fract(v + 0.5) - 0.5);
+          ${hasDeriv ? 'float fw = max(0.015, length(vec2(dFdx(v), dFdy(v))));' : 'float fw = 0.032;'}
+          float line = 1.0 - smoothstep(0.03, 0.03 + fw * 1.45, dist);
+          float vMaj = h * (levels / 3.0);
+          float dMaj = abs(fract(vMaj + 0.5) - 0.5);
+          float lineMaj = 1.0 - smoothstep(0.025, 0.025 + fw * 0.65, dMaj);
+          vec3 bgL = rgbToOklab(u_c0);
+          vec3 l1 = rgbToOklab(u_c1);
+          vec3 l2 = rgbToOklab(u_c2);
+          vec3 l3 = rgbToOklab(u_c3);
+          vec3 lab = mix(bgL, l1, smoothstep(0.25, 0.88, h) * (u_isDark > 0.5 ? 0.36 : 0.42));
+          vec3 lineCol = mix(l2, l3, smoothstep(0.35, 0.78, q));
+          float lineAlpha = (line * 0.28 + lineMaj * 0.26) * (u_isDark > 0.5 ? 0.95 : 0.78);
+          lab = mix(lab, lineCol, clamp(lineAlpha, 0.0, 0.62));
+          gl_FragColor = vec4(finishColor(lab, bgL), 1.0);
+        }
+      `;
+    } else {
+      bodyFs = `
+        void main() {
+          float t = u_time * 0.24;
+          vec2 p = vec2(v_uv.x * 2.15 + v_uv.y * 0.42, v_uv.y * 1.48 - v_uv.x * 0.24);
+          float qx = fbm(p + vec2(0.18 * t, -0.11 * t));
+          float qy = fbm(p + vec2(5.2 - 0.12 * t, 1.3 + 0.15 * t));
+          float f = fbm(p + 1.75 * vec2(qx, qy) + vec2(-0.10 * t, 0.08 * t));
+          f = smoothstep(0.20, 0.90, f);
+          float qm = smoothstep(0.24, 0.84, qx);
+          float rm = smoothstep(0.28, 0.86, qy);
+          vec3 bgL = rgbToOklab(u_c0);
+          vec3 l1 = rgbToOklab(u_c1);
+          vec3 l2 = rgbToOklab(u_c2);
+          vec3 l3 = rgbToOklab(u_c3);
+          vec3 lab = mix(bgL, l1, f);
+          lab = mix(lab, l2, f * qm * 0.86);
+          lab = mix(lab, l3, f * rm * rm * 0.68);
+          gl_FragColor = vec4(finishColor(lab, bgL), 1.0);
+        }
+      `;
+    }
+
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, commonFs + bodyFs);
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      resetBackdropGlHandles();
+      return;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      resetBackdropGlHandles();
+      return;
+    }
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const posLoc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+    backdropGl = gl;
+    backdropProgram = prog;
+    backdropUniforms = {
+      time: gl.getUniformLocation(prog, 'u_time'),
+      isChat: gl.getUniformLocation(prog, 'u_isChat'),
+      isDark: gl.getUniformLocation(prog, 'u_isDark'),
+      res: gl.getUniformLocation(prog, 'u_res'),
+      c0: gl.getUniformLocation(prog, 'u_c0'),
+      c1: gl.getUniformLocation(prog, 'u_c1'),
+      c2: gl.getUniformLocation(prog, 'u_c2'),
+      c3: gl.getUniformLocation(prog, 'u_c3'),
+    };
+  }
+
+  function resizeBackdropCanvas() {
+    if (!backdropCanvas || !backdropHostEl) return;
+    const rect = backdropHostEl.getBoundingClientRect?.();
+    if (!rect || rect.width < 10 || rect.height < 10) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    const scale = CANVAS_BACKDROP === 'topo' ? dpr : Math.max(0.65, dpr * 0.65);
+    const w = Math.max(160, Math.floor(rect.width * scale));
+    const h = Math.max(100, Math.floor(rect.height * scale));
+    if (backdropCanvas.width !== w || backdropCanvas.height !== h) {
+      backdropCanvas.width = w;
+      backdropCanvas.height = h;
+      if (backdropGl) backdropGl.viewport(0, 0, w, h);
+    }
+  }
+
+  function isChatRouteActive() {
+    try {
+      const p = String(window.location?.pathname || '');
+      if (/^\/c\/[0-9a-f-]{8,}/i.test(p)) return true;
+      return Boolean(document.querySelector('[data-main-content-body] [data-testid="agent-response"]'));
+    } catch {
+      return true;
+    }
+  }
+
+  function renderBackdropFrame(sec, dt) {
+    if (!backdropCanvas || !backdropHostEl) return;
+    const targetChat = isChatRouteActive() ? 1.0 : 0.0;
+    backdropChatMix += (targetChat - backdropChatMix) * Math.min(1.0, (dt || 0.016) * 5.0);
+    if (Math.abs(targetChat - backdropChatMix) < 0.003) backdropChatMix = targetChat;
+
+    const palKey = `${THEME_PRESET}-${isLightTheme() ? 'light' : 'dark'}`;
+    const pal = BACKDROP_PALETTES[palKey] || BACKDROP_PALETTES['kuromi-dark'];
+
+    if (backdropGl && backdropProgram && backdropUniforms) {
+      const gl = backdropGl;
+      gl.useProgram(backdropProgram);
+      gl.uniform1f(backdropUniforms.time, sec);
+      gl.uniform1f(backdropUniforms.isChat, backdropChatMix);
+      gl.uniform1f(backdropUniforms.isDark, pal.isDark);
+      gl.uniform2f(backdropUniforms.res, backdropCanvas.width, backdropCanvas.height);
+      gl.uniform3fv(backdropUniforms.c0, pal.c0);
+      gl.uniform3fv(backdropUniforms.c1, pal.c1);
+      gl.uniform3fv(backdropUniforms.c2, pal.c2);
+      gl.uniform3fv(backdropUniforms.c3, pal.c3);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      return;
+    }
+    if (backdrop2dCtx) {
+      const ctx = backdrop2dCtx;
+      const w = backdropCanvas.width;
+      const h = backdropCanvas.height;
+      const toCss = (v) =>
+        `rgb(${Math.round(v[0] * 255)},${Math.round(v[1] * 255)},${Math.round(v[2] * 255)})`;
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, toCss(pal.c1));
+      grad.addColorStop(0.5, toCss(pal.c0));
+      grad.addColorStop(1, toCss(pal.c2));
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+
+  function tickBackdrop(now) {
+    backdropRaf = 0;
+    if (CANVAS_BACKDROP === 'off') return;
+    const tier = resolveSleepTier();
+    if (tier === 'sleep') return;
+    const ts = typeof now === 'number' ? now : performance.now();
+    const minMs = tier === 'throttle' ? 50 : 16;
+    if (backdropLastDrawTs && ts - backdropLastDrawTs < minMs) {
+      backdropRaf = requestAnimationFrame(tickBackdrop);
+      return;
+    }
+    const dt = backdropLastDrawTs ? Math.min(0.1, (ts - backdropLastDrawTs) * 0.001) : 0.016;
+    backdropLastDrawTs = ts;
+    if (!backdropStartTs) backdropStartTs = ts;
+    resizeBackdropCanvas();
+    const reduced = isReducedMotionPreferred();
+    const sec = reduced ? 1.5 : ((ts - backdropStartTs) * 0.001) % 3600;
+    renderBackdropFrame(sec, dt);
+    if (!reduced) {
+      backdropRaf = requestAnimationFrame(tickBackdrop);
+    }
+  }
+
+  function ensureBackdropLoop() {
+    if (CANVAS_BACKDROP === 'off') {
+      destroyBackdropCanvas();
+      return;
+    }
+    const host = document.querySelector('[data-main-content-body]');
+    if (!host) return;
+    if (!backdropCanvas || backdropHostEl !== host || !host.contains(backdropCanvas)) {
+      if (backdropCanvas && backdropCanvas.parentElement && backdropCanvas.parentElement !== host) {
+        try {
+          backdropCanvas.remove();
+        } catch {}
+      }
+      if (!backdropCanvas) {
+        backdropCanvas = document.createElement('canvas');
+        backdropCanvas.id = BACKDROP_CANVAS_ID;
+        backdropCanvas.setAttribute('aria-hidden', 'true');
+        backdropCanvas.addEventListener?.('webglcontextlost', (e) => {
+          try {
+            e?.preventDefault?.();
+          } catch {}
+          resetBackdropGlHandles();
+          stopBackdropLoop();
+        });
+        backdropCanvas.addEventListener?.('webglcontextrestored', () => {
+          if (backdropCanvas) {
+            initBackdropWebGL(backdropCanvas);
+            ensureBackdropLoop();
+          }
+        });
+      }
+      backdropHostEl = host;
+      host.insertBefore(backdropCanvas, host.firstChild);
+      if (!backdropGl && !backdrop2dCtx) {
+        initBackdropWebGL(backdropCanvas);
+      }
+      try {
+        backdropResizeObserver?.disconnect?.();
+        if (typeof ResizeObserver !== 'undefined') {
+          backdropResizeObserver = new ResizeObserver(() => {
+            resizeBackdropCanvas();
+            if (isReducedMotionPreferred() || resolveSleepTier() === 'sleep') {
+              renderBackdropFrame(1.5, 0.016);
+            }
+          });
+          backdropResizeObserver.observe(host);
+        }
+      } catch {}
+      resizeBackdropCanvas();
+    }
+    if (resolveSleepTier() === 'sleep') {
+      stopBackdropLoop();
+      return;
+    }
+    if (isReducedMotionPreferred()) {
+      stopBackdropLoop();
+      renderBackdropFrame(1.5, 0.016);
+      return;
+    }
+    if (!backdropRaf && typeof requestAnimationFrame === 'function') {
+      backdropRaf = requestAnimationFrame(tickBackdrop);
     }
   }
 
@@ -3155,6 +3768,7 @@
       stopOuterFlameLoop();
       stopIdleDitherLoop();
       stopComposerSnowLoop();
+      stopBackdropLoop();
       if (outerFlameCanvas) outerFlameCanvas.style.visibility = 'hidden';
       if (outerParticleCanvas) outerParticleCanvas.style.visibility = 'hidden';
       if (outerVoiceCanvas) outerVoiceCanvas.style.visibility = 'hidden';
@@ -3182,6 +3796,9 @@
       }
       if (composerSnowDesired) {
         ensureComposerSnowLoop();
+      }
+      if (CANVAS_BACKDROP !== 'off') {
+        ensureBackdropLoop();
       }
     }
   }
@@ -3511,6 +4128,9 @@
     try {
       const body = document.body;
       if (!body) return;
+      if (CANVAS_BACKDROP !== 'off') {
+        ensureBackdropLoop();
+      }
 
       // --- A. 精准识别设置弹窗 / 全屏设置界面（左侧设置栏 + 右侧内容区，与主页 .agy-inset-shell 互不干扰） ---
       let settingsRoot = null;
@@ -6714,6 +7334,35 @@
         background-image: none !important;
         animation: none !important;
       }
+      /* 消除深/浅色主卡片底部原生 var(--background) 48px 渐隐遮罩在动态背景上导致的水平色差线，改由透明 mask 羽化滚动文字 */
+      [data-main-content-body]:has(> #${BACKDROP_CANVAS_ID}) .absolute.bottom-0.pointer-events-none[style*="var(--background)"] {
+        background: none !important;
+        background-image: none !important;
+        opacity: 0 !important;
+      }
+      [data-main-content-body]:has(> #${BACKDROP_CANVAS_ID}) .relative:has(> .absolute.bottom-0.pointer-events-none[style*="var(--background)"]) {
+        -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+      }
+      #${BACKDROP_CANVAS_ID} {
+        position: absolute !important;
+        inset: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        pointer-events: none !important;
+        z-index: 0 !important;
+        border-radius: inherit !important;
+        display: block !important;
+      }
+      body[data-kuromi-settings-view="1"] #${BACKDROP_CANVAS_ID},
+      body[data-agy-kuromi-suite-active="true"] #${BACKDROP_CANVAS_ID},
+      [data-main-content-body][data-has-browser-hole="true"] #${BACKDROP_CANVAS_ID} {
+        display: none !important;
+      }
+      [data-main-content-body]:has(> #${BACKDROP_CANVAS_ID}) > :not(#${BACKDROP_CANVAS_ID}) {
+        position: relative;
+        z-index: 1;
+      }
       ${buildIdleDitherStyles()}
       ${buildComposerSnowStyles()}
     `;
@@ -7920,6 +8569,35 @@
         background-image: none !important;
         animation: none !important;
       }
+      /* 消除深/浅色主卡片底部原生 var(--background) 48px 渐隐遮罩在动态背景上导致的水平色差线，改由透明 mask 羽化滚动文字 */
+      [data-main-content-body]:has(> #${BACKDROP_CANVAS_ID}) .absolute.bottom-0.pointer-events-none[style*="var(--background)"] {
+        background: none !important;
+        background-image: none !important;
+        opacity: 0 !important;
+      }
+      [data-main-content-body]:has(> #${BACKDROP_CANVAS_ID}) .relative:has(> .absolute.bottom-0.pointer-events-none[style*="var(--background)"]) {
+        -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+      }
+      #${BACKDROP_CANVAS_ID} {
+        position: absolute !important;
+        inset: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        pointer-events: none !important;
+        z-index: 0 !important;
+        border-radius: inherit !important;
+        display: block !important;
+      }
+      body[data-kuromi-settings-view="1"] #${BACKDROP_CANVAS_ID},
+      body[data-agy-kuromi-suite-active="true"] #${BACKDROP_CANVAS_ID},
+      [data-main-content-body][data-has-browser-hole="true"] #${BACKDROP_CANVAS_ID} {
+        display: none !important;
+      }
+      [data-main-content-body]:has(> #${BACKDROP_CANVAS_ID}) > :not(#${BACKDROP_CANVAS_ID}) {
+        position: relative;
+        z-index: 1;
+      }
       ${buildIdleDitherStyles()}
       ${buildComposerSnowStyles()}
     `;
@@ -7938,11 +8616,13 @@
     document.body?.setAttribute?.('data-kuromi-theme-preset', THEME_PRESET);
     injectStyles();
     syncTitleBarOverlay(true);
+    clearLegacyKuroGravityNativeTheme();
     syncKuromiSpecialNodes();
+    ensureBackdropLoop();
 
     // 防止启动初期宿主前端晚一步覆盖 titleBarOverlay 或背板色，做两次轻量延迟复核
-    syncTimers.push(setTimeout(() => { syncTitleBarOverlay(true); syncKuromiSpecialNodes(); }, 300));
-    syncTimers.push(setTimeout(() => { syncTitleBarOverlay(true); syncKuromiSpecialNodes(); }, 1200));
+    syncTimers.push(setTimeout(() => { syncTitleBarOverlay(true); clearLegacyKuroGravityNativeTheme(); syncKuromiSpecialNodes(); ensureBackdropLoop(); }, 300));
+    syncTimers.push(setTimeout(() => { syncTitleBarOverlay(true); clearLegacyKuroGravityNativeTheme(); syncKuromiSpecialNodes(); ensureBackdropLoop(); }, 1200));
 
     if (typeof MutationObserver !== 'undefined') {
       themeObserver = new MutationObserver((records) => {
@@ -8025,6 +8705,7 @@
     stopOuterFlameLoop();
     stopIdleDitherLoop();
     stopComposerSnowLoop();
+    destroyBackdropCanvas();
     clearClaudeGlidePill(true);
     try {
       claudeGlidePillEl?.remove?.();

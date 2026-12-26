@@ -4,7 +4,7 @@
   var VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '2.3.1';
+      : '2.4.0';
   var STYLE_ID = 'kurogravity-effort-slider-styles';
   var MENU_STYLE_ID = 'kurogravity-effort-slider-menu-styles';
   var INK_STYLE_ID = 'kurogravity-effort-slider-ink-styles';
@@ -116,41 +116,87 @@
   var DISPLAY_EFFORT_RE = /^(.*?)\s+(off|low|medium|high|xhigh|extra\s+high|extra|max|关|低|中|高|超高|极高)$/i;
 
   var STYLES_META = [
-    { id: 'potion', name: '沸腾黑魔法试管', short: '药水试管', desc: '立体气泡随档位由静置到沸腾翻涌' },
-    { id: 'claude', name: 'Claude 点阵像素矩阵', short: 'Claude 矩阵', desc: '点阵像素矩阵自左向右渐亮脉冲' },
-    { id: 'codex', name: 'Codex 星空流光条', short: 'Codex 星空', desc: '28px 胶囊斜向扫光与穿梭星尘' },
-    { id: 'arc', name: '魔导脉动电弧', short: '魔导电弧', desc: '单波 → 双波 → 高频电弧火花' },
-    { id: 'rings', name: '音律星环滑轨', short: '音律星环', desc: '13 颗菱形晶点光浪 + 脉冲星环' },
-    { id: 'nebula', name: '暗夜星云魔杖轨', short: '星云魔杖', desc: '四芒星核自转与星尘粒子拖尾' },
-    { id: 'jelly', name: '极简液态果冻磁轨', short: '极简果冻', desc: '速度拉伸形变与四档色温光晕' },
+    {
+      id: 'claude',
+      name: 'Claude 点阵像素矩阵',
+      nameEn: 'Claude Pixel Matrix',
+      short: 'Claude 矩阵',
+      shortEn: 'Claude Matrix',
+      desc: '点阵像素矩阵自左向右渐亮脉冲',
+      descEn: 'Left-to-right glowing pixel matrix pulse',
+    },
+    {
+      id: 'codex',
+      name: 'Codex 星空流光条',
+      nameEn: 'Codex Starfield Bar',
+      short: 'Codex 星空',
+      shortEn: 'Codex Starfield',
+      desc: '28px 胶囊斜向扫光与穿梭星尘',
+      descEn: '28px capsule diagonal sweep with drifting stardust',
+    },
+    {
+      id: 'slosh',
+      name: 'Slosh 波涛涌浪',
+      nameEn: 'Slosh Storm Surge',
+      short: '波涛涌浪',
+      shortEn: 'Slosh Surge',
+      desc: '全段滚浪翻涌、白沫浪脊与飞溅水花',
+      descEn: 'Rolling storm swells with whitecap crests & spray',
+    },
+    {
+      id: 'smoke',
+      name: 'Smoke 烟羽雾霭',
+      nameEn: 'Smoke Plume',
+      short: '烟羽雾霭',
+      shortEn: 'Smoke Plume',
+      desc: '卷动湍流烟雾与发光羽化前沿',
+      descEn: 'Turbulent swirling smoke with a luminous feathered front',
+    },
+    {
+      id: 'bands',
+      name: 'Bands 金属分条',
+      nameEn: 'Bands Brushed Strips',
+      short: '金属分条',
+      shortEn: 'Metal Bands',
+      desc: '多层拉丝金属条错位滞后推进',
+      descEn: 'Staggered brushed metallic strips with elastic lag',
+    },
+    {
+      id: 'grain',
+      name: 'Grain 晶粒喷散',
+      nameEn: 'Grain Particle Spray',
+      short: '晶粒喷散',
+      shortEn: 'Grain Spray',
+      desc: '高密像素晶粒前沿消融与闪烁',
+      descEn: 'High-density sparkling pixel grains dissolving at the front',
+    },
+    {
+      id: 'liquid',
+      name: 'Liquid 流体波纹',
+      nameEn: 'Liquid Wavefront',
+      short: '流体波纹',
+      shortEn: 'Liquid Wave',
+      desc: '有机波浪液面与多层折射光晕',
+      descEn: 'Organic fluid meniscus with layered specular refraction',
+    },
   ];
 
-  var STYLE_PAD = { potion: 13, claude: 14, codex: 14, arc: 11, rings: 14, nebula: 11, jelly: 15 };
+  var MF_STYLE_INDEX = { slosh: 0, smoke: 1, bands: 2, grain: 3, liquid: 4 };
+  var STYLE_PAD = { claude: 14, codex: 14, slosh: 28, smoke: 28, bands: 28, grain: 28, liquid: 28 };
 
   var PALETTES = {
     kuromi: {
       dark: {
         tierCol: ['#7d70a6', '#8b5cf6', '#e879f9', '#f472b6'],
-        tierGrad: [
-          'linear-gradient(90deg, #3b3355, #6c5d99)',
-          'linear-gradient(90deg, #5b21b6, #8b5cf6, #a78bfa)',
-          'linear-gradient(90deg, #6d28d9, #c026d3, #f472b6)',
-          'linear-gradient(90deg, #7e22ce, #ec4899, #fb7185, #fde68a)',
-        ],
-        potionGlow: 'rgba(244,114,182,0.55)',
-        potionHeat2: 'rgba(244,114,182,0.24)',
-        potionHeat3: 'rgba(255,255,255,0.40)',
-        potionBubFill2: 'rgba(255,255,255,0.16)',
-        potionBubFill3: 'rgba(255,240,250,0.28)',
         triggerCol: { off: '#8b80a8', low: '#9c92ba', medium: '#a78bfa', high: '#e879f9', xhigh: '#f472b6', max: '#f472b6' },
         swatches: {
-          potion: 'linear-gradient(90deg, #5b21b6, #c026d3, #f472b6)',
           claude: 'linear-gradient(90deg, #4c1d95 0%, #8b5cf6 50%, #e9d5ff 100%)',
           codex: 'linear-gradient(90deg, #3b82f6, #9333ea, #f472b6)',
-          arc: 'linear-gradient(90deg, #6d28d9, #ec4899, #ffffff)',
-          rings: 'linear-gradient(90deg, #7c3aed, #e879f9, #f472b6)',
-          nebula: 'linear-gradient(90deg, #581c87, #a855f7, #fde68a)',
-          jelly: 'linear-gradient(90deg, #7c3aed, #f472b6, #fbcfe8)',
+          slosh: 'linear-gradient(90deg, #061645, #2563eb, #93c5fd, #e9d5ff)',
+          smoke: 'linear-gradient(90deg, #1a1229, #7c3aed, #e879f9, #fce7f3)',
+          bands: 'linear-gradient(90deg, #0d111d, #4c5f94, #c4d7ff, #ffffff)',
+          grain: 'linear-gradient(90deg, #2e1065, #9333ea, #d8b4fe, #ffffff)',
+          liquid: 'linear-gradient(90deg, #0b194a, #1d4ed8, #38bdf8, #e0f2fe)',
         },
         matrixWashRgb: '168,85,247',
         matrixWashStart: 'rgba(168,85,247,0.04)',
@@ -165,52 +211,25 @@
           'linear-gradient(90deg, #3b1178 0%, #7c3aed 32%, #c026d3 68%, #f472b6 100%)',
         ],
         codexStarTint: '#fbcfe8',
-        arcTrack: 'rgba(139,128,168,0.22)',
-        arcBase: '#6c5d99',
-        arcWave1: '#8b5cf6',
-        arcWave2: 'rgba(168,85,247,0.75)',
-        arcWave2Sub: '#f472b6',
-        arcWave3Glow: '#f472b6',
-        arcWave3Main: '#ec4899',
-        arcPeakCol: '#ffffff',
-        arcSubCol: '#ffffff',
-        arcSparkCol: '#fbcfe8',
-        arcShadowBlur: 10,
-        ringsCol0: '#7d70a6',
-        ringsCol3: '#f472b6',
-        ringsGrad13: ['#6d28d9','#7832df','#843de5','#9047eb','#9c50f1','#a855f7','#b55ce7','#c262d8','#cf67ca','#dc6bbd','#e86eb4','#f070b5','#f472b6'],
-        ringsDot0: '#7d70a6',
-        ringsDot1: '#9366f5',
-        ringsDotPeak: '#fbcfe8',
-        ringsUnlitBg: 'rgba(139,128,168,0.20)',
-        ringsUnlitBorder: 'rgba(140,130,168,0.24)',
-        nebulaThumb: ['#6c5d99', '#8b5cf6', 'radial-gradient(#fbcfe8,#e879f9,#7c3aed)', 'radial-gradient(#fff,#f472b6,#9333ea)'],
-        nebulaSparkPeak: '#ffffff',
-        nebulaStarFill: '#ffffff',
-        jellyKnob: ['#7d70a6', 'linear-gradient(135deg,#ddd6fe,#8b5cf6)', 'linear-gradient(135deg,#fbcfe8,#c026d3)', 'linear-gradient(135deg,#fff,#f472b6,#9333ea)'],
+        mf: {
+          slosh: { bg: '#10111c', c1: '#070b22', c2: '#13246b', c3: '#2c54d4', c4: '#7aa8ff', c5: '#e4e9ff' },
+          smoke: { bg: '#130f1c', c1: '#1d1233', c2: '#55249e', c3: '#a855f7', c4: '#e89eff', c5: '#fff0fc' },
+          bands: { bg: '#161720', c1: '#0d101b', c2: '#232c47', c3: '#6074ab', c4: '#c4d8ff', c5: '#f8fbff' },
+          grain: { bg: '#130f1c', c1: '#2a1259', c2: '#6d28d9', c3: '#b978ff', c4: '#e6c8ff', c5: '#ffffff' },
+          liquid: { bg: '#12131f', c1: '#08102a', c2: '#102d7a', c3: '#1e69e0', c4: '#5cc8ff', c5: '#dbf4ff' },
+        },
       },
       light: {
         tierCol: ['#6b608a', '#6d28d9', '#7e22ce', '#db2777'],
-        tierGrad: [
-          'linear-gradient(90deg, #8b80a8, #b8aed4)',
-          'linear-gradient(90deg, #6d28d9, #8b5cf6, #a78bfa)',
-          'linear-gradient(90deg, #7c3aed, #c026d3, #ec4899)',
-          'linear-gradient(90deg, #9333ea, #db2777, #f472b6, #fbbf24)',
-        ],
-        potionGlow: 'rgba(219,39,119,0.38)',
-        potionHeat2: 'rgba(219,39,119,0.20)',
-        potionHeat3: 'rgba(255,255,255,0.45)',
-        potionBubFill2: 'rgba(255,255,255,0.22)',
-        potionBubFill3: 'rgba(255,240,250,0.35)',
         triggerCol: { off: '#6b608a', low: '#6b608a', medium: '#6d28d9', high: '#a21caf', xhigh: '#db2777', max: '#db2777' },
         swatches: {
-          potion: 'linear-gradient(90deg, #6d28d9, #c026d3, #db2777)',
           claude: 'linear-gradient(90deg, #6d28d9 0%, #8b5cf6 55%, #c4b5fd 100%)',
           codex: 'linear-gradient(90deg, #2563eb, #7c3aed, #db2777)',
-          arc: 'linear-gradient(90deg, #6d28d9, #db2777, #f472b6)',
-          rings: 'linear-gradient(90deg, #6d28d9, #a855f7, #db2777)',
-          nebula: 'linear-gradient(90deg, #6d28d9, #a855f7, #f472b6)',
-          jelly: 'linear-gradient(90deg, #7c3aed, #db2777, #f9a8d4)',
+          slosh: 'linear-gradient(90deg, #1e3a8a, #3b82f6, #93c5fd)',
+          smoke: 'linear-gradient(90deg, #4c1d95, #9333ea, #f472b6)',
+          bands: 'linear-gradient(90deg, #334155, #64748b, #cbd5e1)',
+          grain: 'linear-gradient(90deg, #5b21b6, #9333ea, #e879f9)',
+          liquid: 'linear-gradient(90deg, #1d4ed8, #0ea5e9, #7dd3fc)',
         },
         matrixWashRgb: '124,58,237',
         matrixWashStart: 'rgba(139,92,246,0.03)',
@@ -225,54 +244,27 @@
           'linear-gradient(90deg, #581c87 0%, #7c3aed 32%, #c026d3 68%, #ec4899 100%)',
         ],
         codexStarTint: '#fde68a',
-        arcTrack: 'rgba(109,40,217,0.18)',
-        arcBase: '#7d70a6',
-        arcWave1: '#7c3aed',
-        arcWave2: 'rgba(124,58,237,0.75)',
-        arcWave2Sub: '#db2777',
-        arcWave3Glow: '#db2777',
-        arcWave3Main: '#db2777',
-        arcPeakCol: '#db2777',
-        arcSubCol: '#7c3aed',
-        arcSparkCol: '#db2777',
-        arcShadowBlur: 7,
-        ringsCol0: '#6b608a',
-        ringsCol3: '#db2777',
-        ringsGrad13: ['#6d28d9','#762fd8','#8036d6','#8a3dd5','#9544d3','#9f4bd2','#aa4bc9','#b442b8','#be3aa7','#c83396','#d12d87','#d62a7f','#db2777'],
-        ringsDot0: '#6b608a',
-        ringsDot1: '#7c3aed',
-        ringsDotPeak: '#db2777',
-        ringsUnlitBg: 'rgba(109,40,217,0.16)',
-        ringsUnlitBorder: 'rgba(109,40,217,0.24)',
-        nebulaThumb: ['#7d70a6', '#7c3aed', 'radial-gradient(#f5d0fe,#c026d3,#6d28d9)', 'radial-gradient(#fff,#db2777,#7c3aed)'],
-        nebulaSparkPeak: '#db2777',
-        nebulaStarFill: '#ffffff',
-        jellyKnob: ['#7d70a6', 'linear-gradient(135deg,#ede9fe,#7c3aed)', 'linear-gradient(135deg,#fbcfe8,#c026d3)', 'linear-gradient(135deg,#fff,#db2777,#7c3aed)'],
+        mf: {
+          slosh: { bg: '#ece7f6', c1: '#1e2c6b', c2: '#2b4ec2', c3: '#4f86f7', c4: '#9ac5ff', c5: '#f4f8ff' },
+          smoke: { bg: '#eee8f7', c1: '#3b1775', c2: '#6d28d9', c3: '#a855f7', c4: '#e879f9', c5: '#fff5fd' },
+          bands: { bg: '#eae6f3', c1: '#2a334d', c2: '#46567d', c3: '#7588b8', c4: '#c7d6f5', c5: '#ffffff' },
+          grain: { bg: '#ede7f7', c1: '#431a8a', c2: '#7c3aed', c3: '#b96eff', c4: '#e6b8ff', c5: '#ffffff' },
+          liquid: { bg: '#e8eaf6', c1: '#18337a', c2: '#1d5cd1', c3: '#2ea4f5', c4: '#80dcff', c5: '#f2fbff' },
+        },
       },
     },
     claude: {
       dark: {
         tierCol: ['#8f8578', '#c25934', '#d97757', '#f0a37e'],
-        tierGrad: [
-          'linear-gradient(90deg, #3c3833, #6e665c)',
-          'linear-gradient(90deg, #7d361c, #b54d28, #d97757)',
-          'linear-gradient(90deg, #8f3a1c, #c25934, #e58a65)',
-          'linear-gradient(90deg, #9a3412, #d97757, #f0a37e, #fde6c4)',
-        ],
-        potionGlow: 'rgba(217,119,87,0.48)',
-        potionHeat2: 'rgba(217,119,87,0.24)',
-        potionHeat3: 'rgba(253,230,196,0.36)',
-        potionBubFill2: 'rgba(255,244,230,0.16)',
-        potionBubFill3: 'rgba(255,241,222,0.28)',
         triggerCol: { off: '#8f8578', low: '#a39e93', medium: '#d97757', high: '#ec936c', xhigh: '#f5c69e', max: '#f5c69e' },
         swatches: {
-          potion: 'linear-gradient(90deg, #7d361c, #d97757, #f5c69e)',
           claude: 'linear-gradient(90deg, #6e2d16 0%, #d97757 55%, #fde6c4 100%)',
           codex: 'linear-gradient(90deg, #5c5349, #c25934, #f5c69e)',
-          arc: 'linear-gradient(90deg, #9a3412, #d97757, #fff5eb)',
-          rings: 'linear-gradient(90deg, #8f3a1c, #d97757, #f5c69e)',
-          nebula: 'linear-gradient(90deg, #7d361c, #d97757, #fde6c4)',
-          jelly: 'linear-gradient(90deg, #b54d28, #d97757, #f5c69e)',
+          slosh: 'linear-gradient(90deg, #1b0b06 0%, #7c2d12 52%, #e07b52 86%, #fff1e0 100%)',
+          smoke: 'linear-gradient(90deg, #1a1412 0%, #5c2818 45%, #c8643c 78%, #1a1412 100%)',
+          bands: 'linear-gradient(180deg, #362f29 0%, #b8a391 25%, #2b2520 50%, #dfd0c0 75%, #362f29 100%)',
+          grain: 'repeating-linear-gradient(90deg, #7d3318 0 2px, #f0a37e 2px 3px, #29140c 3px 5px)',
+          liquid: 'linear-gradient(90deg, #1c0f08 0%, #9a3a18 48%, #f09562 82%, #ffe9cf 100%)',
         },
         matrixWashRgb: '217,119,87',
         matrixWashStart: 'rgba(217,119,87,0.04)',
@@ -287,52 +279,25 @@
           'linear-gradient(90deg, #7d3116 0%, #c25934 34%, #e5835c 70%, #f5c69e 100%)',
         ],
         codexStarTint: '#fde6c4',
-        arcTrack: 'rgba(245,240,230,0.16)',
-        arcBase: '#787066',
-        arcWave1: '#c25934',
-        arcWave2: 'rgba(217,119,87,0.82)',
-        arcWave2Sub: '#f0a37e',
-        arcWave3Glow: '#d97757',
-        arcWave3Main: '#e5835c',
-        arcPeakCol: '#fff5eb',
-        arcSubCol: '#fff5eb',
-        arcSparkCol: '#fde6c4',
-        arcShadowBlur: 9,
-        ringsCol0: '#8f8578',
-        ringsCol3: '#f5c69e',
-        ringsGrad13: ['#8f3a1c','#984122','#a24828','#ab4f2e','#b55634','#be5d3b','#c86543','#d16d4b','#d97757','#e18464','#e89273','#efa083','#f6b896'],
-        ringsDot0: '#8f8578',
-        ringsDot1: '#c25934',
-        ringsDotPeak: '#fde6c4',
-        ringsUnlitBg: 'rgba(245,240,230,0.15)',
-        ringsUnlitBorder: 'rgba(245,240,230,0.20)',
-        nebulaThumb: ['#6e665c', '#c25934', 'radial-gradient(#fde6c4,#e58a65,#9a3412)', 'radial-gradient(#fff8ef,#f0a37e,#b54d28)'],
-        nebulaSparkPeak: '#fff5eb',
-        nebulaStarFill: '#fff8ef',
-        jellyKnob: ['#787066', 'linear-gradient(135deg,#f5c69e,#c25934)', 'linear-gradient(135deg,#fde6c4,#d97757)', 'linear-gradient(135deg,#fff8ef,#f0a37e,#c25934)'],
+        mf: {
+          slosh: { bg: '#191614', c1: '#240f08', c2: '#6b2812', c3: '#c2552d', c4: '#f09c72', c5: '#fff3e6' },
+          smoke: { bg: '#1a1614', c1: '#24140e', c2: '#7a331a', c3: '#d16d47', c4: '#f5b895', c5: '#fff5eb' },
+          bands: { bg: '#1b1917', c1: '#151311', c2: '#3a322c', c3: '#8a7665', c4: '#dfd0c0', c5: '#fff9f2' },
+          grain: { bg: '#1a1614', c1: '#3b180c', c2: '#9c4020', c3: '#df7d57', c4: '#f7c5a1', c5: '#fffaf2' },
+          liquid: { bg: '#1a1715', c1: '#261108', c2: '#782e14', c3: '#cc5e33', c4: '#f5a578', c5: '#fff2e4' },
+        },
       },
       light: {
         tierCol: ['#786c5e', '#a94724', '#b8502b', '#c2410c'],
-        tierGrad: [
-          'linear-gradient(90deg, #9e9182, #c7bcb0)',
-          'linear-gradient(90deg, #9a4020, #b8502b, #d97757)',
-          'linear-gradient(90deg, #a94724, #c25934, #e5835c)',
-          'linear-gradient(90deg, #9a3412, #c25934, #e5835c, #f0a37e)',
-        ],
-        potionGlow: 'rgba(184,80,43,0.34)',
-        potionHeat2: 'rgba(184,80,43,0.18)',
-        potionHeat3: 'rgba(255,246,234,0.45)',
-        potionBubFill2: 'rgba(255,250,242,0.24)',
-        potionBubFill3: 'rgba(255,246,234,0.38)',
         triggerCol: { off: '#786c5e', low: '#786c5e', medium: '#a94724', high: '#b8502b', xhigh: '#c2410c', max: '#c2410c' },
         swatches: {
-          potion: 'linear-gradient(90deg, #9a3412, #c25934, #e5835c)',
           claude: 'linear-gradient(90deg, #9a3412 0%, #b8502b 55%, #e5835c 100%)',
           codex: 'linear-gradient(90deg, #8a7d6c, #b8502b, #e5835c)',
-          arc: 'linear-gradient(90deg, #9a3412, #b8502b, #d97757)',
-          rings: 'linear-gradient(90deg, #9a3412, #c25934, #e5835c)',
-          nebula: 'linear-gradient(90deg, #9a3412, #c25934, #f0a37e)',
-          jelly: 'linear-gradient(90deg, #a94724, #d97757, #f5c69e)',
+          slosh: 'linear-gradient(90deg, #7c2d12, #c25934, #f5b994)',
+          smoke: 'linear-gradient(90deg, #7c2d12, #b8502b, #f0a37e)',
+          bands: 'linear-gradient(90deg, #443c35, #8a7a6b, #dfd3c6)',
+          grain: 'linear-gradient(90deg, #8a3416, #c25934, #f5b994)',
+          liquid: 'linear-gradient(90deg, #7c2d12, #c25934, #f5b994)',
         },
         matrixWashRgb: '184,80,43',
         matrixWashStart: 'rgba(184,80,43,0.04)',
@@ -347,54 +312,27 @@
           'linear-gradient(90deg, #9a3412 0%, #c25934 36%, #d97757 72%, #f0a37e 100%)',
         ],
         codexStarTint: '#fde6c4',
-        arcTrack: 'rgba(54,38,22,0.16)',
-        arcBase: '#8a7d6c',
-        arcWave1: '#b8502b',
-        arcWave2: 'rgba(184,80,43,0.75)',
-        arcWave2Sub: '#d97757',
-        arcWave3Glow: '#b8502b',
-        arcWave3Main: '#c2410c',
-        arcPeakCol: '#b8502b',
-        arcSubCol: '#9a3412',
-        arcSparkCol: '#c2410c',
-        arcShadowBlur: 6,
-        ringsCol0: '#786c5e',
-        ringsCol3: '#c2410c',
-        ringsGrad13: ['#8f3a1c','#953d1e','#9c4020','#a24322','#a94724','#af4a26','#b54d28','#ba4c24','#be491f','#c04619','#c14414','#c24210','#c2410c'],
-        ringsDot0: '#786c5e',
-        ringsDot1: '#b8502b',
-        ringsDotPeak: '#c2410c',
-        ringsUnlitBg: 'rgba(54,38,22,0.14)',
-        ringsUnlitBorder: 'rgba(54,38,22,0.22)',
-        nebulaThumb: ['#8a7d6c', '#b8502b', 'radial-gradient(#f5c69e,#d97757,#9a3412)', 'radial-gradient(#fff8ef,#c25934,#9a3412)'],
-        nebulaSparkPeak: '#c2410c',
-        nebulaStarFill: '#fffdf9',
-        jellyKnob: ['#8a7d6c', 'linear-gradient(135deg,#f5c69e,#b8502b)', 'linear-gradient(135deg,#fde6c4,#c25934)', 'linear-gradient(135deg,#fff8ef,#d97757,#9a3412)'],
+        mf: {
+          slosh: { bg: '#ede4d5', c1: '#6e2810', c2: '#a8421e', c3: '#d66b43', c4: '#f3ad86', c5: '#fff6ec' },
+          smoke: { bg: '#ede4d5', c1: '#662814', c2: '#9e4020', c3: '#cf6842', c4: '#f2ae88', c5: '#fff7ee' },
+          bands: { bg: '#ebe2d4', c1: '#3b332c', c2: '#66584b', c3: '#9c8977', c4: '#dbd0c3', c5: '#fffcf7' },
+          grain: { bg: '#ede4d5', c1: '#752b12', c2: '#b54924', c3: '#df7850', c4: '#f6bc96', c5: '#fff8ef' },
+          liquid: { bg: '#ede4d5', c1: '#6e2910', c2: '#ad4620', c3: '#da7046', c4: '#f4b188', c5: '#fff6eb' },
+        },
       },
     },
     native: {
       dark: {
         tierCol: ['#71717a', '#60a5fa', '#38bdf8', '#818cf8'],
-        tierGrad: [
-          'linear-gradient(90deg, #3f3f46, #71717a)',
-          'linear-gradient(90deg, #1d4ed8, #3b82f6, #60a5fa)',
-          'linear-gradient(90deg, #0284c7, #38bdf8, #818cf8)',
-          'linear-gradient(90deg, #2563eb, #38bdf8, #a5b4fc, #e0f2fe)',
-        ],
-        potionGlow: 'rgba(56,189,248,0.48)',
-        potionHeat2: 'rgba(56,189,248,0.22)',
-        potionHeat3: 'rgba(224,242,254,0.38)',
-        potionBubFill2: 'rgba(255,255,255,0.16)',
-        potionBubFill3: 'rgba(224,242,254,0.28)',
         triggerCol: { off: '#71717a', low: '#a1a1aa', medium: '#60a5fa', high: '#38bdf8', xhigh: '#93c5fd', max: '#93c5fd' },
         swatches: {
-          potion: 'linear-gradient(90deg, #1d4ed8, #38bdf8, #a5b4fc)',
           claude: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 55%, #bae6fd 100%)',
           codex: 'linear-gradient(90deg, #3f3f46, #3b82f6, #38bdf8)',
-          arc: 'linear-gradient(90deg, #1d4ed8, #38bdf8, #ffffff)',
-          rings: 'linear-gradient(90deg, #2563eb, #38bdf8, #818cf8)',
-          nebula: 'linear-gradient(90deg, #1d4ed8, #60a5fa, #e0f2fe)',
-          jelly: 'linear-gradient(90deg, #3b82f6, #38bdf8, #bae6fd)',
+          slosh: 'linear-gradient(90deg, #061645, #0f3db2, #4794ff, #c7e6ff)',
+          smoke: 'linear-gradient(90deg, #1a1229, #6b38b8, #e0c7ff)',
+          bands: 'linear-gradient(90deg, #0b0e16, #526b9e, #b8d9ff, #f5fcff)',
+          grain: 'linear-gradient(90deg, #4c248c, #b280ff, #ebd9ff)',
+          liquid: 'linear-gradient(90deg, #0b194a, #0e4fc7, #42b8fa, #a3edff)',
         },
         matrixWashRgb: '56,189,248',
         matrixWashStart: 'rgba(56,189,248,0.04)',
@@ -409,52 +347,25 @@
           'linear-gradient(90deg, #1e3a8a 0%, #3b82f6 34%, #38bdf8 68%, #a5b4fc 100%)',
         ],
         codexStarTint: '#bae6fd',
-        arcTrack: 'rgba(255,255,255,0.16)',
-        arcBase: '#71717a',
-        arcWave1: '#3b82f6',
-        arcWave2: 'rgba(56,189,248,0.78)',
-        arcWave2Sub: '#818cf8',
-        arcWave3Glow: '#38bdf8',
-        arcWave3Main: '#60a5fa',
-        arcPeakCol: '#ffffff',
-        arcSubCol: '#e0f2fe',
-        arcSparkCol: '#bae6fd',
-        arcShadowBlur: 9,
-        ringsCol0: '#a1a1aa',
-        ringsCol3: '#93c5fd',
-        ringsGrad13: ['#1d4ed8','#2158df','#2663e6','#2b6eed','#3079f3','#3585f8','#3894f9','#38a3f9','#38b2f8','#45bcf8','#5ec6f9','#79d0fb','#93c5fd'],
-        ringsDot0: '#71717a',
-        ringsDot1: '#60a5fa',
-        ringsDotPeak: '#e0f2fe',
-        ringsUnlitBg: 'rgba(255,255,255,0.14)',
-        ringsUnlitBorder: 'rgba(255,255,255,0.20)',
-        nebulaThumb: ['#52525b', '#3b82f6', 'radial-gradient(#bae6fd,#38bdf8,#1d4ed8)', 'radial-gradient(#fff,#60a5fa,#2563eb)'],
-        nebulaSparkPeak: '#ffffff',
-        nebulaStarFill: '#ffffff',
-        jellyKnob: ['#71717a', 'linear-gradient(135deg,#bfdbfe,#3b82f6)', 'linear-gradient(135deg,#bae6fd,#0284c7)', 'linear-gradient(135deg,#fff,#38bdf8,#2563eb)'],
+        mf: {
+          slosh: { bg: '#10131b', c1: '#040819', c2: '#061645', c3: '#0f3db2', c4: '#4794ff', c5: '#c7e6ff' },
+          smoke: { bg: '#131019', c1: '#1a1229', c2: '#462180', c3: '#6b38b8', c4: '#b98eff', c5: '#ece0ff' },
+          bands: { bg: '#1b1c1e', c1: '#0b0e16', c2: '#1c263d', c3: '#526b9e', c4: '#b8d9ff', c5: '#f5fcff' },
+          grain: { bg: '#141118', c1: '#28134f', c2: '#4c248c', c3: '#b280ff', c4: '#dcc2ff', c5: '#f7f0ff' },
+          liquid: { bg: '#18191d', c1: '#090b16', c2: '#0b194a', c3: '#0e4fc7', c4: '#42b8fa', c5: '#a3edff' },
+        },
       },
       light: {
         tierCol: ['#71717a', '#2563eb', '#0284c7', '#4f46e5'],
-        tierGrad: [
-          'linear-gradient(90deg, #a1a1aa, #d4d4d8)',
-          'linear-gradient(90deg, #2563eb, #3b82f6, #60a5fa)',
-          'linear-gradient(90deg, #0284c7, #0ea5e9, #38bdf8)',
-          'linear-gradient(90deg, #1d4ed8, #0284c7, #4f46e5, #818cf8)',
-        ],
-        potionGlow: 'rgba(37,99,235,0.34)',
-        potionHeat2: 'rgba(37,99,235,0.18)',
-        potionHeat3: 'rgba(255,255,255,0.45)',
-        potionBubFill2: 'rgba(255,255,255,0.22)',
-        potionBubFill3: 'rgba(240,249,255,0.36)',
         triggerCol: { off: '#71717a', low: '#71717a', medium: '#2563eb', high: '#0284c7', xhigh: '#4f46e5', max: '#4f46e5' },
         swatches: {
-          potion: 'linear-gradient(90deg, #1d4ed8, #0284c7, #4f46e5)',
           claude: 'linear-gradient(90deg, #1d4ed8 0%, #3b82f6 55%, #93c5fd 100%)',
           codex: 'linear-gradient(90deg, #71717a, #2563eb, #0ea5e9)',
-          arc: 'linear-gradient(90deg, #2563eb, #0284c7, #4f46e5)',
-          rings: 'linear-gradient(90deg, #2563eb, #0ea5e9, #4f46e5)',
-          nebula: 'linear-gradient(90deg, #1d4ed8, #3b82f6, #818cf8)',
-          jelly: 'linear-gradient(90deg, #2563eb, #0ea5e9, #93c5fd)',
+          slosh: 'linear-gradient(90deg, #1e3a8a, #2563eb, #93c5fd)',
+          smoke: 'linear-gradient(90deg, #4c1d95, #7c3aed, #d8b4fe)',
+          bands: 'linear-gradient(90deg, #334155, #64748b, #cbd5e1)',
+          grain: 'linear-gradient(90deg, #5b21b6, #8b5cf6, #ddd6fe)',
+          liquid: 'linear-gradient(90deg, #1d4ed8, #0ea5e9, #7dd3fc)',
         },
         matrixWashRgb: '37,99,235',
         matrixWashStart: 'rgba(37,99,235,0.03)',
@@ -469,29 +380,13 @@
           'linear-gradient(90deg, #1d4ed8 0%, #0284c7 34%, #4f46e5 70%, #818cf8 100%)',
         ],
         codexStarTint: '#e0f2fe',
-        arcTrack: 'rgba(24,24,27,0.16)',
-        arcBase: '#71717a',
-        arcWave1: '#2563eb',
-        arcWave2: 'rgba(37,99,235,0.75)',
-        arcWave2Sub: '#0284c7',
-        arcWave3Glow: '#4f46e5',
-        arcWave3Main: '#4f46e5',
-        arcPeakCol: '#4f46e5',
-        arcSubCol: '#1d4ed8',
-        arcSparkCol: '#2563eb',
-        arcShadowBlur: 6,
-        ringsCol0: '#71717a',
-        ringsCol3: '#4f46e5',
-        ringsGrad13: ['#1d4ed8','#1e53db','#2059dd','#225fe0','#2465e2','#256be5','#1e73e0','#157cd9','#0c84d2','#0586cb','#1775d2','#335edc','#4f46e5'],
-        ringsDot0: '#71717a',
-        ringsDot1: '#2563eb',
-        ringsDotPeak: '#4f46e5',
-        ringsUnlitBg: 'rgba(24,24,27,0.12)',
-        ringsUnlitBorder: 'rgba(24,24,27,0.20)',
-        nebulaThumb: ['#71717a', '#2563eb', 'radial-gradient(#bfdbfe,#0ea5e9,#1d4ed8)', 'radial-gradient(#fff,#4f46e5,#1d4ed8)'],
-        nebulaSparkPeak: '#4f46e5',
-        nebulaStarFill: '#ffffff',
-        jellyKnob: ['#71717a', 'linear-gradient(135deg,#dbeafe,#2563eb)', 'linear-gradient(135deg,#e0f2fe,#0284c7)', 'linear-gradient(135deg,#fff,#4f46e5,#1d4ed8)'],
+        mf: {
+          slosh: { bg: '#e8ecf4', c1: '#152a6b', c2: '#1d4ed8', c3: '#3b82f6', c4: '#93c5fd', c5: '#f0f7ff' },
+          smoke: { bg: '#eceaf5', c1: '#3b1875', c2: '#6d28d9', c3: '#9333ea', c4: '#d8b4fe', c5: '#faf5ff' },
+          bands: { bg: '#e9ecf2', c1: '#263147', c2: '#46587a', c3: '#748bb8', c4: '#c7d9f7', c5: '#ffffff' },
+          grain: { bg: '#ece9f5', c1: '#431a8a', c2: '#7c3aed', c3: '#a855f7', c4: '#ddd6fe', c5: '#ffffff' },
+          liquid: { bg: '#e7edf5', c1: '#123175', c2: '#1357c9', c3: '#26a6f5', c4: '#7dd3fc', c5: '#f0f9ff' },
+        },
       },
     },
   };
@@ -556,7 +451,7 @@
 
   function normalizeStyleVal(val) {
     var s = typeof val === 'string' ? val.trim().toLowerCase() : '';
-    return STYLES_META.some(function (m) { return m.id === s; }) ? s : 'potion';
+    return STYLES_META.some(function (m) { return m.id === s; }) ? s : 'claude';
   }
 
   function normalizeInkFadeVal(val) {
@@ -611,7 +506,7 @@
 
   var needsMigrationEmit = false;
   function resolveInitialSettings() {
-    var def = { style: 'potion', shake: true, tintTrigger: true, inkFade: 'ink', modelSelectorPosition: 'right' };
+    var def = { style: 'claude', shake: true, tintTrigger: true, inkFade: 'ink', modelSelectorPosition: 'right' };
     var explicit = window.__KUROMI_EFFORT_CONFIG_EXPLICIT__ === true;
     var cfg = window.__KUROMI_EFFORT_CONFIG__;
     if (explicit && cfg && typeof cfg === 'object') {
@@ -1051,11 +946,6 @@
     '.kes-drag:active { cursor:grabbing; }',
     '.kes-row.is-locked .kes-drag { cursor:not-allowed; }',
     '.kes-drag canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }',
-    /* Style: potion */
-    '.kes-s-potion-tube { position:relative; width:100%; height:26px; border-radius:999px; background:var(--kes-tube-bg, rgba(15,12,24,0.45)); border:1.5px solid var(--kes-tube-border, rgba(192,132,252,0.30)); overflow:hidden; }',
-    '.kes-s-potion-tube::after { content:""; position:absolute; left:10px; right:10px; top:3px; height:3px; border-radius:999px; background:linear-gradient(90deg, rgba(255,255,255,0.28), rgba(255,255,255,0.04)); pointer-events:none; z-index:2; }',
-    '.kes-s-potion-liq { position:absolute; left:0; top:0; bottom:0; border-radius:999px; overflow:hidden; }',
-    '.kes-s-potion-piston { position:absolute; top:50%; width:22px; height:22px; border-radius:50%; background:var(--kes-piston-bg, linear-gradient(180deg, #3b2d59, #1b142a)); border:1.5px solid var(--kes-val-1, #a78bfa); box-shadow:0 2px 6px rgba(0,0,0,0.42); pointer-events:none; z-index:3; }',
     /* Style: claude */
     '.kes-s-cld-track { position:relative; width:100%; height:28px; border-radius:999px; background:var(--kes-track-bg, rgba(128,128,145,0.18)); box-shadow:var(--kes-track-shadow, none); overflow:hidden; }',
     '.kes-s-cld-dots { position:absolute; left:12px; right:12px; top:50%; transform:translateY(-50%); display:flex; justify-content:space-between; align-items:center; pointer-events:none; z-index:1; }',
@@ -1069,23 +959,15 @@
     '.kes-s-ces-fill { position:absolute; left:0; top:0; bottom:0; border-radius:999px; overflow:hidden; transition:background .25s; z-index:2; }',
     '.kes-s-ces-sweep { position:absolute; inset:0; pointer-events:none; background:linear-gradient(100deg, transparent 15%, rgba(255,255,255,0.32) 50%, transparent 85%); animation:kes-sweep 2.2s linear infinite; }',
     '.kes-s-ces-knob { position:absolute; top:50%; width:24px; height:24px; border-radius:50%; background:#ffffff; box-shadow:var(--kes-knob-shadow, 0 2px 7px rgba(0,0,0,0.42)); pointer-events:none; z-index:3; }',
-    /* Style: arc */
-    '.kes-s-arc-ring { position:absolute; top:50%; width:22px; height:22px; border-radius:50%; border:2px solid var(--kes-val-0, #9c92ba); background:var(--kes-ring-bg, #14111d); display:grid; place-items:center; pointer-events:none; transition:border-color .2s, box-shadow .2s; }',
-    '.kes-s-arc-ring i { width:8px; height:8px; border-radius:50%; background:var(--kes-val-0, #9c92ba); display:block; }',
-    /* Style: rings */
-    '.kes-s-rings-rail { position:absolute; left:14px; right:14px; top:50%; height:2px; transform:translateY(-50%); border-radius:99px; background:var(--kes-rail-bg, rgba(139,128,168,0.22)); pointer-events:none; z-index:1; }',
-    '.kes-s-rings-dots { position:relative; width:100%; height:24px; display:flex; align-items:center; justify-content:space-between; padding:0 11px; pointer-events:none; z-index:2; }',
-    '.kes-s-rings-dots i { width:5.5px; height:5.5px; transform:rotate(45deg); border-radius:1.5px; background:var(--kes-rail-bg, rgba(139,128,168,0.22)); border:1px solid var(--kes-rail-bg, rgba(140,130,168,0.24)); display:block; transition:opacity .12s; }',
-    '.kes-s-rings-knob { position:absolute; top:50%; width:22px; height:22px; border-radius:50%; background:var(--kes-ring-bg, #181424); pointer-events:none; display:grid; place-items:center; border:1.8px solid currentColor; z-index:3; }',
-    '.kes-s-rings-knob span { width:7px; height:7px; border-radius:50%; background:currentColor; display:block; }',
-    /* Style: nebula */
-    '.kes-s-neb-track { position:relative; width:100%; height:10px; border-radius:99px; background:var(--kes-rail-bg, rgba(139,128,168,0.22)); overflow:hidden; }',
-    '.kes-s-neb-fill { position:absolute; left:0; top:0; bottom:0; border-radius:99px; }',
-    '.kes-s-neb-thumb { position:absolute; top:50%; width:22px; height:22px; border-radius:50%; display:grid; place-items:center; pointer-events:none; }',
-    /* Style: jelly */
-    '.kes-s-jel-track { position:relative; width:100%; height:16px; border-radius:99px; background:var(--kes-rail-bg, rgba(139,128,168,0.22)); border:1px solid var(--kes-jel-border, rgba(168,85,247,0.18)); overflow:hidden; }',
-    '.kes-s-jel-glow { position:absolute; left:0; top:0; bottom:0; border-radius:99px; }',
-    '.kes-s-jel-knob { position:absolute; top:50%; width:30px; height:22px; border-radius:99px; border:1px solid rgba(255,255,255,0.32); pointer-events:none; }',
+    /* Styles: MetalForge WebGL2 (slosh / smoke / bands / grain / liquid) */
+    '.kes-s-mf-track { position:relative; width:100%; height:28px; border-radius:calc(var(--kes-row-radius, 10px) - 1px); background:var(--kes-track-bg, rgba(20,20,26,0.65)); box-shadow:var(--kes-track-shadow, inset 0 1px 2px rgba(0,0,0,0.35), inset 0 0 0 1px rgba(255,255,255,0.08)); overflow:hidden; }',
+    '.kes-s-mf-track::after { content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:inset 0 0 0 1px rgba(255,255,255,0.09), inset 0 1px 0 rgba(255,255,255,0.06); pointer-events:none; z-index:3; transition:box-shadow .16s ease; }',
+    '.kes-drag:hover .kes-s-mf-track::after, .kes-drag:active .kes-s-mf-track::after { box-shadow:inset 0 0 0 1px rgba(255,255,255,0.22), inset 0 1px 0 rgba(255,255,255,0.12); }',
+    'html[data-kes-scheme="light"] .kes-s-mf-track::after { box-shadow:inset 0 0 0 1px rgba(0,0,0,0.10), inset 0 1px 2px rgba(0,0,0,0.08); }',
+    'html[data-kes-scheme="light"] .kes-drag:hover .kes-s-mf-track::after, html[data-kes-scheme="light"] .kes-drag:active .kes-s-mf-track::after { box-shadow:inset 0 0 0 1px rgba(0,0,0,0.22), inset 0 1px 2px rgba(0,0,0,0.10); }',
+    '.kes-s-mf-track canvas { position:absolute; inset:0; width:100%; height:100%; display:block; pointer-events:none; z-index:1; }',
+    '.kes-s-mf-dots { position:absolute; left:28px; right:28px; top:50%; transform:translateY(-50%); display:flex; justify-content:space-between; align-items:center; pointer-events:none; z-index:2; }',
+    '.kes-s-mf-dots i { width:3px; height:3px; border-radius:50%; background:var(--kes-dot-bg, rgba(255,255,255,0.34)); opacity:0.32; display:block; }',
     /* Standalone Floating Right-Click Settings Panel */
     '.kes-settings-panel { position:fixed; z-index:2147483646; width:286px; background:var(--kes-panel-bg, rgba(21,17,32,0.92)); backdrop-filter:var(--kes-panel-blur, blur(14px)); -webkit-backdrop-filter:var(--kes-panel-blur, blur(14px)); color:var(--kes-panel-text, #f3effc); border:1px solid var(--kes-panel-border, rgba(244,114,182,0.36)); border-radius:var(--kes-panel-radius, 14px); padding:10px; box-shadow:var(--kes-panel-shadow, 0 16px 42px rgba(0,0,0,0.6)); display:flex; flex-direction:column; gap:5px; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif; }',
     '.kes-set-hd { display:flex; align-items:center; justify-content:space-between; padding:2px 4px 7px; border-bottom:1px solid var(--kes-panel-hd-border, rgba(168,85,247,0.18)); font-size:12px; font-weight:700; }',
@@ -1570,7 +1452,7 @@
       baseName: baseName || 'Model',
       isOrchestrator: isOrch,
       locked: true,
-      levels: [{ effort: activeEffort || 'medium', label: (parsed && parsed.label) || '固定', modelOption: targetObj }],
+      levels: [{ effort: activeEffort || 'medium', label: (parsed && parsed.label) || (isHostUiChinese() ? '固定' : 'Fixed'), modelOption: targetObj }],
       currentIndex: 0,
     };
   }
@@ -1905,6 +1787,404 @@
     return false;
   }
 
+  function parseHexRgb01(hex) {
+    if (typeof hex !== 'string') return [0.1, 0.1, 0.14];
+    var h = hex.replace('#', '');
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    var n = parseInt(h, 16);
+    if (isNaN(n)) return [0.1, 0.1, 0.14];
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+
+  var MF_VERT_SRC = [
+    '#version 300 es',
+    'in vec2 aPos;',
+    'out vec2 vUv;',
+    'void main() {',
+    '  vUv = aPos * 0.5 + 0.5;',
+    '  gl_Position = vec4(aPos, 0.0, 1.0);',
+    '}',
+  ].join('\n');
+
+  var MF_FRAG_SRC = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 vUv;',
+    'out vec4 fragColor;',
+    'uniform vec2 uRes;',
+    'uniform float uDpr;',
+    'uniform float uTime;',
+    'uniform float uFront;',
+    'uniform float uTier;',
+    'uniform float uVel;',
+    'uniform float uStyle;',
+    'uniform float uLight;',
+    'uniform vec3 uBg;',
+    'uniform vec3 uC1;',
+    'uniform vec3 uC2;',
+    'uniform vec3 uC3;',
+    'uniform vec3 uC4;',
+    'uniform vec3 uC5;',
+    '',
+    'float hash11(float p) {',
+    '  p = fract(p * 0.1031);',
+    '  p *= p + 33.33;',
+    '  p *= p + p;',
+    '  return fract(p);',
+    '}',
+    'float hash21(vec2 p) {',
+    '  p = fract(p * vec2(123.34, 456.21));',
+    '  p += dot(p, p + 45.32);',
+    '  return fract(p.x * p.y);',
+    '}',
+    'float vnoise(vec2 p) {',
+    '  vec2 i = floor(p);',
+    '  vec2 f = fract(p);',
+    '  vec2 u = f * f * (3.0 - 2.0 * f);',
+    '  float a = hash21(i);',
+    '  float b = hash21(i + vec2(1.0, 0.0));',
+    '  float c = hash21(i + vec2(0.0, 1.0));',
+    '  float d = hash21(i + vec2(1.0, 1.0));',
+    '  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);',
+    '}',
+    'float fbm(vec2 p) {',
+    '  float v = 0.0;',
+    '  float a = 0.5;',
+    '  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);',
+    '  for (int i = 0; i < 4; i++) {',
+    '    v += a * vnoise(p);',
+    '    p = rot * p * 2.03 + vec2(17.1, 31.7);',
+    '    a *= 0.5;',
+    '  }',
+    '  return v;',
+    '}',
+    'vec3 ramp5(float t) {',
+    '  t = clamp(t, 0.0, 1.0);',
+    '  if (t < 0.25) return mix(uC1, uC2, t * 4.0);',
+    '  if (t < 0.55) return mix(uC2, uC3, (t - 0.25) / 0.30);',
+    '  if (t < 0.82) return mix(uC3, uC4, (t - 0.55) / 0.27);',
+    '  return mix(uC4, uC5, (t - 0.82) / 0.18);',
+    '}',
+    'vec3 tierTone(vec3 c) {',
+    '  float luma = dot(c, vec3(0.299, 0.587, 0.114));',
+    '  float sat = mix(0.68, 1.08, uTier);',
+    '  float gain = mix(0.84, 1.04, uTier);',
+    '  return clamp(mix(vec3(luma), c, sat) * gain, 0.0, 1.15);',
+    '}',
+    'float forwardGlow(float d, float decay) {',
+    '  // Strictly decays on BOTH sides of d = 0, peaking just ahead of the frontier (never washes left body!)',
+    '  float ahead = smoothstep(-0.18, 0.04, d) * exp(-max(0.0, d) * decay);',
+    '  float edge = exp(-abs(d) * (decay * 2.4)) * 0.45;',
+    '  return ahead + edge;',
+    '}',
+    'vec3 composeTrack(vec3 bg, vec3 fillCol, float mask, vec3 glowCol, float glowAmt) {',
+    '  mask = clamp(mask, 0.0, 1.0);',
+    '  if (uLight < 0.5) {',
+    '    vec3 col = mix(bg, fillCol, mask);',
+    '    col += glowCol * glowAmt;',
+    '    // Soft shoulder roll-off keeps bright crests chromatic and silky instead of flat white clipping',
+    '    return col / (1.0 + 0.16 * max(vec3(0.0), col - 0.85));',
+    '  } else {',
+    '    vec3 hazeBg = mix(bg, glowCol, clamp(glowAmt * 0.48, 0.0, 0.52));',
+    '    vec3 col = mix(hazeBg, fillCol, mask);',
+    '    col = mix(col, min(vec3(1.0), glowCol * 1.12), clamp(glowAmt * 0.16 * mask, 0.0, 0.30));',
+    '    return col;',
+    '  }',
+    '}',
+    'void main() {',
+    '  float aspect = uRes.x / max(1.0, uRes.y);',
+    '  float px = (vUv.x - uFront) * aspect;',
+    '  float py = vUv.y;',
+    '  float yNorm = 2.0 * py - 1.0;',
+    '  float aa = 1.6 / max(1.0, uRes.y);',
+    '  float vAbs = min(1.0, abs(uVel));',
+    '  vec3 col = uBg;',
+    '',
+    '  if (uStyle < 0.5) {',
+    '    // Style 0: Slosh — surging trochoidal storm waves, continuous turbulent swells & crashing spray',
+    '    float sPx = px + 0.20;',
+    '    float yBow = 1.0 - yNorm * yNorm;',
+    '    float storm = 0.22 + 0.78 * uTier + 0.35 * vAbs;',
+    '    vec2 wUv1 = vec2(sPx * 0.68 - uTime * 1.18, py * 2.25 + sin(uTime * 0.65 + sPx * 0.32) * 0.30);',
+    '    float f1 = fbm(wUv1);',
+    '    vec2 wUv2 = vec2(sPx * 1.48 - uTime * 2.10 + f1 * 1.45, py * 3.85 - uTime * 0.55 + yNorm * 0.50);',
+    '    float f2 = fbm(wUv2);',
+    '    float bow = (0.48 + 0.20 * uTier) * yBow;',
+    '    float surge = sin(uTime * 2.15) * (0.06 + 0.14 * uTier) + sin(uTime * 3.85 + 1.2) * (0.03 + 0.08 * uTier);',
+    '    float tilt = sin(uTime * 1.75) * (0.14 + 0.22 * uTier) * yNorm;',
+    '    float chop = (f1 - 0.5) * (0.14 + 0.38 * uTier) + (f2 - 0.5) * (0.07 + 0.24 * uTier);',
+    '    float inertia = clamp(uVel * 0.62, -0.70, 0.70) * (0.72 - 0.50 * yNorm * yNorm);',
+    '    float fx = bow + surge + tilt + chop + inertia;',
+    '    float d = sPx - fx;',
+    '    float bodyMask = smoothstep(aa * 1.6, -aa * 1.6, d);',
+    '    float behind = max(0.0, -d);',
+    '    // Asymmetric trochoidal breaking waves (steep forward face, sweeping turbulent backslope)',
+    '    float ph1 = (sPx - yBow * 0.62) * 1.85 - uTime * 2.55 + (f1 - 0.5) * 3.10 + yNorm * (0.85 + 0.55 * sin(uTime * 1.15 + sPx * 0.38));',
+    '    float tr1 = sin(ph1 + 0.48 * sin(ph1));',
+    '    float swell1 = pow(0.5 + 0.5 * tr1, 2.0);',
+    '    float ph2 = (sPx - yBow * 0.38) * 3.15 - uTime * 3.95 - (f2 - 0.5) * 3.20 - yNorm * (0.95 + 0.60 * cos(uTime * 1.55 - sPx * 0.58));',
+    '    float tr2 = sin(ph2 + 0.45 * sin(ph2));',
+    '    float swell2 = pow(0.5 + 0.5 * tr2, 2.35);',
+    '    float frontBoost = exp(-behind * (0.44 - 0.08 * uTier));',
+    '    float bodyFade = smoothstep(13.0, 0.2, behind);',
+    '    float underCurrent = smoothstep(0.22, 0.86, f1 * 0.58 + f2 * 0.42);',
+    '    float waveHeight = clamp((swell1 * 0.52 + swell2 * 0.36 + underCurrent * 0.30) * (0.36 + 0.64 * storm), 0.0, 1.0);',
+    '    float depthT = clamp(0.14 + frontBoost * 0.54 + waveHeight * (0.32 + 0.28 * bodyFade) * (0.45 + 0.55 * uTier), 0.0, 1.0);',
+    '    vec3 liq = tierTone(ramp5(pow(depthT, 0.90)));',
+    '    float troughShadow = 1.0 - (1.0 - waveHeight) * (0.22 + 0.14 * uTier) * (1.0 - frontBoost * 0.65);',
+    '    liq *= troughShadow;',
+    '    for (int k = 1; k <= 3; k++) {',
+    '      float fk = float(k);',
+    '      float lagK = fk * (0.40 + 0.14 * vAbs) + 0.09 * sin(uTime * 2.6 + fk * 1.7);',
+    '      float fxK = bow * (1.0 - 0.07 * fk) + tilt * (0.85 - 0.15 * fk) + (f1 - 0.5) * (0.32 + 0.22 * uTier) + inertia * (1.0 - 0.28 * fk);',
+    '      float dK = sPx - (fxK - lagK);',
+    '      float sheetK = exp(-pow(dK / (0.12 + 0.03 * fk), 2.0)) * bodyMask * (0.60 / fk);',
+    '      float foamMod = 0.52 + 0.78 * smoothstep(0.30, 0.80, f2);',
+    '      liq = mix(liq, mix(uC3, uC5, 0.45 + 0.35 * uTier), clamp(sheetK * foamMod * (0.45 + 0.55 * uTier), 0.0, 0.88));',
+    '    }',
+    '    float whitecap = smoothstep(0.45, 0.92, swell1 * 0.55 + swell2 * 0.55) * smoothstep(0.36, 0.80, f2) * (0.16 + 0.84 * uTier);',
+    '    float crestFoam = whitecap * (0.32 + 0.68 * frontBoost) * bodyMask;',
+    '    liq = mix(liq, mix(uC4, uC5, 0.65), clamp(crestFoam * 0.85, 0.0, 0.88));',
+    '    float rim = exp(-pow((d + 0.045) / (0.11 + 0.035 * uTier), 2.0)) * bodyMask;',
+    '    float core = exp(-pow((d + 0.012) / (0.038 + 0.014 * f2), 2.0)) * bodyMask * (0.62 + 0.46 * uTier);',
+    '    liq = mix(liq, uC4, clamp(rim * (0.55 + 0.25 * f2), 0.0, 0.90));',
+    '    liq = mix(liq, uC5, clamp(core * (0.78 + 0.28 * f2), 0.0, 0.96));',
+    '    vec2 spUv = vec2(sPx * 8.5 - uTime * 6.8, py * 8.5 + sin(sPx * 2.5 + uTime * 2.2) * 0.6);',
+    '    vec2 spId = floor(spUv);',
+    '    vec2 spF = fract(spUv) - 0.5;',
+    '    float spH = hash21(spId + vec2(17.0, 43.0));',
+    '    vec2 spOff = (vec2(hash21(spId + vec2(3.1, 7.4)), hash21(spId + vec2(9.7, 2.3))) - 0.5) * 0.55;',
+    '    float spDot = smoothstep(0.24, 0.04, length(spF - spOff)) * step(0.72 - 0.24 * uTier - 0.16 * vAbs, spH);',
+    '    float spEnv = smoothstep(-0.04, 0.10, d) * exp(-max(0.0, d) * 2.65) * (0.12 + 0.88 * uTier + 0.35 * vAbs);',
+    '    float spray = spDot * spEnv;',
+    '    float bloomAmt = (0.16 + 0.30 * uTier + 0.16 * vAbs) * forwardGlow(d, 2.3) + spray * 0.85;',
+    '    col = composeTrack(uBg, liq, bodyMask, mix(uC3, uC5, clamp(0.35 + spray * 0.65, 0.0, 1.0)), bloomAmt);',
+    '  } else if (uStyle < 1.5) {',
+    '    // Style 1: Smoke — moody dark interior with dramatic curled glowing smoke plume along frontier',
+    '    vec2 q = vec2(px * 0.95 - uTime * 0.48, py * 2.55 + 0.24 * sin(uTime * 0.55 + px * 0.45));',
+    '    vec2 w1 = vec2(fbm(q), fbm(q + vec2(4.7, 1.9)));',
+    '    float n = fbm(q + (1.08 + 0.38 * uTier) * w1 - vec2(uTime * 0.30, 0.0));',
+    '    float nFine = fbm(q * 2.25 - w1 * 0.92 + vec2(-uTime * 0.62, uTime * 0.18));',
+    '    float plumeEdge = (n - 0.5) * (1.35 + 0.55 * uTier + 0.42 * vAbs) + (nFine - 0.5) * 0.48 + clamp(uVel * 0.38, -0.5, 0.5);',
+    '    float d = px - plumeEdge;',
+    '    float behind = max(0.0, -d);',
+    '    float body = smoothstep(0.45, -0.65, d);',
+    '    float swirl = smoothstep(0.20, 0.88, n * 0.68 + nFine * 0.32);',
+    '    float depthFade = exp(-behind * 0.34);',
+    '    float fillMask = clamp(body * (0.58 + 0.42 * swirl), 0.0, 1.0);',
+    '    float ridge = pow(max(0.0, 1.0 - abs(2.0 * n - 1.0)), 2.2);',
+    '    float fil = pow(max(0.0, 1.0 - abs(2.0 * nFine - 1.0)), 2.9);',
+    '    float edgeBand = exp(-pow((d + 0.08) / (0.34 + 0.12 * uTier), 2.0));',
+    '    float wisps = edgeBand * (0.32 + 0.78 * ridge + 0.52 * fil) * (0.52 + 0.48 * uTier);',
+    '    vec3 smokeBase = mix(uC1, uC2, swirl * (0.38 + 0.52 * depthFade));',
+    '    smokeBase = mix(smokeBase, uC3, swirl * depthFade * (0.30 + 0.38 * uTier));',
+    '    vec3 smokeCol = tierTone(smokeBase);',
+    '    smokeCol = mix(smokeCol, uC4, clamp(wisps * 0.76, 0.0, 0.92));',
+    '    smokeCol = mix(smokeCol, uC5, clamp(pow(wisps, 1.55) * (0.62 + 0.38 * uTier), 0.0, 0.92));',
+    '    float halo = forwardGlow(d, 2.1) * (0.14 + 0.22 * uTier + 0.12 * vAbs) * (0.45 + 0.55 * n);',
+    '    float totalMask = clamp(max(fillMask, wisps * 0.88), 0.0, 1.0);',
+    '    col = composeTrack(uBg, smokeCol, totalMask, mix(uC3, uC4, 0.60), halo + wisps * 0.16 * (0.5 + 0.5 * uTier));',
+    '  } else if (uStyle < 2.5) {',
+    '    // Style 2: Bands — 6 crisp machined metallic strips with deep gunmetal depth, beveled seams & staggered chrome tips',
+    '    float numBands = 6.0;',
+    '    float bf = py * numBands;',
+    '    float bid = floor(bf);',
+    '    float by = fract(bf);',
+    '    float h1 = hash11(bid * 17.3 + 2.1);',
+    '    float h2 = hash11(bid * 31.7 + 5.9);',
+    '    float bNorm = (bid + 0.5) / numBands * 2.0 - 1.0;',
+    '    float bow = (0.24 + 0.08 * uTier) * (1.0 - bNorm * bNorm);',
+    '    float kinetic = sin(uTime * (1.35 + 0.75 * h1) + bid * 1.55) * (0.26 + 0.22 * uTier)',
+    '                  + sin(uTime * 2.5 - bid * 0.92 + h2 * 6.283) * (0.09 + 0.10 * uTier);',
+    '    float lag = -clamp(uVel * 0.62, -0.80, 0.80) * (0.16 + 0.84 * h2);',
+    '    float tipX = bow + kinetic + lag;',
+    '    float d = px - tipX;',
+    '    float inStrip = smoothstep(aa * 1.15, -aa * 1.15, d);',
+    '    float seam = smoothstep(0.0, 0.18, by) * smoothstep(1.0, 0.82, by);',
+    '    float cyl = 0.68 + 0.36 * sin(by * 3.14159) + 0.10 * (1.0 - by);',
+    '    float plateTone = 0.80 + 0.30 * h1;',
+    '    float behind = max(0.0, -d);',
+    '    float metalT = exp(-behind * (0.45 - 0.06 * uTier)) * 0.68 + exp(-behind * 1.55) * 0.32;',
+    '    vec3 stripCol = tierTone(ramp5(pow(clamp(metalT, 0.0, 1.0), 0.88))) * cyl * plateTone;',
+    '    float glint1 = exp(-pow((behind - (0.55 + 0.24 * h2)) / 0.16, 2.0)) * (0.24 + 0.26 * uTier);',
+    '    float glint2 = exp(-pow((behind - (1.35 + 0.30 * h1)) / 0.26, 2.0)) * (0.14 + 0.14 * uTier);',
+    '    stripCol = mix(stripCol, uC4, clamp(glint1 + glint2, 0.0, 0.58));',
+    '    float brush = 0.95 + 0.05 * sin(vUv.x * 190.0 + bid * 7.3);',
+    '    stripCol *= brush;',
+    '    float tipHot = exp(-pow(behind / (0.12 + 0.03 * uTier), 2.0));',
+    '    stripCol = mix(stripCol, uC5, clamp(tipHot * (0.68 + 0.26 * uTier), 0.0, 0.92));',
+    '    stripCol *= mix(0.32, 1.0, seam);',
+    '    float tipBloom = forwardGlow(d, 3.2) * (0.14 + 0.22 * uTier + 0.12 * vAbs) * (0.65 + 0.35 * seam);',
+    '    col = composeTrack(uBg, stripCol, inStrip, mix(uC3, uC4, 0.60), tipBloom);',
+    '  } else if (uStyle < 3.5) {',
+    '    // Style 3: Grain — ultra-fine 1px crystalline stardust grain dissolving smoothly across frontier',
+    '    float cellPx = max(1.0, floor(1.05 * uDpr + 0.5));',
+    '    vec2 cid = floor(gl_FragCoord.xy / cellPx);',
+    '    vec2 cellUv = (cid + 0.5) * cellPx / uRes;',
+    '    float cpx = (cellUv.x - uFront) * aspect;',
+    '    float cpy = cellUv.y;',
+    '    float wave = 0.18 * sin(cpy * 8.5 + uTime * 1.55) + 0.10 * cos(cpy * 15.0 - uTime * 2.25);',
+    '    float d = cpx - (wave + clamp(uVel * 0.28, -0.45, 0.45));',
+    '    float behind = max(0.0, -d);',
+    '    float spread = 0.85 + 0.42 * uTier + 0.42 * vAbs;',
+    '    float prob = smoothstep(spread, -0.72, d);',
+    '    float hBase = hash21(cid + vec2(11.0, 29.0));',
+    '    float driftCols = floor(uTime * 8.0);',
+    '    float hDrift = hash21(cid - vec2(driftCols, 0.0) + vec2(73.0, 19.0));',
+    '    float hTw = hash21(cid + vec2(5.0, 91.0));',
+    '    float dotA = step(hBase, pow(prob, 0.90) * 0.88);',
+    '    float dotB = step(hDrift, pow(prob, 1.45) * (0.36 + 0.42 * uTier));',
+    '    float activeDot = max(dotA, dotB);',
+    '    float tw = pow(0.5 + 0.5 * sin(uTime * (3.4 + 4.2 * uTier) + hTw * 52.0), 5.0);',
+    '    float frontBand = exp(-pow((d + 0.05) / 0.95, 2.0));',
+    '    float depthLum = exp(-behind * 0.36) * 0.68 + 0.32;',
+    '    float spark = frontBand * tw * (0.45 + 0.75 * uTier + 0.22 * vAbs);',
+    '    float baseWash = smoothstep(0.18, -1.15, d);',
+    '    vec3 grainBed = tierTone(mix(uBg, uC1, 0.78) * (0.75 + 0.45 * depthLum));',
+    '    vec3 dotMid = mix(uC2, uC3, clamp(hTw * 0.65 + depthLum * 0.45, 0.0, 1.0));',
+    '    vec3 dotCol = tierTone(mix(dotMid, uC4, clamp(frontBand * 0.62 + hBase * 0.28, 0.0, 1.0)));',
+    '    dotCol = mix(dotCol, uC5, clamp(spark + step(0.88, hTw) * (0.35 + 0.65 * frontBand), 0.0, 0.96));',
+    '    vec3 fillCol = mix(grainBed, dotCol, activeDot);',
+    '    float mask = clamp(max(baseWash * 0.92, activeDot), 0.0, 1.0);',
+    '    float mist = forwardGlow(d, 2.3) * (0.12 + 0.20 * uTier + 0.12 * vAbs);',
+    '    col = composeTrack(uBg, fillCol, mask, mix(uC3, uC4, 0.55), mist + spark * activeDot * 0.22);',
+    '  } else {',
+    '    // Style 4: Liquid — deep sapphire/theme undulating fluid lobes with translucent ripples & meniscus rim',
+    '    float amp = 0.24 + 0.15 * uTier + clamp(vAbs * 0.28, 0.0, 0.30);',
+    '    float w1 = sin(py * 6.8 - uTime * 2.15) * 0.54;',
+    '    float w2 = sin(py * 13.0 + uTime * 2.95 + 1.3) * 0.28;',
+    '    float w3 = cos(py * 19.5 - uTime * 3.85 + 0.6) * 0.18;',
+    '    float fWave = (w1 + w2 + w3) * amp + clamp(uVel * 0.32, -0.45, 0.45);',
+    '    float d = px - fWave;',
+    '    float bodyMask = smoothstep(aa * 1.5, -aa * 1.5, d);',
+    '    float behind = max(0.0, -d);',
+    '    float depthT = exp(-behind * (0.40 - 0.06 * uTier)) * 0.70 + exp(-behind * 1.45) * 0.30;',
+    '    vec3 liq = tierTone(ramp5(pow(clamp(depthT, 0.0, 1.0), 0.88)));',
+    '    for (int k = 1; k <= 3; k++) {',
+    '      float fk = float(k);',
+    '      float wK = (sin(py * 6.8 - uTime * 2.15 + fk * 0.90) * 0.54 + sin(py * 13.0 + uTime * 2.95 - fk * 0.75 + 1.3) * 0.28) * amp;',
+    '      float dK = px - (wK - fk * (0.32 + 0.09 * vAbs));',
+    '      float echoW = exp(-pow(dK / (0.13 + 0.03 * fk), 2.0)) * bodyMask * (0.46 / fk);',
+    '      liq = mix(liq, mix(uC3, uC4, 0.62), clamp(echoW * (0.55 + 0.45 * uTier), 0.0, 0.78));',
+    '    }',
+    '    float caust = 0.5 + 0.5 * sin(px * 4.8 + py * 8.5 - uTime * 2.4) * cos(px * 3.2 - py * 6.4 + uTime * 1.8);',
+    '    liq += uC4 * caust * depthT * (0.06 + 0.12 * uTier) * bodyMask * (uLight < 0.5 ? 1.0 : 0.45);',
+    '    float rim = exp(-pow((d + 0.045) / (0.11 + 0.03 * uTier), 2.0)) * bodyMask;',
+    '    float core = exp(-pow((d + 0.014) / 0.038, 2.0)) * bodyMask * (0.56 + 0.42 * uTier);',
+    '    liq = mix(liq, uC4, clamp(rim * 0.48, 0.0, 0.85));',
+    '    liq = mix(liq, uC5, clamp(core * 0.82, 0.0, 0.92));',
+    '    float haze = forwardGlow(d, 2.3) * (0.15 + 0.25 * uTier + 0.14 * vAbs);',
+    '    col = composeTrack(uBg, liq, bodyMask, mix(uC3, uC4, 0.55), haze);',
+    '  }',
+    '',
+    '  if (uLight < 0.5) {',
+    '    float vig = 1.0 - 0.15 * pow(yNorm, 4.0);',
+    '    col *= vig;',
+    '  }',
+    '  float dither = (hash21(gl_FragCoord.xy + fract(uTime) * 19.3) - 0.5) * 0.012;',
+    '  col = clamp(col + dither, 0.0, 1.0);',
+    '  fragColor = vec4(col, 1.0);',
+    '}',
+  ].join('\n');
+
+  var mfEngine = null;
+
+  function destroyMfEngine() {
+    if (!mfEngine) return;
+    try {
+      if (mfEngine.gl) {
+        if (mfEngine.prog) mfEngine.gl.deleteProgram(mfEngine.prog);
+        if (mfEngine.buf) mfEngine.gl.deleteBuffer(mfEngine.buf);
+        var loseExt = mfEngine.gl.getExtension('WEBGL_lose_context');
+        if (loseExt && typeof loseExt.loseContext === 'function') loseExt.loseContext();
+      }
+      if (mfEngine.canvas && mfEngine.canvas.parentNode) {
+        mfEngine.canvas.parentNode.removeChild(mfEngine.canvas);
+      }
+    } catch (_) {}
+    mfEngine = null;
+  }
+
+  function ensureMfEngine() {
+    if (mfEngine && !mfEngine.lost) return mfEngine;
+    if (mfEngine && mfEngine.lost) destroyMfEngine();
+    try {
+      var canvas = document.createElement('canvas');
+      var gl = canvas.getContext('webgl2', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        powerPreference: 'low-power',
+        preserveDrawingBuffer: false,
+      });
+      if (!gl) return null;
+      var vs = gl.createShader(gl.VERTEX_SHADER);
+      gl.shaderSource(vs, MF_VERT_SRC);
+      gl.compileShader(vs);
+      if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+        gl.deleteShader(vs);
+        return null;
+      }
+      var fs = gl.createShader(gl.FRAGMENT_SHADER);
+      gl.shaderSource(fs, MF_FRAG_SRC);
+      gl.compileShader(fs);
+      if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        return null;
+      }
+      var prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        gl.deleteProgram(prog);
+        return null;
+      }
+      var buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      var aPos = gl.getAttribLocation(prog, 'aPos');
+      gl.enableVertexAttribArray(aPos);
+      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+      var uniforms = {
+        uRes: gl.getUniformLocation(prog, 'uRes'),
+        uDpr: gl.getUniformLocation(prog, 'uDpr'),
+        uTime: gl.getUniformLocation(prog, 'uTime'),
+        uFront: gl.getUniformLocation(prog, 'uFront'),
+        uTier: gl.getUniformLocation(prog, 'uTier'),
+        uVel: gl.getUniformLocation(prog, 'uVel'),
+        uStyle: gl.getUniformLocation(prog, 'uStyle'),
+        uLight: gl.getUniformLocation(prog, 'uLight'),
+        uBg: gl.getUniformLocation(prog, 'uBg'),
+        uC1: gl.getUniformLocation(prog, 'uC1'),
+        uC2: gl.getUniformLocation(prog, 'uC2'),
+        uC3: gl.getUniformLocation(prog, 'uC3'),
+        uC4: gl.getUniformLocation(prog, 'uC4'),
+        uC5: gl.getUniformLocation(prog, 'uC5'),
+      };
+      var eng = {
+        canvas: canvas,
+        gl: gl,
+        prog: prog,
+        buf: buf,
+        uniforms: uniforms,
+        lost: false,
+      };
+      canvas.addEventListener('webglcontextlost', function (e) {
+        e.preventDefault();
+        eng.lost = true;
+      });
+      mfEngine = eng;
+      return eng;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function hash01(c, r, seed) {
     var n = Math.imul(c + 1, 374761393) + Math.imul(r + 1, 668265263) + Math.imul(seed, 1442695041);
     n = (n ^ (n >>> 13)) >>> 0;
@@ -2031,9 +2311,10 @@
 
     function renderSettingsBody() {
       panelEl.innerHTML = '';
+      var zh = isHostUiChinese();
       var pal = getPalette();
       var hd = document.createElement('div'); hd.className = 'kes-set-hd';
-      var title = document.createElement('span'); title.textContent = '推理滑条设置';
+      var title = document.createElement('span'); title.textContent = zh ? '推理滑条设置' : 'Effort Slider Settings';
       var xBtn = document.createElement('button'); xBtn.type = 'button'; xBtn.className = 'kes-set-close'; xBtn.textContent = '×';
       xBtn.onclick = closeSettingsPanel;
       hd.appendChild(title); hd.appendChild(xBtn);
@@ -2049,14 +2330,14 @@
         var info = document.createElement('span'); info.className = 'kes-set-info';
         var nm = document.createElement('span'); nm.className = 'kes-set-name';
         var nmLabel = document.createElement('span');
-        nmLabel.textContent = m.name;
+        nmLabel.textContent = zh ? m.name : (m.nameEn || m.name);
         nm.appendChild(nmLabel);
         if (isAct) {
           var nmCheck = document.createElement('span');
           nmCheck.textContent = '✓';
           nm.appendChild(nmCheck);
         }
-        var ds = document.createElement('span'); ds.className = 'kes-set-desc'; ds.textContent = m.desc;
+        var ds = document.createElement('span'); ds.className = 'kes-set-desc'; ds.textContent = zh ? m.desc : (m.descEn || m.desc);
         info.appendChild(nm); info.appendChild(ds);
         opt.appendChild(sw); opt.appendChild(info);
         opt.onclick = function () {
@@ -2073,7 +2354,7 @@
       var tgl = document.createElement('div'); tgl.className = 'kes-set-toggles';
       var bShake = document.createElement('button'); bShake.type = 'button';
       bShake.className = 'kes-set-tgl' + (settings.shake ? ' on' : '');
-      bShake.textContent = '满档微震：' + (settings.shake ? '开' : '关');
+      bShake.textContent = (zh ? '满档微震：' : 'Max Shake: ') + (settings.shake ? (zh ? '开' : 'On') : (zh ? '关' : 'Off'));
       bShake.onclick = function () {
         settings.shake = !settings.shake;
         saveSettings(settings);
@@ -2082,7 +2363,7 @@
       };
       var bTint = document.createElement('button'); bTint.type = 'button';
       bTint.className = 'kes-set-tgl' + (settings.tintTrigger ? ' on' : '');
-      bTint.textContent = '模型名着色：' + (settings.tintTrigger ? '开' : '关');
+      bTint.textContent = (zh ? '模型名着色：' : 'Tint Model: ') + (settings.tintTrigger ? (zh ? '开' : 'On') : (zh ? '关' : 'Off'));
       bTint.onclick = function () {
         settings.tintTrigger = !settings.tintTrigger;
         saveSettings(settings);
@@ -2090,11 +2371,11 @@
         emitEffortConfigChange(settings);
         renderSettingsBody();
       };
-      var INK_LABELS = { ink: '纯墨', theme: '主题色', off: '关' };
+      var INK_LABELS = zh ? { ink: '纯墨', theme: '主题色', off: '关' } : { ink: 'Ink', theme: 'Theme', off: 'Off' };
       var INK_NEXT = { ink: 'theme', theme: 'off', off: 'ink' };
       var bInk = document.createElement('button'); bInk.type = 'button';
       bInk.className = 'kes-set-tgl full' + (settings.inkFade !== 'off' ? ' on' : '');
-      bInk.textContent = '水墨淡入：' + (INK_LABELS[settings.inkFade] || '纯墨');
+      bInk.textContent = (zh ? '水墨淡入：' : 'Ink Fade: ') + (INK_LABELS[settings.inkFade] || INK_LABELS.ink);
       bInk.onclick = function () {
         settings.inkFade = INK_NEXT[settings.inkFade] || 'ink';
         saveSettings(settings);
@@ -2107,7 +2388,7 @@
       panelEl.appendChild(tgl);
 
       var tip = document.createElement('div'); tip.className = 'kes-set-tip';
-      tip.textContent = '右键滑条区域可随时打开 · Esc 关闭';
+      tip.textContent = zh ? '右键滑条区域可随时打开 · Esc 关闭' : 'Right-click slider to open · Esc to close';
       panelEl.appendChild(tip);
     }
 
@@ -2158,7 +2439,8 @@
   function syncThemeAttributes() {
     var preset = resolveThemePreset();
     var scheme = isLightMode() ? 'light' : 'dark';
-    var sig = preset + ':' + scheme;
+    var lang = isHostUiChinese() ? 'zh' : 'en';
+    var sig = preset + ':' + scheme + ':' + lang;
     var root = document.documentElement;
     if (root) {
       if (root.getAttribute('data-kes-theme') !== preset) root.setAttribute('data-kes-theme', preset);
@@ -2169,6 +2451,13 @@
       updateTriggerTint();
       if (document.getElementById(INK_STYLE_ID)) {
         syncInkStyleActive(true);
+      }
+      if (activeState && activeState.syncLocale) {
+        activeState.syncLocale();
+      }
+      var panel = document.querySelector('[data-testid="model-selector-panel"]');
+      if (panel && panel.isConnected) {
+        mountPermissionsIntoPanel(panel);
       }
       if (settingsPanelEl && settingsPanelRender) {
         settingsPanelRender();
@@ -2488,12 +2777,22 @@
     } catch (_) {}
   }
 
-  function isUiChinese() {
+  function isHostUiChinese() {
     try {
-      if (/[\u4e00-\u9fff]/.test(document.body?.innerText?.slice(0, 400) || '')) return true;
+      var htmlLang = String((document.documentElement && document.documentElement.lang) || '').trim();
+      if (htmlLang) return /^zh/i.test(htmlLang);
     } catch (_) {}
-    var perm = document.querySelector('[data-testid="permissions-selector-trigger"]');
-    return Boolean(perm && /[\u4e00-\u9fff]/.test(perm.textContent || ''));
+    try {
+      if (window.chrome && window.chrome.i18n && typeof window.chrome.i18n.getUILanguage === 'function') {
+        var uiLang = String(window.chrome.i18n.getUILanguage() || '').trim();
+        if (uiLang) return /^zh/i.test(uiLang);
+      }
+    } catch (_) {}
+    try {
+      var navLang = String((navigator && navigator.language) || '').trim();
+      if (navLang) return /^zh/i.test(navLang);
+    } catch (_) {}
+    return false;
   }
 
   function localizePermissionOption(key, rawLabel, rawDesc, zh) {
@@ -2511,8 +2810,8 @@
       turbo: '无限制运行所有命令。',
     };
     return {
-      label: labels[key] || rawLabel,
-      description: descs[key] || rawDesc,
+      label: /[\u4e00-\u9fff]/.test(rawLabel) ? rawLabel : (labels[key] || rawLabel),
+      description: /[\u4e00-\u9fff]/.test(rawDesc) ? rawDesc : (descs[key] || rawDesc),
     };
   }
 
@@ -2546,7 +2845,7 @@
     var locked = trigger.getAttribute('aria-disabled') === 'true' || trigger.disabled === true;
     var triggerAria = trigger.getAttribute('aria-label') || '';
     var triggerText = String(trigger.textContent || '').trim();
-    var zh = /[\u4e00-\u9fff]/.test(triggerText) || isUiChinese();
+    var zh = isHostUiChinese();
     var fiber = getReactFiber(trigger);
     var options = [];
     var seenKeys = new Set();
@@ -2698,7 +2997,7 @@
       btn.setAttribute('aria-pressed', opt.selected ? 'true' : 'false');
       if (isDis) btn.setAttribute('aria-disabled', 'true');
       btn.title = permCtx.locked && permCtx.triggerAria
-        ? (opt.description + '（' + (permCtx.zh ? '智能体运行中不可更改' : 'Cannot change while running') + '）')
+        ? (opt.description + (permCtx.zh ? '（智能体运行中不可更改）' : ' (Cannot change while running)'))
         : opt.description;
 
       var bIco = document.createElement('span');
@@ -2777,7 +3076,6 @@
     var row = document.createElement('div');
     row.className = 'kes-row';
     row.setAttribute('data-tier', '0');
-    row.title = '右键打开样式与水墨设置';
 
     var head = document.createElement('div');
     head.className = 'kes-head';
@@ -2786,7 +3084,6 @@
     titleGrp.className = 'kes-title-grp';
     var titleEl = document.createElement('span');
     titleEl.className = 'kes-title';
-    titleEl.textContent = '推理等级';
     var modelEl = document.createElement('span');
     modelEl.className = 'kes-model';
     titleGrp.appendChild(titleEl);
@@ -2801,8 +3098,16 @@
     dragEl.className = 'kes-drag';
     dragEl.tabIndex = 0;
     dragEl.setAttribute('role', 'slider');
-    dragEl.setAttribute('aria-label', '推理等级');
     dragEl.setAttribute('aria-valuemin', '0');
+
+    function syncLocaleText() {
+      var zhNow = isHostUiChinese();
+      var titleLabel = zhNow ? '推理等级' : 'Reasoning Effort';
+      row.title = zhNow ? '右键打开样式与水墨设置' : 'Right-click for slider & ink settings';
+      titleEl.textContent = titleLabel;
+      dragEl.setAttribute('aria-label', titleLabel);
+    }
+    syncLocaleText();
 
     row.appendChild(head);
     row.appendChild(dragEl);
@@ -2845,92 +3150,17 @@
     var renderCleanup = null;
     var styleRenderer = null;
 
-    var bubs = Array.from({ length: 60 }, function () {
-      return { x: Math.random(), y: Math.random(), r: 1.1 + Math.random() * 2.5, s: 0.45 + Math.random() * 0.9, ph: Math.random() * 6.28, wob: 0.6 + Math.random() * 1.4 };
-    });
-    var pops = [];
     var cesStars = Array.from({ length: 24 }, function () {
       return { x: Math.random(), y: 0.14 + Math.random() * 0.72, r: 0.9 + Math.random() * 1.3, s: 0.35 + Math.random() * 0.55 };
     });
-    var sparks = [];
+    var mfState = { time: 0, tierSmooth: 0, velSmooth: 0 };
 
     function buildStyleDom() {
       if (renderCleanup) { renderCleanup(); renderCleanup = null; }
-      pops.length = 0;
-      sparks.length = 0;
       dragEl.innerHTML = '';
       var sid = settings.style;
 
-      if (sid === 'potion') {
-        var tube = document.createElement('div');
-        tube.className = 'kes-s-potion-tube';
-        var liq = document.createElement('div');
-        liq.className = 'kes-s-potion-liq';
-        var cv = document.createElement('canvas');
-        liq.appendChild(cv);
-        tube.appendChild(liq);
-        var piston = document.createElement('div');
-        piston.className = 'kes-s-potion-piston';
-        dragEl.appendChild(tube);
-        dragEl.appendChild(piston);
-        var ctx2d = cv.getContext('2d');
-        styleRenderer = function (r, v, tier, dt) {
-          var pal = getPalette();
-          var tw = dragEl.clientWidth || 260, th = tube.clientHeight || 24;
-          var cx = 13 + r * (tw - 26);
-          liq.style.width = Math.min(tw, cx + 11) + 'px';
-          liq.style.background = pal.tierGrad[tier];
-          liq.style.boxShadow = tier >= 2 ? '0 0 ' + (tier * 6) + 'px ' + pal.potionGlow : 'none';
-          piston.style.left = cx + 'px';
-          piston.style.transform = 'translate(-50%,-50%)';
-          piston.style.borderColor = pal.tierCol[tier];
-          cv.style.width = tw + 'px';
-          cv.style.height = th + 'px';
-          var dim = syncCanvasDpr(cv, ctx2d, tw, th);
-          var w = dim.w, h = dim.h;
-          ctx2d.clearRect(0, 0, w, h);
-          if (tier >= 2) {
-            var heat = ctx2d.createLinearGradient(0, h, 0, 0);
-            heat.addColorStop(0, tier === 3 ? pal.potionHeat3 : pal.potionHeat2);
-            heat.addColorStop(1, 'transparent');
-            ctx2d.fillStyle = heat;
-            ctx2d.fillRect(0, 0, w, h);
-          }
-          var cnt = [4, 14, 34, 58][tier], spd = [0.14, 0.65, 1.85, 3.8][tier], wobA = [0.4, 1.2, 2.4, 3.8][tier], szM = [0.68, 0.85, 1.05, 1.22][tier];
-          for (var i = 0; i < cnt; i++) {
-            var b = bubs[i];
-            b.y -= b.s * spd * dt;
-            if (b.y < -0.1) {
-              if (tier >= 2 && pops.length < 28) {
-                for (var k = 0; k < (tier === 3 ? 3 : 2); k++) pops.push({ x: b.x * w, y: 2.5, vx: (Math.random() - 0.5) * 32, vy: 8 + Math.random() * 16, life: 1, r: 0.9 + Math.random() * 1.1 });
-              }
-              b.y = 1.05 + Math.random() * 0.25; b.x = Math.random();
-            }
-            var bx = b.x * w + Math.sin(animTime * (4 + tier * 5) * b.wob + b.ph) * wobA;
-            var by = b.y * h;
-            var br = b.r * szM * (0.65 + (1 - b.y) * 0.5);
-            ctx2d.beginPath(); ctx2d.arc(bx, by, br, 0, 6.283);
-            ctx2d.fillStyle = tier === 3 ? pal.potionBubFill3 : pal.potionBubFill2;
-            ctx2d.fill();
-            ctx2d.lineWidth = tier === 3 ? 1.1 : 0.85;
-            ctx2d.strokeStyle = tier === 3 ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.58)';
-            ctx2d.stroke();
-            if (br >= 1.6) {
-              ctx2d.fillStyle = 'rgba(255,255,255,0.92)';
-              ctx2d.beginPath(); ctx2d.arc(bx - br * 0.34, by - br * 0.34, Math.max(0.55, br * 0.26), 0, 6.283); ctx2d.fill();
-            }
-          }
-          for (var p = pops.length - 1; p >= 0; p--) {
-            var pk = pops[p]; pk.x += pk.vx * dt; pk.y += pk.vy * dt; pk.life -= dt * 3.8;
-            if (pk.life <= 0) { pops.splice(p, 1); continue; }
-            ctx2d.globalAlpha = pk.life; ctx2d.fillStyle = '#fff';
-            ctx2d.beginPath(); ctx2d.arc(pk.x, pk.y, pk.r, 0, 6.283); ctx2d.fill();
-          }
-          ctx2d.globalAlpha = 1;
-          ctx2d.fillStyle = tier === 3 ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.18)';
-          ctx2d.fillRect(4, 2, Math.max(0, w - 8), tier === 3 ? 2.4 : 1.6);
-        };
-      } else if (sid === 'claude') {
+      if (sid === 'claude') {
         var trk = document.createElement('div'); trk.className = 'kes-s-cld-track';
         var cvC = document.createElement('canvas'); cvC.style.zIndex = '2';
         var dots = document.createElement('div'); dots.className = 'kes-s-cld-dots';
@@ -3014,141 +3244,98 @@
             ctxX.globalAlpha = 1;
           }
         };
-      } else if (sid === 'arc') {
-        var cvA = document.createElement('canvas');
-        var rgA = document.createElement('div'); rgA.className = 'kes-s-arc-ring'; rgA.appendChild(document.createElement('i'));
-        dragEl.appendChild(cvA); dragEl.appendChild(rgA);
-        var ctxA = cvA.getContext('2d'), arcSp = [];
-        styleRenderer = function (r, v, tier, dt) {
-          var pal = getPalette();
-          var dimA = syncCanvasDpr(cvA, ctxA, dragEl.clientWidth || 240, dragEl.clientHeight || 30);
-          var w = dimA.w, h = dimA.h;
-          var xEnd = 11 + r * (w - 22);
-          rgA.style.left = xEnd + 'px';
-          rgA.style.transform = 'translate(-50%,-50%) scale(' + (tier === 3 ? 1 + Math.sin(animTime * 12) * 0.06 : 1) + ')';
-          rgA.style.borderColor = tier === 3 ? pal.arcPeakCol : pal.tierCol[tier];
-          rgA.style.boxShadow = tier >= 1 ? '0 0 ' + (8 + tier * 5) + 'px ' + pal.tierCol[tier] : 'none';
-          rgA.firstChild.style.background = tier === 3 ? pal.arcPeakCol : pal.tierCol[tier];
-          ctxA.clearRect(0, 0, w, h);
-          ctxA.strokeStyle = pal.arcTrack; ctxA.lineWidth = 3.5; ctxA.lineCap = 'round';
-          ctxA.beginPath(); ctxA.moveTo(11, h / 2); ctxA.lineTo(w - 11, h / 2); ctxA.stroke();
-          var drawW = function (amp, freq, spd, col, lw, jit) {
-            ctxA.strokeStyle = col; ctxA.lineWidth = lw; ctxA.beginPath();
-            for (var i = 0; i <= 36; i++) {
-              var u = i / 36, x = 11 + u * (xEnd - 11), env = Math.sin(u * Math.PI);
-              var y = h / 2 + Math.sin(u * freq - animTime * spd) * amp * env + (jit ? Math.sin(i * 19.3 + animTime * 42) * jit * env : 0);
-              i === 0 ? ctxA.moveTo(x, y) : ctxA.lineTo(x, y);
-            }
-            ctxA.stroke();
-          };
-          if (tier === 0) drawW(0.5, 6, 1.5, pal.arcBase, 2.4, 0);
-          else if (tier === 1) drawW(3.0, 10, 4.5, pal.arcWave1, 2.6, 0);
-          else if (tier === 2) { drawW(5.0, 14, 8.5, pal.arcWave2, 2.2, 0); drawW(4.2, 18, -10, pal.arcWave2Sub, 2.0, 0.7); }
-          else {
-            ctxA.shadowColor = pal.arcWave3Glow; ctxA.shadowBlur = pal.arcShadowBlur;
-            drawW(6.8, 22, 16, pal.arcWave3Main, 2.4, 2.8); drawW(5.0, 28, -20, pal.arcSubCol, 1.3, 4.0);
-            ctxA.shadowBlur = 0;
-            if (arcSp.length < 36) {
-              arcSp.push({ x: xEnd - Math.random() * 34, y: h / 2 + (Math.random() - 0.5) * 12, vx: (Math.random() - 0.5) * 34, vy: (Math.random() - 0.5) * 34, life: 1 });
-            }
-          }
-          for (var i = arcSp.length - 1; i >= 0; i--) {
-            var sp = arcSp[i]; sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.life -= dt * 2.8;
-            if (sp.life <= 0) { arcSp.splice(i, 1); continue; }
-            ctxA.globalAlpha = sp.life; ctxA.fillStyle = pal.arcSparkCol; ctxA.fillRect(sp.x, sp.y, 2, 2);
-          }
-          ctxA.globalAlpha = 1;
-        };
-      } else if (sid === 'rings') {
-        var railR = document.createElement('div'); railR.className = 'kes-s-rings-rail';
-        var dts = document.createElement('div'); dts.className = 'kes-s-rings-dots';
-        var arr = [];
-        for (var ri = 0; ri < 13; ri++) { var it = document.createElement('i'); dts.appendChild(it); arr.push(it); }
-        var knR = document.createElement('div'); knR.className = 'kes-s-rings-knob'; knR.appendChild(document.createElement('span'));
-        dragEl.appendChild(railR); dragEl.appendChild(dts); dragEl.appendChild(knR);
-        styleRenderer = function (r, v, tier) {
-          var pal = getPalette();
-          var col = tier === 0 ? pal.ringsCol0 : (tier === 3 ? pal.ringsCol3 : pal.tierCol[tier]);
-          knR.style.left = 'calc(14px + ' + r + ' * (100% - 28px))';
-          knR.style.color = col;
-          var pls = tier === 0 ? 1 : 1 + Math.sin(animTime * (2.8 + tier * 3.2)) * (0.02 + tier * 0.013);
-          knR.style.transform = 'translate(-50%,-50%) scale(' + Math.min(1.06, pls) + ')';
-          knR.style.filter = tier >= 2 ? 'drop-shadow(0 0 ' + (tier * 3) + 'px ' + col + ')' : 'none';
-          for (var i = 0; i < arr.length; i++) {
-            var d = arr[i];
-            var dotRatio = i / (arr.length - 1);
-            var dist = Math.abs(dotRatio - r);
-            if (dist < 0.04) {
-              d.style.opacity = '0';
-              continue;
-            }
-            d.style.opacity = dist < 0.072 ? String(((dist - 0.04) / 0.032).toFixed(2)) : '1';
-            if (dotRatio <= r + 0.01) {
-              var wv = tier === 0 ? 0 : Math.max(0, Math.sin(i * 0.72 - animTime * (2.8 + tier * 3.8)));
-              var baseCol = tier === 0 ? pal.ringsDot0 : (tier === 1 ? pal.ringsDot1 : pal.ringsGrad13[i]);
-              var sc = 0.94 + wv * (0.08 + tier * 0.05);
-              d.style.transform = 'rotate(45deg) scale(' + sc + ')';
-              d.style.background = (tier === 3 && wv > 0.82) ? pal.ringsDotPeak : baseCol;
-              d.style.borderColor = 'transparent';
-              d.style.boxShadow = tier >= 2 ? '0 0 ' + (3 + wv * 5) + 'px ' + baseCol : 'none';
-            } else {
-              d.style.transform = 'rotate(45deg) scale(0.84)';
-              d.style.background = pal.ringsUnlitBg;
-              d.style.borderColor = pal.ringsUnlitBorder;
-              d.style.boxShadow = 'none';
-            }
-          }
-        };
-      } else if (sid === 'nebula') {
-        var cvN = document.createElement('canvas');
-        var trN = document.createElement('div'); trN.className = 'kes-s-neb-track';
-        var flN = document.createElement('div'); flN.className = 'kes-s-neb-fill'; trN.appendChild(flN);
-        var thN = document.createElement('div'); thN.className = 'kes-s-neb-thumb';
-        thN.innerHTML = '<svg width="11" height="11" viewBox="0 0 12 12"><path d="M6 0.4L7.5 4.5L11.6 6L7.5 7.5L6 11.6L4.5 7.5L0.4 6L4.5 4.5Z" fill="#fff"/></svg>';
-        dragEl.appendChild(cvN); dragEl.appendChild(trN); dragEl.appendChild(thN);
-        var ctxN = cvN.getContext('2d');
-        styleRenderer = function (r, v, tier, dt) {
-          var pal = getPalette();
-          var dimN = syncCanvasDpr(cvN, ctxN, dragEl.clientWidth || 240, dragEl.clientHeight || 32);
-          var w = dimN.w, h = dimN.h;
-          var cx = 11 + r * (w - 22);
-          flN.style.width = cx + 'px'; flN.style.background = pal.tierGrad[tier];
-          thN.style.left = cx + 'px';
-          thN.style.background = pal.nebulaThumb[tier];
-          thN.style.boxShadow = tier === 0 ? 'none' : '0 0 ' + (8 + tier * 6) + 'px ' + pal.tierCol[tier];
-          thN.style.transform = 'translate(-50%,-50%) rotate(' + (animTime * [0, 30, 110, 260][tier]) + 'deg) scale(' + (0.9 + tier * 0.06) + ')';
-          var starPath = thN.querySelector('path');
-          if (starPath) starPath.setAttribute('fill', pal.nebulaStarFill);
-          var sc = [0, 0.35, 1.2, 2.8][tier];
-          if (Math.random() < sc && sparks.length < 48) {
-            for (var k = 0; k < Math.ceil(sc) && sparks.length < 48; k++) {
-              sparks.push({ x: cx, y: h / 2 + (Math.random() - 0.5) * 10, vx: -15 - Math.random() * 25 * tier, vy: (Math.random() - 0.5) * (12 + tier * 10), life: 1, r: 1.1 + Math.random() * (0.9 + tier * 0.5), col: tier === 3 && Math.random() < 0.35 ? pal.nebulaSparkPeak : pal.tierCol[tier] });
-            }
-          }
-          ctxN.clearRect(0, 0, w, h);
-          for (var i = sparks.length - 1; i >= 0; i--) {
-            var sp = sparks[i]; sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.life -= dt * 1.8;
-            if (sp.life <= 0) { sparks.splice(i, 1); continue; }
-            ctxN.globalAlpha = sp.life; ctxN.fillStyle = sp.col;
-            ctxN.beginPath(); ctxN.arc(sp.x, sp.y, sp.r * sp.life, 0, 6.283); ctxN.fill();
-          }
-          ctxN.globalAlpha = 1;
-        };
       } else {
-        var trJ = document.createElement('div'); trJ.className = 'kes-s-jel-track';
-        var glJ = document.createElement('div'); glJ.className = 'kes-s-jel-glow'; trJ.appendChild(glJ);
-        var knJ = document.createElement('div'); knJ.className = 'kes-s-jel-knob';
-        dragEl.appendChild(trJ); dragEl.appendChild(knJ);
-        styleRenderer = function (r, v, tier) {
+        var mfStyleIdx = typeof MF_STYLE_INDEX[sid] === 'number' ? MF_STYLE_INDEX[sid] : 0;
+        var trkM = document.createElement('div'); trkM.className = 'kes-s-mf-track';
+        var dotsM = document.createElement('div'); dotsM.className = 'kes-s-mf-dots';
+        for (var dmi = 0; dmi < Math.max(2, curProfile.levels.length); dmi++) dotsM.appendChild(document.createElement('i'));
+        var eng = ensureMfEngine();
+        var fallbackCv = null;
+        var fallbackCtx = null;
+        if (eng && eng.canvas) {
+          trkM.appendChild(eng.canvas);
+        } else {
+          fallbackCv = document.createElement('canvas');
+          fallbackCtx = fallbackCv.getContext('2d');
+          trkM.appendChild(fallbackCv);
+        }
+        trkM.appendChild(dotsM);
+        dragEl.appendChild(trkM);
+        mfState.tierSmooth = Math.max(0, Math.min(1, (lastTierIdx >= 0 ? lastTierIdx : 0) / 3));
+        mfState.velSmooth = 0;
+        renderCleanup = function () {
+          if (mfEngine && mfEngine.canvas && mfEngine.canvas.parentNode === trkM) {
+            trkM.removeChild(mfEngine.canvas);
+          }
+        };
+        styleRenderer = function (r, v, tier, dt) {
           var pal = getPalette();
-          glJ.style.width = 'calc(15px + ' + r + ' * (100% - 30px))'; glJ.style.background = pal.tierGrad[tier];
-          knJ.style.left = 'calc(15px + ' + r + ' * (100% - 30px))';
-          var br = tier === 0 ? 1 : 1 + Math.sin(animTime * (2.5 + tier * 3)) * (0.02 + tier * 0.025);
-          var sx = (1 + Math.min(0.42, Math.abs(v) * 0.22)) * br;
-          var sy = (1 / Math.sqrt(1 + Math.min(0.42, Math.abs(v) * 0.22))) * br;
-          knJ.style.transform = 'translate(-50%,-50%) scale(' + sx + ',' + sy + ')';
-          knJ.style.background = pal.jellyKnob[tier];
-          knJ.style.boxShadow = tier === 0 ? 'none' : '0 0 ' + (8 + tier * 7) + 'px ' + pal.tierCol[tier];
+          var mfMap = (pal.mf && pal.mf[sid]) || (pal.mf && pal.mf.slosh) || {
+            bg: '#10131b', c1: '#040819', c2: '#061645', c3: '#0f3db2', c4: '#4794ff', c5: '#c7e6ff',
+          };
+          var pad = STYLE_PAD[sid] || 28;
+          var w = dragEl.clientWidth || 260;
+          var h = trkM.clientHeight || 28;
+          var cx = pad + r * Math.max(1, w - pad * 2);
+
+          var tierTarget = Math.max(0, Math.min(1, tier / 3));
+          var smoothStep = Math.min(1, dt * 8.5);
+          mfState.tierSmooth += (tierTarget - mfState.tierSmooth) * smoothStep;
+          var velClamped = Math.max(-1, Math.min(1, v * 0.24));
+          mfState.velSmooth += (velClamped - mfState.velSmooth) * Math.min(1, dt * 11.0);
+
+          var tierSpd = [0.35, 0.85, 1.70, 2.85][tier] || 0.85;
+          var dragBoost = 1 + Math.min(1.4, Math.abs(mfState.velSmooth) * 1.15);
+          mfState.time += dt * tierSpd * dragBoost;
+          if (mfState.time > 10000) mfState.time -= 10000;
+
+          var liveEng = ensureMfEngine();
+          if (liveEng && liveEng.gl && liveEng.canvas) {
+            if (liveEng.canvas.parentNode !== trkM) trkM.insertBefore(liveEng.canvas, dotsM);
+            var dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+            var bw = Math.max(1, Math.round(w * dpr));
+            var bh = Math.max(1, Math.round(h * dpr));
+            if (liveEng.canvas.width !== bw || liveEng.canvas.height !== bh) {
+              liveEng.canvas.width = bw;
+              liveEng.canvas.height = bh;
+            }
+            var gl = liveEng.gl;
+            var u = liveEng.uniforms;
+            gl.viewport(0, 0, bw, bh);
+            gl.useProgram(liveEng.prog);
+            gl.uniform2f(u.uRes, bw, bh);
+            gl.uniform1f(u.uDpr, dpr);
+            gl.uniform1f(u.uTime, mfState.time);
+            gl.uniform1f(u.uFront, cx / Math.max(1, w));
+            gl.uniform1f(u.uTier, mfState.tierSmooth);
+            gl.uniform1f(u.uVel, mfState.velSmooth);
+            gl.uniform1f(u.uStyle, mfStyleIdx);
+            gl.uniform1f(u.uLight, isLightMode() ? 1.0 : 0.0);
+            var bg3 = parseHexRgb01(mfMap.bg);
+            var c1 = parseHexRgb01(mfMap.c1);
+            var c2 = parseHexRgb01(mfMap.c2);
+            var c3 = parseHexRgb01(mfMap.c3);
+            var c4 = parseHexRgb01(mfMap.c4);
+            var c5 = parseHexRgb01(mfMap.c5);
+            gl.uniform3f(u.uBg, bg3[0], bg3[1], bg3[2]);
+            gl.uniform3f(u.uC1, c1[0], c1[1], c1[2]);
+            gl.uniform3f(u.uC2, c2[0], c2[1], c2[2]);
+            gl.uniform3f(u.uC3, c3[0], c3[1], c3[2]);
+            gl.uniform3f(u.uC4, c4[0], c4[1], c4[2]);
+            gl.uniform3f(u.uC5, c5[0], c5[1], c5[2]);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          } else if (fallbackCv && fallbackCtx) {
+            var dimF = syncCanvasDpr(fallbackCv, fallbackCtx, w, h);
+            fallbackCtx.fillStyle = mfMap.bg;
+            fallbackCtx.fillRect(0, 0, dimF.w, dimF.h);
+            var g = fallbackCtx.createLinearGradient(0, 0, Math.max(1, cx + 10), 0);
+            g.addColorStop(0, mfMap.c1);
+            g.addColorStop(0.55, mfMap.c3);
+            g.addColorStop(0.92, mfMap.c4);
+            g.addColorStop(1, mfMap.c5);
+            fallbackCtx.fillStyle = g;
+            fallbackCtx.fillRect(0, 0, Math.min(dimF.w, cx + 4), dimF.h);
+          }
         };
       }
     }
@@ -3454,6 +3641,7 @@
       section: section,
       ctx: ctx,
       syncProfile: syncProfile,
+      syncLocale: syncLocaleText,
       rebuildStyle: buildStyleDom,
       step: function (dt) {
         var k = dragging ? 380 : 210, d = dragging ? 26 : 16;
@@ -3896,7 +4084,7 @@
   if (document.documentElement) {
     themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class', 'style', 'data-kuromi-theme-preset'],
+      attributeFilter: ['lang', 'class', 'style', 'data-kuromi-theme-preset'],
     });
   }
   if (document.body) {
@@ -4013,6 +4201,7 @@
       }
       boundPanelHandlers.length = 0;
       if (inkEngine && inkEngine.destroy) inkEngine.destroy();
+      destroyMfEngine();
       if (document.documentElement) {
         document.documentElement.removeAttribute('data-kes-ink');
         document.documentElement.removeAttribute('data-kes-theme');

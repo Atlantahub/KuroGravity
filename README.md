@@ -8,7 +8,7 @@
 
 *A customizable theme, metrics & account hot-switch suite for Antigravity with modular indicators — aesthetics are subjective; it's your call, not mine.*
 
-![Version](https://img.shields.io/badge/Version-2.3.1-7c4ddb?style=flat-square)
+![Version](https://img.shields.io/badge/Version-2.4.0-7c4ddb?style=flat-square)
 ![Themes](https://img.shields.io/badge/Themes-Kuromi%20%2F%20Claude-d97757?style=flat-square)
 ![Indicators](https://img.shields.io/badge/Indicators-8%20Styles-10b981?style=flat-square)
 ![License](https://img.shields.io/badge/License-GPL--3.0--only-5e4398?style=flat-square)
@@ -50,7 +50,8 @@ https://github.com/user-attachments/assets/29f04184-591b-4369-a1a3-e85b27f504a1
 
 - **双风格预设随心切换**：内置 **Kuromi**（浅/深双色柔雾紫晶毛玻璃）与 **Claude**（零模糊暖炭/暖米建筑棱角 + 赤陶橙）双套预设，连同浮动面板、账号下拉与实时会话卡片均全链路自动跟随主题配色。
 - **侧边栏会话四态动效**：项目选中焦点圆弧、对话中点阵流光、对话完成未读脉冲圆点提醒、已读闲置态自动切换。
-- **零侵入 CDP 即时汉化**：零 `app.asar` 修改，内置 4,500+ 条无损去重词库与自定义词典（`custom-dict.json`），支持中文 / English 秒切无需重启，并严格隔离插件自身 Shadow DOM 避免误译。
+- **原生多语言自动解锁与双语联动**：移除旧版第三方 DOM 汉化词典，纯 CDP 重启自动解锁 Antigravity 原生多语言引擎（不强锁语种，直接在「外观 → 显示语言」自由切换 30 种官方语言），KuroGravity 浮窗、工作台、推理滑条与设置面板全链路实时跟随宿主语言。
+- **内置项目工作台与分屏对话（`Alt+W`）**：顶栏动态滑块一键切换「对话 / 工作台」，全景总览多项目实时用量、支持 Fork 对话识别与安全删除，点击即出原生分屏对话，并支持按项目/单会话独立配置「折甲楔 · SunderWedge」路由策略与 7 层自愈巡检。
 
 ---
 

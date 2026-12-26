@@ -375,6 +375,13 @@
   flex-shrink: 0;
 }
 
+.telemetry-matrix-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .telemetry-matrix {
   display: grid;
   grid-template-columns: repeat(var(--matrix-cols, 4), minmax(0, 1fr));
@@ -410,6 +417,110 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 全链路 5 段耗时归因条（折甲楔 | 代理握手 | 上游预填 | 模型思考 | 流式输出） */
+.wm-gw-waterfall-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel);
+}
+
+.wm-gw-waterfall-card[hidden] {
+  display: none !important;
+}
+
+.wm-gw-wf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+}
+
+.wm-gw-wf-title {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.wm-gw-wf-meta {
+  color: var(--metric-ok);
+  font-size: var(--fs-xs);
+}
+
+.wm-gw-wf-bar {
+  display: flex;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--border-hairline) 75%, transparent);
+  gap: 1px;
+}
+
+.wm-gw-seg {
+  height: 100%;
+  transition: width 0.28s ease;
+}
+
+.wm-gw-seg.seg-plugin,
+.wm-gw-dot.seg-plugin {
+  background: #10b981;
+}
+
+.wm-gw-seg.seg-proxy,
+.wm-gw-dot.seg-proxy {
+  background: #38bdf8;
+}
+
+.wm-gw-seg.seg-upstream,
+.wm-gw-dot.seg-upstream {
+  background: #a78bfa;
+}
+
+.wm-gw-seg.seg-think,
+.wm-gw-dot.seg-think {
+  background: #f59e0b;
+}
+
+.wm-gw-seg.seg-stream,
+.wm-gw-dot.seg-stream {
+  background: #94a3b8;
+}
+
+.wm-gw-wf-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: var(--fs-xs);
+}
+
+.wm-gw-wf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.wm-gw-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.wm-gw-chip-k {
+  color: var(--text-secondary);
+}
+
+.wm-gw-chip-v {
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .cell-value.accent-speed,

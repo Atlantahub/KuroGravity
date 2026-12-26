@@ -891,7 +891,7 @@ export const DEFAULT_PROMPT_CACHE_DESKTOP_NOTIFY = false;
 export const PROMPT_CACHE_FAMILIES = Object.freeze(['Claude', 'Gemini', 'GPT', 'Other']);
 export const DEFAULT_PROMPT_CACHE_FAMILY_TTL_SEC = Object.freeze({
   Claude: 300,
-  Gemini: 300,
+  Gemini: 210,
   GPT: 300,
   Other: 0,
 });
@@ -899,6 +899,7 @@ export const PROMPT_CACHE_TTL_PRESET_SECONDS = Object.freeze([
   0,
   120,
   180,
+  210,
   240,
   300,
   480,
