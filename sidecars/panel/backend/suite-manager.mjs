@@ -44,7 +44,7 @@ function readPluginMeta() {
   }
   const raw = loadJson(PLUGIN_MANIFEST_FILE, {});
   const meta = {
-    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.4.0',
+    version: typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : '2.4.1',
     displayName:
       typeof raw?.displayName === 'string' && raw.displayName.trim()
         ? raw.displayName.trim()

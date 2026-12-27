@@ -4,7 +4,7 @@
   var VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '2.4.0';
+      : '2.4.1';
   var GLOBAL_KEY = '__KUROMI_SUITE_WORKBENCH__';
   var TOPBAR_HOST_ID = 'kurogravity-workbench-topbar-switch';
   var SHELL_HOST_ID = 'kurogravity-workbench-shell';

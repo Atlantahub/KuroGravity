@@ -28,7 +28,7 @@
   const PLUGIN_VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '2.4.0';
+      : '2.4.1';
   window.__AGY_CODEX_THEME_VERSION__ = PLUGIN_VERSION;
 
   const VALID_RUNNING_EFFECTS = new Set(['webgl-flame', 'embers', 'apple-glow', 'voice-glow', 'frosted-rays', 'off']);

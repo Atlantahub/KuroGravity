@@ -587,6 +587,7 @@ const KuromiSuiteGeneralView = defineComponent({
           window.dispatchEvent(new CustomEvent('kurogravity:theme-change'));
         }
         syncAppearanceVisibility();
+        syncBackdropPreview();
         void submitSuiteConfigPatch({ themeEnabled: next }, () => {
           draftThemeEnabled = prev;
           if (typeof window !== 'undefined') {
@@ -595,6 +596,7 @@ const KuromiSuiteGeneralView = defineComponent({
           }
           themeSwitch.setChecked(prev);
           syncAppearanceVisibility();
+          syncBackdropPreview();
         });
       },
     });
@@ -619,10 +621,12 @@ const KuromiSuiteGeneralView = defineComponent({
         draftRunningEffect = next;
         runningEffectSelect.setProps({ modelValue: next });
         syncAppearanceVisibility();
+        syncBackdropPreview({ focus: next === 'off' ? undefined : 'running' });
         void submitSuiteConfigPatch({ runningEffect: next }, () => {
           draftRunningEffect = prev;
           runningEffectSelect.setProps({ modelValue: prev });
           syncAppearanceVisibility();
+          syncBackdropPreview();
         });
       },
     });
@@ -636,13 +640,16 @@ const KuromiSuiteGeneralView = defineComponent({
       formatValue: (v) => v.toFixed(2),
       onInput: (nextVal) => {
         draftRunningEffectIntensity = nextVal;
+        syncBackdropPreview({ focus: 'running' });
       },
       onCommit: (nextVal) => {
         const prev = latestSuiteStatus?.config?.runningEffectIntensity ?? 1.0;
         draftRunningEffectIntensity = nextVal;
+        syncBackdropPreview({ focus: 'running' });
         void submitSuiteConfigPatch({ runningEffectIntensity: nextVal }, () => {
           draftRunningEffectIntensity = normalizeRunningEffectIntensityClient(prev);
           intensitySliderCtrl.setValue(draftRunningEffectIntensity);
+          syncBackdropPreview();
         });
       },
     });
@@ -656,13 +663,16 @@ const KuromiSuiteGeneralView = defineComponent({
       formatValue: (v) => `${Math.round(v)}px`,
       onInput: (nextVal) => {
         draftRunningEffectRange = nextVal;
+        syncBackdropPreview({ focus: 'running' });
       },
       onCommit: (nextVal) => {
         const prev = latestSuiteStatus?.config?.runningEffectRange ?? 220;
         draftRunningEffectRange = nextVal;
+        syncBackdropPreview({ focus: 'running' });
         void submitSuiteConfigPatch({ runningEffectRange: nextVal }, () => {
           draftRunningEffectRange = normalizeRunningEffectRangeClient(prev);
           rangeSliderCtrl.setValue(draftRunningEffectRange);
+          syncBackdropPreview();
         });
       },
     });
@@ -673,9 +683,11 @@ const KuromiSuiteGeneralView = defineComponent({
       onToggle: (next) => {
         const prev = !next;
         draftInnerFlameEnabled = next;
+        syncBackdropPreview({ focus: next ? 'running' : undefined });
         void submitSuiteConfigPatch({ innerFlameEnabled: next }, () => {
           draftInnerFlameEnabled = prev;
           innerFlameSwitch.setChecked(prev);
+          syncBackdropPreview();
         });
       },
     });
@@ -686,9 +698,11 @@ const KuromiSuiteGeneralView = defineComponent({
       onToggle: (next) => {
         const prev = !next;
         draftIdleDitherBeamEnabled = next;
+        syncBackdropPreview({ focus: next ? 'idle' : undefined });
         void submitSuiteConfigPatch({ idleDitherBeamEnabled: next }, () => {
           draftIdleDitherBeamEnabled = prev;
           idleDitherBeamSwitch.setChecked(prev);
+          syncBackdropPreview();
         });
       },
     });
@@ -699,9 +713,11 @@ const KuromiSuiteGeneralView = defineComponent({
       onToggle: (next) => {
         const prev = !next;
         draftComposerSnowEnabled = next;
+        syncBackdropPreview();
         void submitSuiteConfigPatch({ composerSnowEnabled: next }, () => {
           draftComposerSnowEnabled = prev;
           composerSnowSwitch.setChecked(prev);
+          syncBackdropPreview();
         });
       },
     });
@@ -745,6 +761,7 @@ const KuromiSuiteGeneralView = defineComponent({
             );
           }
           renderPerfModeButtons();
+          syncBackdropPreview();
           void submitSuiteConfigPatch({ performanceMode: def.value }, () => {
             draftPerformanceMode = prev;
             if (typeof window !== 'undefined') {
@@ -756,6 +773,7 @@ const KuromiSuiteGeneralView = defineComponent({
               );
             }
             renderPerfModeButtons();
+            syncBackdropPreview();
           });
         },
       });
@@ -824,6 +842,8 @@ const KuromiSuiteGeneralView = defineComponent({
     const nativeState = bridge.read();
     let draftThemeMode = nativeState.themeMode;
     let draftContrast = nativeState.contrast;
+    let draftTypeface = nativeState.typeface || 'google-sans';
+    let draftFontSize = Number(nativeState.fontSize) || 14;
     let draftVerboseSteps = Boolean(nativeState.verboseConversationSteps);
     let draftConversationWidth = nativeState.conversationWidth || 1;
     let draftScreenReaderMode = Boolean(nativeState.screenReaderMode);
@@ -928,12 +948,14 @@ const KuromiSuiteGeneralView = defineComponent({
           const prev = draftContrast;
           draftContrast = def.value;
           renderContrastButtons();
+          syncBackdropPreview();
           try {
             await bridge.setContrast(def.value);
             props?.onHostAppearanceChange?.();
           } catch (err) {
             draftContrast = prev;
             renderContrastButtons();
+            syncBackdropPreview();
             notifyFeedback(err?.message || t('settings.saveFailed'), 2400);
           }
         },
@@ -1024,11 +1046,13 @@ const KuromiSuiteGeneralView = defineComponent({
     const fontSelect = CustomSelect({
       className: 'ks-custom-select',
       ariaLabel: t('settings.suite.fontFamilyLabel'),
-      modelValue: nativeState.typeface || 'google-sans',
+      modelValue: draftTypeface,
       options: fontOptions,
       onUpdateModelValue: (val) => {
         const cleanVal = String(val || 'google-sans');
+        draftTypeface = cleanVal;
         fontSelect.setProps({ modelValue: cleanVal });
+        syncBackdropPreview();
         bridge.setTypeface(cleanVal);
         setTimeout(() => props?.onHostAppearanceChange?.(), 50);
       },
@@ -1042,11 +1066,13 @@ const KuromiSuiteGeneralView = defineComponent({
     const fontSizeSelect = CustomSelect({
       className: 'ks-custom-select',
       ariaLabel: t('settings.suite.fontSizeLabel'),
-      modelValue: String(nativeState.fontSize || 14),
+      modelValue: String(draftFontSize),
       options: fontSizeOptions,
       onUpdateModelValue: async (val) => {
         const nextSize = Number(val) || 14;
+        draftFontSize = nextSize;
         fontSizeSelect.setProps({ modelValue: String(nextSize) });
+        syncBackdropPreview();
         try {
           await bridge.setFontSize(nextSize);
           props?.onHostAppearanceChange?.();
@@ -1111,18 +1137,41 @@ const KuromiSuiteGeneralView = defineComponent({
       return true;
     }
 
-    const backdropPreviewCard = createBackdropPreviewCard({
-      preset: draftThemePreset,
-      isDark: resolvePreviewIsDark(),
-      backdropStyle: draftCanvasBackdrop,
-    });
-
-    function syncBackdropPreview() {
-      backdropPreviewCard.update({
+    function buildPreviewSnapshot() {
+      return {
+        themeEnabled: draftThemeEnabled,
         preset: draftThemePreset,
         isDark: resolvePreviewIsDark(),
         backdropStyle: draftCanvasBackdrop,
-      });
+        runningEffect: draftRunningEffect,
+        runningEffectIntensity: draftRunningEffectIntensity,
+        runningEffectRange: draftRunningEffectRange,
+        innerFlameEnabled: draftInnerFlameEnabled,
+        idleDitherBeamEnabled: draftIdleDitherBeamEnabled,
+        composerSnowEnabled: draftComposerSnowEnabled,
+        performanceMode: draftPerformanceMode,
+        contrast: draftContrast,
+        typeface: draftTypeface,
+        fontSize: draftFontSize,
+        workbenchEnabled: draftWorkbenchEnabled,
+        forceTurboEnabled: draftForceTurboEnabled,
+        verboseConversationSteps: draftVerboseSteps,
+        conversationWidth: draftConversationWidth,
+        screenReaderMode: draftScreenReaderMode,
+        effortSliderEnabled: draftEffortEnabled,
+        modelSelectorPosition: draftModelSelectorPos,
+        effortSliderStyle: draftEffortStyle,
+        effortSliderInkFade: draftEffortInkFade,
+        effortSliderShake: draftEffortShake,
+        effortSliderTintTrigger: draftEffortTintTrigger,
+        composerQuotaBarStyle: draftComposerQuotaBarStyle,
+      };
+    }
+
+    const backdropPreviewCard = createBackdropPreviewCard(buildPreviewSnapshot());
+
+    function syncBackdropPreview(opts) {
+      backdropPreviewCard.update(buildPreviewSnapshot(), opts);
     }
 
     const rowThemePreset = createSettingRow({
@@ -1165,7 +1214,6 @@ const KuromiSuiteGeneralView = defineComponent({
           rowThemePreset.el,
           rowNativeTheme.el,
           rowCanvasBackdrop.el,
-          backdropPreviewCard.el,
           rowContrast.el,
           rowFontFamily.el,
           rowFontSize.el,
@@ -1202,12 +1250,14 @@ const KuromiSuiteGeneralView = defineComponent({
           const prev = draftVerboseSteps;
           draftVerboseSteps = def.value;
           renderStepDetailButtons();
+          syncBackdropPreview({ focus: 'chat' });
           try {
             await bridge.setVerboseConversationSteps(def.value);
             props?.onHostAppearanceChange?.();
           } catch (err) {
             draftVerboseSteps = prev;
             renderStepDetailButtons();
+            syncBackdropPreview();
             notifyFeedback(err?.message || t('settings.saveFailed'), 2400);
           }
         },
@@ -1247,12 +1297,14 @@ const KuromiSuiteGeneralView = defineComponent({
           const prev = draftConversationWidth;
           draftConversationWidth = def.value;
           renderConversationWidthButtons();
+          syncBackdropPreview({ focus: 'chat' });
           try {
             await bridge.setConversationWidth(def.value);
             props?.onHostAppearanceChange?.();
           } catch (err) {
             draftConversationWidth = prev;
             renderConversationWidthButtons();
+            syncBackdropPreview();
             notifyFeedback(err?.message || t('settings.saveFailed'), 2400);
           }
         },
@@ -1267,12 +1319,14 @@ const KuromiSuiteGeneralView = defineComponent({
       onToggle: async (next) => {
         const prev = !next;
         draftScreenReaderMode = next;
+        syncBackdropPreview();
         try {
           await bridge.setScreenReaderMode(next);
           props?.onHostAppearanceChange?.();
         } catch (err) {
           draftScreenReaderMode = prev;
           screenReaderSwitch.setChecked(prev);
+          syncBackdropPreview();
           notifyFeedback(err?.message || t('settings.saveFailed'), 2400);
         }
       },
@@ -1287,12 +1341,14 @@ const KuromiSuiteGeneralView = defineComponent({
         if (typeof window !== 'undefined') {
           window.__KUROMI_FORCE_TURBO_ENABLED__ = next;
         }
+        syncBackdropPreview();
         void submitSuiteConfigPatch({ forceTurboEnabled: next }, () => {
           draftForceTurboEnabled = prev;
           if (typeof window !== 'undefined') {
             window.__KUROMI_FORCE_TURBO_ENABLED__ = prev;
           }
           forceTurboSwitch.setChecked(prev);
+          syncBackdropPreview();
         });
       },
     });
@@ -1311,12 +1367,14 @@ const KuromiSuiteGeneralView = defineComponent({
         if (typeof window !== 'undefined') {
           window.__KUROMI_WORKBENCH_ENABLED__ = next;
         }
+        syncBackdropPreview();
         void submitSuiteConfigPatch({ workbenchEnabled: next }, () => {
           draftWorkbenchEnabled = prev;
           if (typeof window !== 'undefined') {
             window.__KUROMI_WORKBENCH_ENABLED__ = prev;
           }
           workbenchSwitch.setChecked(prev);
+          syncBackdropPreview();
         });
       },
     });
@@ -1363,10 +1421,12 @@ const KuromiSuiteGeneralView = defineComponent({
         const prev = !next;
         draftEffortEnabled = next;
         syncAppearanceVisibility();
+        syncBackdropPreview({ focus: next ? 'effort' : undefined });
         void submitSuiteConfigPatch({ effortSliderEnabled: next }, () => {
           draftEffortEnabled = prev;
           effortEnabledSwitch.setChecked(prev);
           syncAppearanceVisibility();
+          syncBackdropPreview();
         });
       },
     });
@@ -1391,9 +1451,11 @@ const KuromiSuiteGeneralView = defineComponent({
         const prev = draftEffortStyle;
         draftEffortStyle = next;
         effortStyleSelect.setProps({ modelValue: next });
+        syncBackdropPreview({ focus: 'effort' });
         void submitSuiteConfigPatch({ effortSliderStyle: next }, () => {
           draftEffortStyle = prev;
           effortStyleSelect.setProps({ modelValue: prev });
+          syncBackdropPreview();
         });
       },
     });
@@ -1429,9 +1491,11 @@ const KuromiSuiteGeneralView = defineComponent({
           const prev = draftEffortInkFade;
           draftEffortInkFade = def.value;
           renderEffortInkButtons();
+          syncBackdropPreview({ focus: def.value === 'off' ? undefined : 'running' });
           void submitSuiteConfigPatch({ effortSliderInkFade: def.value }, () => {
             draftEffortInkFade = prev;
             renderEffortInkButtons();
+            syncBackdropPreview();
           });
         },
       });
@@ -1446,9 +1510,11 @@ const KuromiSuiteGeneralView = defineComponent({
       onToggle: (next) => {
         const prev = !next;
         draftEffortShake = next;
+        syncBackdropPreview({ focus: 'effort', shakeDemo: next });
         void submitSuiteConfigPatch({ effortSliderShake: next }, () => {
           draftEffortShake = prev;
           effortShakeSwitch.setChecked(prev);
+          syncBackdropPreview();
         });
       },
     });
@@ -1459,9 +1525,11 @@ const KuromiSuiteGeneralView = defineComponent({
       onToggle: (next) => {
         const prev = !next;
         draftEffortTintTrigger = next;
+        syncBackdropPreview({ focus: 'effort' });
         void submitSuiteConfigPatch({ effortSliderTintTrigger: next }, () => {
           draftEffortTintTrigger = prev;
           effortTintSwitch.setChecked(prev);
+          syncBackdropPreview();
         });
       },
     });
@@ -1522,9 +1590,11 @@ const KuromiSuiteGeneralView = defineComponent({
           const prev = draftModelSelectorPos;
           draftModelSelectorPos = def.value;
           renderModelPosButtons();
+          syncBackdropPreview({ focus: 'effort' });
           void submitSuiteConfigPatch({ modelSelectorPosition: def.value }, () => {
             draftModelSelectorPos = prev;
             renderModelPosButtons();
+            syncBackdropPreview();
           });
         },
       });
@@ -1586,6 +1656,7 @@ const KuromiSuiteGeneralView = defineComponent({
           const prev = draftComposerQuotaBarStyle;
           draftComposerQuotaBarStyle = def.value;
           renderComposerQuotaButtons();
+          syncBackdropPreview({ focus: 'chat' });
           notifyFeedback(t('settings.saving'), 0);
           try {
             await saveSettingsPatch({ composerQuotaBarStyle: def.value });
@@ -1593,6 +1664,7 @@ const KuromiSuiteGeneralView = defineComponent({
           } catch (err) {
             draftComposerQuotaBarStyle = prev;
             renderComposerQuotaButtons();
+            syncBackdropPreview();
             notifyFeedback(err?.message || t('settings.saveFailed'), 2800);
           }
         },
@@ -1727,12 +1799,19 @@ const KuromiSuiteGeneralView = defineComponent({
       h('div', { className: 'ks-group' }, [rowCurrency.el, rowTokenUnit.el, rowPricing.el]),
     ]);
 
-    const rootEl = h('div', { className: 'ks-stack' }, [
+    const controlsColEl = h('div', { className: 'ks-suite-controls ks-stack' }, [
       suiteSection,
       appearanceSection,
       conversationSection,
       effortSection,
       composerQuotaSection,
+    ]);
+    const previewColEl = h('aside', { className: 'ks-suite-preview-col' }, [
+      backdropPreviewCard.el,
+    ]);
+    const rootEl = h('div', { className: 'ks-suite-layout' }, [
+      controlsColEl,
+      previewColEl,
     ]);
 
     function ensureBridgeSubscribed() {
@@ -1752,6 +1831,8 @@ const KuromiSuiteGeneralView = defineComponent({
       const next = bridge.read();
       draftThemeMode = next.themeMode;
       draftContrast = next.contrast;
+      draftTypeface = next.typeface || 'google-sans';
+      draftFontSize = Number(next.fontSize) || 14;
       draftVerboseSteps = Boolean(next.verboseConversationSteps);
       draftConversationWidth = next.conversationWidth || 1;
       draftScreenReaderMode = Boolean(next.screenReaderMode);
@@ -1896,6 +1977,7 @@ const KuromiSuiteGeneralView = defineComponent({
         options: getKsTokenUnitOptions(),
       });
       renderComposerQuotaButtons();
+      syncBackdropPreview();
       if (!suiteLoadedOnce) {
         suiteLoadedOnce = true;
         void loadSuiteStatus();
@@ -2126,6 +2208,7 @@ const KuromiSuiteGeneralView = defineComponent({
         patch.modelSelectorPosition = draftModelSelectorPos;
       }
       if (!Object.keys(patch).length) return;
+      syncBackdropPreview({ focus: 'effort' });
       if (typeof window !== 'undefined') {
         window.__KUROMI_EFFORT_CONFIG_EXPLICIT__ = true;
         window.__KUROMI_EFFORT_CONFIG__ = {
@@ -2198,7 +2281,7 @@ export const KuromiSuiteConsole = defineComponent({
   setup({ props, onCleanup }) {
     let activeTab = uiStore.getState().suiteStageTab || 'suite';
     let feedbackTimer = null;
-    let latestPluginVersion = '2.4.0';
+    let latestPluginVersion = '2.4.1';
 
     const versionTextEl = h('span', {
       className: 'ks-mode-text',
@@ -2439,7 +2522,7 @@ export const KuromiSuiteConsole = defineComponent({
       }
       if (!cs) return;
       lastAboutCloudStatus = cs;
-      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.4.0').trim();
+      const curVer = String(cs.currentPluginVersion || latestPluginVersion || '2.4.1').trim();
       if (curVer) {
         latestPluginVersion = curVer;
         patchText(versionTextEl, `v${curVer}`);
@@ -2678,6 +2761,7 @@ export const KuromiSuiteConsole = defineComponent({
     function setActiveTab(nextKey) {
       const target = KS_TAB_ITEMS.some((d) => d.key === nextKey) ? nextKey : 'suite';
       activeTab = target;
+      rootEl.dataset.activeTab = target;
       uiStore.setState({ suiteStageTab: target }, { sync: true });
       for (const [k, btn] of tabButtons.entries()) {
         const active = k === target;

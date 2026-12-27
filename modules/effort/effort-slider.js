@@ -4,7 +4,7 @@
   var VERSION =
     typeof window.__KUROMI_PLUGIN_VERSION__ === 'string' && window.__KUROMI_PLUGIN_VERSION__.trim()
       ? window.__KUROMI_PLUGIN_VERSION__.trim()
-      : '2.4.0';
+      : '2.4.1';
   var STYLE_ID = 'kurogravity-effort-slider-styles';
   var MENU_STYLE_ID = 'kurogravity-effort-slider-menu-styles';
   var INK_STYLE_ID = 'kurogravity-effort-slider-ink-styles';
